@@ -18,7 +18,7 @@
  * @param options Execution options, such as tensor shapes.
  * @return GraphExecutionResultVariant The runtime values representing the execution results or a Diagnostic on error.
  */
-GraphExecutionResultVariant execute_metal_plan_module(
+GraphExecutionResultVariant execute_metal_graph_module(
     const GraphModule& module,
     const std::string& entry,
     const GraphExecutorOptions& options

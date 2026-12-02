@@ -7,7 +7,6 @@
 #include <cstdlib>
 #include <set>
 #include <sstream>
-#include <type_traits>
 #include <utility>
 
 GraphDim GraphDim::unknown() {
@@ -295,9 +294,8 @@ GraphTensorType unknown_tensor(std::optional<std::string> dtype = std::nullopt) 
     return tensor;
 }
 
-template <typename GraphT>
 std::variant<GraphTensorType, Diagnostic> require_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     std::size_t valueId,
     const std::string& label
 ) {
@@ -311,8 +309,7 @@ std::variant<GraphTensorType, Diagnostic> require_tensor_type(
     return *value.tensorType;
 }
 
-template <typename GraphT>
-std::optional<std::int64_t> constant_int_value(const GraphT& graph, std::size_t valueId) {
+std::optional<std::int64_t> constant_int_value(const Graph& graph, std::size_t valueId) {
     for (const auto& node : graph.nodes) {
         if (node.output != valueId || node.kind != GraphNodeKind::Constant) {
             continue;
@@ -325,8 +322,7 @@ std::optional<std::int64_t> constant_int_value(const GraphT& graph, std::size_t 
     return std::nullopt;
 }
 
-template <typename GraphT>
-std::optional<bool> constant_bool_value(const GraphT& graph, std::size_t valueId) {
+std::optional<bool> constant_bool_value(const Graph& graph, std::size_t valueId) {
     for (const auto& node : graph.nodes) {
         if (node.output != valueId || node.kind != GraphNodeKind::Constant) {
             continue;
@@ -339,8 +335,7 @@ std::optional<bool> constant_bool_value(const GraphT& graph, std::size_t valueId
     return std::nullopt;
 }
 
-template <typename GraphT>
-const GraphNode* producer_node(const GraphT& graph, std::size_t valueId) {
+const GraphNode* producer_node(const Graph& graph, std::size_t valueId) {
     auto found = std::find_if(graph.nodes.begin(), graph.nodes.end(), [&](const GraphNode& node) {
         return node.output == valueId;
     });
@@ -486,8 +481,7 @@ GraphTensorType merge_tensor_metadata(const GraphTensorType& existing, GraphTens
     return inferred;
 }
 
-template <typename GraphT>
-std::size_t append_value(GraphT& graph, std::string name, FeType type, bool isParameter) {
+std::size_t append_value(Graph& graph, std::string name, FeType type, bool isParameter) {
     const std::size_t id = graph.values.size();
     const bool requiresGrad = isParameter && type.kind == FeTypeKind::Tensor;
     const auto tensorType = tensor_type_from_fe_type(type);
@@ -522,9 +516,8 @@ FeType fe_tensor_type_from_graph_tensor(const GraphTensorType& tensor) {
     return FeType::tensor(tensor.dtype, shape_expr, tensor.hasKnownRank ? std::optional<std::size_t>{tensor.shape.size()} : std::nullopt);
 }
 
-template <typename GraphT>
 std::size_t append_tensor_value(
-    GraphT& graph,
+    Graph& graph,
     std::string name,
     GraphTensorType tensorType,
     bool isModelParameter
@@ -550,55 +543,42 @@ std::string graph_embedding_weight_name(std::size_t ownerValue) {
     return "embedding_" + std::to_string(ownerValue) + "_weight";
 }
 
-template <typename GraphT>
-bool graph_has_parameter(const GraphT& graph, const std::string& name) {
-    if constexpr (std::is_same_v<GraphT, GraphLayer>) {
-        return std::any_of(graph.parameters.begin(), graph.parameters.end(), [&](const GraphParameter& parameter) {
-            return parameter.name == name;
-        });
-    } else {
-        return false;
-    }
+bool graph_has_parameter(const Graph& graph, const std::string& name) {
+    return std::any_of(graph.parameters.begin(), graph.parameters.end(), [&](const GraphParameter& parameter) {
+        return parameter.name == name;
+    });
 }
 
-template <typename GraphT>
 const GraphParameter* find_graph_parameter(
-    const GraphT& graph,
+    const Graph& graph,
     std::size_t ownerValue,
     const std::string& role
 ) {
-    if constexpr (std::is_same_v<GraphT, GraphLayer>) {
-        auto found = std::find_if(graph.parameters.begin(), graph.parameters.end(), [&](const GraphParameter& parameter) {
-            return parameter.ownerValue == ownerValue && parameter.role == role;
-        });
-        return found == graph.parameters.end() ? nullptr : &*found;
-    } else {
-        return nullptr;
-    }
+    auto found = std::find_if(graph.parameters.begin(), graph.parameters.end(), [&](const GraphParameter& parameter) {
+        return parameter.ownerValue == ownerValue && parameter.role == role;
+    });
+    return found == graph.parameters.end() ? nullptr : &*found;
 }
 
-template <typename GraphT>
 void append_graph_parameter(
-    GraphT& graph,
+    Graph& graph,
     std::string name,
     std::string role,
     std::size_t ownerValue,
     std::size_t valueId,
     GraphTensorType tensorType
 ) {
-    if constexpr (std::is_same_v<GraphT, GraphLayer>) {
-        if (graph_has_parameter(graph, name)) {
-            return;
-        }
-        graph.parameters.push_back(GraphParameter{
-            std::move(name),
-            std::move(role),
-            ownerValue,
-            valueId,
-            std::move(tensorType),
-            true
-        });
+    if (!graph.isLayer || graph_has_parameter(graph, name)) {
+        return;
     }
+    graph.parameters.push_back(GraphParameter{
+        std::move(name),
+        std::move(role),
+        ownerValue,
+        valueId,
+        std::move(tensorType),
+        true
+    });
 }
 
 std::optional<GraphDim> last_dim(const GraphTensorType& tensor) {
@@ -619,8 +599,7 @@ GraphTensorType parameter_tensor(
     return tensor;
 }
 
-template <typename GraphT>
-std::optional<bool> linear_with_bias(const GraphT& graph, const GraphNode& ctor) {
+std::optional<bool> linear_with_bias(const Graph& graph, const GraphNode& ctor) {
     if (ctor.inputs.size() == 1) {
         return true;
     }
@@ -636,16 +615,14 @@ std::optional<bool> linear_with_bias(const GraphT& graph, const GraphNode& ctor)
     return true;
 }
 
-template <typename GraphT>
-std::optional<std::int64_t> linear_in_features(const GraphT& graph, const GraphNode& ctor) {
+std::optional<std::int64_t> linear_in_features(const Graph& graph, const GraphNode& ctor) {
     if (ctor.inputs.size() >= 2 && !constant_bool_value(graph, ctor.inputs[1]).has_value()) {
         return constant_int_value(graph, ctor.inputs[0]);
     }
     return std::nullopt;
 }
 
-template <typename GraphT>
-std::optional<std::int64_t> linear_out_features(const GraphT& graph, const GraphNode& ctor) {
+std::optional<std::int64_t> linear_out_features(const Graph& graph, const GraphNode& ctor) {
     if (ctor.inputs.empty()) {
         return std::nullopt;
     }
@@ -658,9 +635,8 @@ std::optional<std::int64_t> linear_out_features(const GraphT& graph, const Graph
     return constant_int_value(graph, ctor.inputs[1]);
 }
 
-template <typename GraphT>
 void append_linear_parameters_for_apply(
-    GraphT& graph,
+    Graph& graph,
     const GraphNode& ctor,
     const GraphTensorType& input
 ) {
@@ -706,9 +682,8 @@ void append_linear_parameters_for_apply(
     }
 }
 
-template <typename GraphT>
 void append_embedding_parameters_for_apply(
-    GraphT& graph,
+    Graph& graph,
     const GraphNode& ctor,
     const GraphTensorType& output
 ) {
@@ -738,9 +713,8 @@ void append_embedding_parameters_for_apply(
     }
 }
 
-template <typename GraphT>
 void append_trainable_parameters_for_node(
-    GraphT& graph,
+    Graph& graph,
     const GraphNode& node,
     const std::optional<GraphTensorType>& inferred
 ) {
@@ -762,9 +736,8 @@ void append_trainable_parameters_for_node(
     }
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_binary_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& node
 ) {
     const auto& lhs = graph.values[node.inputs[0]].tensorType;
@@ -794,9 +767,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_binary_tensor_typ
     return std::optional<GraphTensorType>{};
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_matmul_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& node
 ) {
     auto lhs = require_tensor_type(graph, node.inputs[0], "matmul lhs");
@@ -823,9 +795,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_matmul_tensor_typ
     return unknown_tensor(lhs_tensor.dtype ? lhs_tensor.dtype : rhs_tensor.dtype);
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_reshape_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& node
 ) {
     auto input = require_tensor_type(graph, node.inputs[0], "reshape input");
@@ -851,9 +822,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_reshape_tensor_ty
     return tensor_with_shape(input_tensor, std::move(shape));
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_transpose_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& node
 ) {
     auto input = require_tensor_type(graph, node.inputs[0], "transpose input");
@@ -869,9 +839,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_transpose_tensor_
     return tensor;
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_reduce_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& node
 ) {
     auto input = require_tensor_type(graph, node.inputs[0], node.op + " input");
@@ -903,9 +872,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_reduce_tensor_typ
     return tensor_with_shape(input_tensor, std::move(shape));
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_cross_entropy_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& node
 ) {
     auto logits = require_tensor_type(graph, node.inputs[0], "cross_entropy logits");
@@ -927,9 +895,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_cross_entropy_ten
     return tensor_with_shape(logits_tensor, {multiply_dims(prefix), GraphDim::known(1)});
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_flatten_heads_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& node
 ) {
     auto input = require_tensor_type(graph, node.inputs[0], "flatten_heads input");
@@ -943,9 +910,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_flatten_heads_ten
     return tensor_with_shape(input_tensor, std::move(shape));
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_repeat_kv_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& node
 ) {
     auto input = require_tensor_type(graph, node.inputs[0], "repeat_kv input");
@@ -988,9 +954,8 @@ std::optional<Diagnostic> validate_last_dim(
     return std::nullopt;
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_linear_apply_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& ctor,
     const GraphTensorType& input
 ) {
@@ -1026,9 +991,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_linear_apply_tens
     return tensor_with_shape(input, std::move(shape));
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_embedding_apply_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& ctor,
     const GraphTensorType& input
 ) {
@@ -1052,9 +1016,8 @@ bool is_shape_preserving_callable(const std::string& op) {
            op == "Softmax" || op == "Dropout" || op == "RMSNorm";
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_apply_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& node
 ) {
     auto input = require_tensor_type(graph, node.inputs[1], "apply input");
@@ -1076,9 +1039,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_apply_tensor_type
     return input_tensor;
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_library_call_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& node
 ) {
     if (node.op == "reshape") {
@@ -1138,9 +1100,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_library_call_tens
     return input_tensor;
 }
 
-template <typename GraphT>
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_node_tensor_type(
-    const GraphT& graph,
+    const Graph& graph,
     const GraphNode& node
 ) {
     if (node.kind == GraphNodeKind::Constant || node.kind == GraphNodeKind::LibraryCtor) {
@@ -1172,9 +1133,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_node_tensor_type(
     return std::optional<GraphTensorType>{};
 }
 
-template <typename GraphT>
 std::optional<Diagnostic> apply_inferred_tensor_type(
-    GraphT& graph,
+    Graph& graph,
     const GraphNode& node,
     const std::optional<GraphTensorType>& inferred
 ) {
@@ -1201,8 +1161,7 @@ std::optional<Diagnostic> apply_inferred_tensor_type(
 
 std::optional<std::string> graph_op_id_name(const std::string& name);
 
-template <typename GraphT>
-std::optional<Diagnostic> append_node(GraphT& graph, GraphNode node) {
+std::optional<Diagnostic> append_node(Graph& graph, GraphNode node) {
     auto inferred = infer_node_tensor_type(graph, node);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&inferred)) {
         return *diagnostic;
@@ -1215,9 +1174,8 @@ std::optional<Diagnostic> append_node(GraphT& graph, GraphNode node) {
     return std::nullopt;
 }
 
-template <typename GraphT>
 std::variant<std::optional<std::size_t>, Diagnostic> try_lower_linear_apply(
-    GraphT& graph,
+    Graph& graph,
     std::size_t callee_id,
     std::size_t input_id,
     const FeType& output_type
@@ -1383,9 +1341,8 @@ std::optional<Diagnostic> extract_tensor_literal(
     return graph_error("tensor() expects a numeric list literal such as tensor([[1.0, 2.0], [3.0, 4.0]])");
 }
 
-template <typename GraphT>
 std::optional<Diagnostic> validate_node_shape(
-    const GraphT& graph,
+    const Graph& graph,
     std::size_t index,
     GraphNodeKind kind,
     std::size_t input_count
@@ -1415,15 +1372,17 @@ void append_inputs(std::ostringstream& out, const std::vector<std::size_t>& inpu
 
 } // namespace
 
-template <typename FeCallableT, typename GraphT>
+template <typename FeCallableT>
 class GraphBuilder {
 public:
-    explicit GraphBuilder(const FeCallableT& callable) : callable_(callable) {}
+    GraphBuilder(const FeCallableT& callable, bool is_layer)
+        : callable_(callable), isLayer_(is_layer) {}
 
-    std::variant<GraphT, Diagnostic> build() {
-        GraphT graph;
+    GraphResult build() {
+        Graph graph;
         graph.name = callable_.name;
         graph.returnType = callable_.returnType;
+        graph.isLayer = isLayer_;
 
         for (const auto& param : callable_.params) {
             append_value(graph, param.first, param.second, true);
@@ -1473,22 +1432,17 @@ public:
             }
         }
 
-        if constexpr (std::is_same_v<GraphT, GraphLayer>) {
-            if (auto diagnostic = validateGraphLayer(graph)) {
-                return *diagnostic;
-            }
-        } else {
-            if (auto diagnostic = validateGraphFunction(graph)) {
-                return *diagnostic;
-            }
+        if (auto diagnostic = validateGraph(graph)) {
+            return *diagnostic;
         }
         return graph;
     }
 
 private:
     const FeCallableT& callable_;
+    bool isLayer_ = false;
 
-    std::variant<std::size_t, Diagnostic> lowerConstantExpr(const FeConstantExpr& constant, const FeType& type, GraphT& graph) const {
+    std::variant<std::size_t, Diagnostic> lowerConstantExpr(const FeConstantExpr& constant, const FeType& type, Graph& graph) const {
         const std::size_t output = append_value(graph, std::string{}, type, false);
         GraphNode node{
             GraphNodeKind::Constant,
@@ -1505,11 +1459,11 @@ private:
         return output;
     }
 
-    std::variant<std::size_t, Diagnostic> lowerVarExpr(const FeVarExpr& var, GraphT& graph) const {
+    std::variant<std::size_t, Diagnostic> lowerVarExpr(const FeVarExpr& var, const Graph& graph) const {
         return lookup_named_value(var.symbol, graph);
     }
 
-    std::variant<std::size_t, Diagnostic> lowerBinaryExpr(const FeBinaryExpr& binary, const FeType& type, GraphT& graph) const {
+    std::variant<std::size_t, Diagnostic> lowerBinaryExpr(const FeBinaryExpr& binary, const FeType& type, Graph& graph) const {
         auto lhs = lower_expr(binary.lhs, graph);
         if (const auto* diagnostic = std::get_if<Diagnostic>(&lhs)) {
             return *diagnostic;
@@ -1534,7 +1488,7 @@ private:
         return output;
     }
 
-    std::variant<std::size_t, Diagnostic> lowerCallExpr(const FeCallExpr& call, const FeType& type, GraphT& graph) const {
+    std::variant<std::size_t, Diagnostic> lowerCallExpr(const FeCallExpr& call, const FeType& type, Graph& graph) const {
         if (identifiesOp(call.callee, OpId::Tensor)) {
             if (call.args.size() != 1) {
                 return graph_error("tensor() expects exactly 1 list argument");
@@ -1603,7 +1557,7 @@ private:
         return output;
     }
 
-    std::variant<std::size_t, Diagnostic> lowerApplyExpr(const FeApplyExpr& apply, const FeType& type, GraphT& graph) const {
+    std::variant<std::size_t, Diagnostic> lowerApplyExpr(const FeApplyExpr& apply, const FeType& type, Graph& graph) const {
         std::vector<std::size_t> inputs;
         auto callee = lower_expr(apply.callee, graph);
         if (const auto* diagnostic = std::get_if<Diagnostic>(&callee)) {
@@ -1642,7 +1596,7 @@ private:
         return output;
     }
 
-    std::variant<std::size_t, Diagnostic> lower_expr(const FeExprPtr& expr, GraphT& graph) const {
+    std::variant<std::size_t, Diagnostic> lower_expr(const FeExprPtr& expr, Graph& graph) const {
         if (!expr) {
             return graph_error("Graph builder expected expression");
         }
@@ -1667,7 +1621,7 @@ private:
         return graph_error("Graph builder does not support this FE expression kind yet");
     }
 
-    std::variant<std::size_t, Diagnostic> lookup_named_value(const std::string& name, const GraphT& graph) const {
+    std::variant<std::size_t, Diagnostic> lookup_named_value(const std::string& name, const Graph& graph) const {
         auto found = graph.namedValues.find(name);
         if (found == graph.namedValues.end()) {
             return graph_error("Graph builder could not resolve symbol '" + name + "'");
@@ -1676,16 +1630,12 @@ private:
     }
 };
 
-GraphFunctionResult buildGraphFunction(const FeFunction& function) {
-    return GraphBuilder<FeFunction, GraphFunction>(function).build();
+GraphResult buildGraphFunction(const FeFunction& function) {
+    return GraphBuilder<FeFunction>(function, false).build();
 }
 
-GraphLayerResult buildGraphLayer(const FeLayer& layer) {
-    auto result = GraphBuilder<FeLayer, GraphLayer>(layer).build();
-    if (auto* graph = std::get_if<Graph>(&result)) {
-        graph->isLayer = true;
-    }
-    return result;
+GraphResult buildGraphLayer(const FeLayer& layer) {
+    return GraphBuilder<FeLayer>(layer, true).build();
 }
 
 std::variant<GraphModule, Diagnostic> buildGraphModule(const LoweredModule& module) {
@@ -1696,7 +1646,7 @@ std::variant<GraphModule, Diagnostic> buildGraphModule(const LoweredModule& modu
             graph_module.skipped.push_back(GraphBuildSkipped{layer.name, diagnostic->message});
             continue;
         }
-        graph_module.layers.push_back(std::get<GraphLayer>(std::move(graph)));
+        graph_module.layers.push_back(std::get<Graph>(std::move(graph)));
     }
     for (const auto& function : module.functions) {
         auto graph = buildGraphFunction(function);
@@ -1704,7 +1654,7 @@ std::variant<GraphModule, Diagnostic> buildGraphModule(const LoweredModule& modu
             graph_module.skipped.push_back(GraphBuildSkipped{function.name, diagnostic->message});
             continue;
         }
-        graph_module.functions.push_back(std::get<GraphFunction>(std::move(graph)));
+        graph_module.functions.push_back(std::get<Graph>(std::move(graph)));
     }
     return graph_module;
 }
@@ -1739,8 +1689,7 @@ std::string graphTensorTypeToString(const GraphTensorType& type) {
     return out.str();
 }
 
-template <typename GraphT>
-std::optional<Diagnostic> validate_graph_impl(const GraphT& graph) {
+std::optional<Diagnostic> validateGraph(const Graph& graph) {
     std::set<std::size_t> value_ids;
     for (const auto& value : graph.values) {
         value_ids.insert(value.id);
@@ -1775,30 +1724,28 @@ std::optional<Diagnostic> validate_graph_impl(const GraphT& graph) {
             );
         }
     }
-    if constexpr (std::is_same_v<GraphT, Graph>) {
-        std::set<std::string> parameter_names;
-        for (const auto& parameter : graph.parameters) {
-            if (parameter.name.empty()) {
-                return graph_error("Graph '" + graph.name + "' has an unnamed parameter");
-            }
-            if (parameter.role.empty()) {
-                return graph_error("Graph '" + graph.name + "' parameter '" + parameter.name + "' has an empty role");
-            }
-            if (value_ids.find(parameter.ownerValue) == value_ids.end()) {
-                return graph_error(
-                    "Graph '" + graph.name + "' parameter '" + parameter.name +
-                    "' references missing owner value " + std::to_string(parameter.ownerValue)
-                );
-            }
-            if (value_ids.find(parameter.valueId) == value_ids.end()) {
-                return graph_error(
-                    "Graph '" + graph.name + "' parameter '" + parameter.name +
-                    "' references missing value " + std::to_string(parameter.valueId)
-                );
-            }
-            if (!parameter_names.insert(parameter.name).second) {
-                return graph_error("Graph '" + graph.name + "' has duplicate parameter '" + parameter.name + "'");
-            }
+    std::set<std::string> parameter_names;
+    for (const auto& parameter : graph.parameters) {
+        if (parameter.name.empty()) {
+            return graph_error("Graph '" + graph.name + "' has an unnamed parameter");
+        }
+        if (parameter.role.empty()) {
+            return graph_error("Graph '" + graph.name + "' parameter '" + parameter.name + "' has an empty role");
+        }
+        if (value_ids.find(parameter.ownerValue) == value_ids.end()) {
+            return graph_error(
+                "Graph '" + graph.name + "' parameter '" + parameter.name +
+                "' references missing owner value " + std::to_string(parameter.ownerValue)
+            );
+        }
+        if (value_ids.find(parameter.valueId) == value_ids.end()) {
+            return graph_error(
+                "Graph '" + graph.name + "' parameter '" + parameter.name +
+                "' references missing value " + std::to_string(parameter.valueId)
+            );
+        }
+        if (!parameter_names.insert(parameter.name).second) {
+            return graph_error("Graph '" + graph.name + "' has duplicate parameter '" + parameter.name + "'");
         }
     }
 
@@ -1861,29 +1808,16 @@ std::optional<Diagnostic> validate_graph_impl(const GraphT& graph) {
     return std::nullopt;
 }
 
-std::optional<Diagnostic> validateGraph(const Graph& graph) {
-    return validate_graph_impl(graph);
-}
-
-std::optional<Diagnostic> validateGraphFunction(const Graph& graph) {
-    return validate_graph_impl(graph);
-}
-
-std::optional<Diagnostic> validateGraphLayer(const Graph& graph) {
-    return validate_graph_impl(graph);
-}
-
 std::string graphModuleSummary(const GraphModule& module) {
     std::ostringstream out;
     out << "graph=layers:" << module.layers.size() << " functions:" << module.functions.size() << " skipped:" << module.skipped.size();
     return out.str();
 }
 
-template <typename GraphT>
-void format_graph_body(std::ostringstream& out, const GraphT& graph, const std::string& prefix) {
+void format_graph_body(std::ostringstream& out, const Graph& graph, const std::string& prefix) {
     out << prefix << graph.name
         << " values=" << graph.values.size();
-    if constexpr (std::is_same_v<GraphT, GraphLayer>) {
+    if (graph.isLayer || !graph.parameters.empty()) {
         out << " parameters=" << graph.parameters.size();
     }
     out << " nodes=" << graph.nodes.size()
@@ -1909,7 +1843,7 @@ void format_graph_body(std::ostringstream& out, const GraphT& graph, const std::
         }
         out << '\n';
     }
-    if constexpr (std::is_same_v<GraphT, GraphLayer>) {
+    if (graph.isLayer || !graph.parameters.empty()) {
         for (const auto& parameter : graph.parameters) {
             out << "  param " << parameter.name
                 << " role=" << parameter.role
@@ -1965,7 +1899,7 @@ std::string graphIrToString(const GraphModule& module) {
 
 namespace {
 
-const char* plan_backend_name(BackendKind backend) {
+const char* backend_name(BackendKind backend) {
     switch (backend) {
         case BackendKind::Host:
             return "local";
@@ -1984,7 +1918,7 @@ const char* plan_backend_name(BackendKind backend) {
 Diagnostic capability_error(BackendKind backend, std::size_t opIndex, std::string reason) {
     return Diagnostic::error(
         DiagnosticCode::BackendError,
-        std::string("Unsupported ") + plan_backend_name(backend) + " op #" + std::to_string(opIndex) + ": " + reason
+        std::string("Unsupported ") + backend_name(backend) + " op #" + std::to_string(opIndex) + ": " + reason
     ).withHelp("The frontend accepted this program, but the selected backend cannot execute one of the planned operations yet.");
 }
 
@@ -2014,7 +1948,7 @@ CapabilityCheck check_named_op(
     }
     return CapabilityCheck{
         CapabilityStatus::Unsupported,
-        std::string(plan_backend_name(backend)) + " backend does not support " + category + " op '" + op.op + "'"
+        std::string(backend_name(backend)) + " backend does not support " + category + " op '" + op.op + "'"
     };
 }
 
@@ -2318,12 +2252,12 @@ CapabilityCheck checkGraphOpCapability(BackendKind backend, const GraphNode& op)
             if (backendCapabilitySummary(backend).supportsBinaryOps) {
                 return CapabilityCheck{CapabilityStatus::Supported, std::nullopt};
             }
-            return CapabilityCheck{CapabilityStatus::Unsupported, std::string(plan_backend_name(backend)) + " backend does not support binary operations"};
+            return CapabilityCheck{CapabilityStatus::Unsupported, std::string(backend_name(backend)) + " backend does not support binary operations"};
         case GraphNodeKind::PrimitiveCall:
             if (op.resolvedOp && *op.resolvedOp == OpId::MatmulRelu) {
                 return backend == BackendKind::Host
                     ? CapabilityCheck{CapabilityStatus::Supported, std::nullopt}
-                    : CapabilityCheck{CapabilityStatus::Unsupported, std::string(plan_backend_name(backend)) + " backend does not support fused matmul_relu"};
+                    : CapabilityCheck{CapabilityStatus::Unsupported, std::string(backend_name(backend)) + " backend does not support fused matmul_relu"};
             }
             return check_named_op(backend, "primitive", op, planSupportedPrimitiveOps(), planSupportedPrimitiveOpIds());
         case GraphNodeKind::LibraryCall:
@@ -2348,7 +2282,7 @@ std::optional<Diagnostic> validateGraphCapabilities(const Graph& graph) {
 
 std::string graphPlanSummary(const GraphModule& module) {
     std::ostringstream out;
-    out << "plan=backend:" << plan_backend_name(module.backend)
+    out << "plan=backend:" << backend_name(module.backend)
         << " functions:" << (module.layers.size() + module.functions.size())
         << " skipped:" << module.skipped.size();
     return out.str();
@@ -2358,8 +2292,8 @@ std::string graphPlanToString(const GraphModule& module) {
     std::ostringstream out;
     out << graphPlanSummary(module) << '\n';
     auto format_plan = [&](const Graph& graph) {
-        out << "executionPlan " << graph.name
-            << " backend=" << plan_backend_name(graph.backend)
+        out << (graph.isLayer ? "scheduled layer " : "scheduled fn ") << graph.name
+            << " backend=" << backend_name(graph.backend)
             << " values=" << graph.values.size()
             << " parameters=" << graph.parameters.size()
             << " ops=" << graph.nodes.size()

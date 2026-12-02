@@ -33,7 +33,7 @@ int run_train_smoke(
 
     GraphExecutorOptions executor_options;
     executor_options.tensor_shapes = options.tensor_shapes;
-    if (auto diagnostic = run_train_plan_module(compiled.lowered, *compiled.graph, "model", executor_options)) {
+    if (auto diagnostic = run_train_graph_module(compiled.lowered, *compiled.graph, "model", executor_options)) {
         std::cerr << diagnostic->toString() << '\n';
         return 1;
     }

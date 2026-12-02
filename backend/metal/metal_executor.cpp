@@ -1216,8 +1216,8 @@ std::variant<DeviceTensor, Diagnostic> dispatch_activation(
     return metal_error("Unsupported Metal activation '" + closure.op + "'");
 }
 
-// Checks if the planned ops are supported by the current Metal backend
-std::optional<Diagnostic> validate_supported_plan(const Graph& plan) {
+// Checks if the scheduled ops are supported by the current Metal backend
+std::optional<Diagnostic> validate_supported_graph(const Graph& plan) {
     auto producer_for = [&](std::size_t valueId) -> const GraphNode* {
         auto found = std::find_if(plan.nodes.begin(), plan.nodes.end(), [&](const GraphNode& item) {
             return item.output == valueId;
@@ -1253,15 +1253,15 @@ std::optional<Diagnostic> validate_supported_plan(const Graph& plan) {
     return std::nullopt;
 }
 
-// Central interpreter loop for the execution plan using the Metal backend
-std::variant<GraphExecutionResult, Diagnostic> execute_plan_native(
+// Central interpreter loop for the scheduled graph using the Metal backend
+std::variant<GraphExecutionResult, Diagnostic> execute_graph_native(
     const Graph& plan,
     const GraphExecutorOptions& options
 ) {
     if (plan.backend != BackendKind::Metal) {
-        return metal_error("Metal executor received a non-Metal execution plan");
+        return metal_error("Metal executor received a non-Metal graph");
     }
-    if (auto diagnostic = validate_supported_plan(plan)) {
+    if (auto diagnostic = validate_supported_graph(plan)) {
         return *diagnostic;
     }
 
@@ -1596,17 +1596,17 @@ std::variant<GraphExecutionResult, Diagnostic> execute_plan_native(
 
 } // namespace
 
-GraphExecutionResultVariant execute_metal_plan_module(
+GraphExecutionResultVariant execute_metal_graph_module(
     const GraphModule& module,
     const std::string& entry,
     const GraphExecutorOptions& options
 ) {
-    const Graph* plan = find_plan(module, entry);
+    const Graph* plan = find_graph(module, entry);
     if (plan == nullptr) {
-        return metal_error("Entry function '" + entry + "' not found in execution plan module");
+        return metal_error("Entry function '" + entry + "' not found in graph module");
     }
 #if defined(__APPLE__)
-    return execute_plan_native(*plan, options);
+    return execute_graph_native(*plan, options);
 #else
     (void)options;
     return metal_error("Native Metal runtime is only available on macOS");

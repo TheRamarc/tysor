@@ -18,7 +18,7 @@ Diagnostic train_error(std::string message) {
     return Diagnostic::error(DiagnosticCode::RuntimeTrainError, std::move(message));
 }
 
-std::optional<std::string> find_skipped_plan_reason(const GraphModule& module, const std::string& entry) {
+std::optional<std::string> find_skipped_graph_reason(const GraphModule& module, const std::string& entry) {
     for (const auto& skipped : module.skipped) {
         if (skipped.functionName == entry) {
             return skipped.reason;
@@ -112,7 +112,7 @@ std::optional<Diagnostic> apply_sgd(
 
 } // namespace
 
-std::optional<Diagnostic> run_train_plan_module(
+std::optional<Diagnostic> run_train_graph_module(
     const LoweredModule& lowered,
     const GraphModule& module,
     const std::string& entry,
@@ -121,12 +121,12 @@ std::optional<Diagnostic> run_train_plan_module(
     if (module.backend != BackendKind::Host) {
         return train_error("C++ train currently supports the local backend only");
     }
-    const Graph* plan = find_plan(module, entry);
-    if (plan == nullptr) {
-        if (auto skipped_reason = find_skipped_plan_reason(module, entry)) {
-            return train_error("Entry function '" + entry + "' was skipped during graph planning: " + *skipped_reason);
+    const Graph* graph = find_graph(module, entry);
+    if (graph == nullptr) {
+        if (auto skipped_reason = find_skipped_graph_reason(module, entry)) {
+            return train_error("Entry function '" + entry + "' was skipped during graph lowering: " + *skipped_reason);
         }
-        return train_error("Entry function '" + entry + "' not found in execution plan module");
+        return train_error("Entry function '" + entry + "' not found in graph module");
     }
     const FeExecutionRun* run = find_train_run(lowered, entry);
     if (run == nullptr) {
@@ -139,7 +139,7 @@ std::optional<Diagnostic> run_train_plan_module(
     if (std::get<std::string>(optimizer) != "sgd") {
         return train_error("Train executor currently supports only optimizer='sgd'");
     }
-    auto objective_id = resolve_objective_id(*run, *plan);
+    auto objective_id = resolve_objective_id(*run, *graph);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&objective_id)) {
         return *diagnostic;
     }
@@ -155,7 +155,7 @@ std::optional<Diagnostic> run_train_plan_module(
     std::cout << "\n--- Training Output ---\n";
     std::cout << "backend=local\n";
     for (std::int64_t step = 0; step < iterations; ++step) {
-        auto execution = execute_execution_plan(*plan, step_options);
+        auto execution = execute_graph(*graph, step_options);
         if (const auto* diagnostic = std::get_if<Diagnostic>(&execution)) {
             return *diagnostic;
         }
@@ -164,7 +164,7 @@ std::optional<Diagnostic> run_train_plan_module(
         if (const auto* diagnostic = std::get_if<Diagnostic>(&objective)) {
             return *diagnostic;
         }
-        auto backward = compute_parameter_gradients(*plan, result, std::get<std::size_t>(objective_id), &parameters);
+        auto backward = compute_parameter_gradients(*graph, result, std::get<std::size_t>(objective_id), &parameters);
         if (const auto* diagnostic = std::get_if<Diagnostic>(&backward)) {
             return *diagnostic;
         }

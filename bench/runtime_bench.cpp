@@ -89,7 +89,7 @@ BenchResult time_case(std::string name, std::size_t iterations,
                      elapsed * 1000.0 / static_cast<double>(iterations)};
 }
 
-GraphModule compile_graph_benchmark_plan() {
+GraphModule compile_benchmark_graph() {
   const std::string source =
       "layer model(x: tensor[float32], w: tensor[float32]): tensor[float32]:\n"
       "  return relu(matmul(x, w))\n";
@@ -161,7 +161,7 @@ int main() {
     linear.with_bias = true;
     linear.dtype = "float32";
 
-    const GraphModule graph_plan = compile_graph_benchmark_plan();
+    const GraphModule graph_plan = compile_benchmark_graph();
     GraphExecutorOptions graph_options;
     graph_options.tensor_shapes["x"] = {32, 64};
     graph_options.tensor_shapes["w"] = {64, 32};
@@ -226,7 +226,7 @@ int main() {
         time_case("graph_matmul_relu", 150,
                   [&]() {
                     GraphExecutionResult execution =
-                        require_graph_result(execute_plan_module(
+                        require_graph_result(execute_graph_module(
                             graph_plan, "model", graph_options));
                     consume_execution(execution);
                     release_execution(std::move(execution), graph_workspace);

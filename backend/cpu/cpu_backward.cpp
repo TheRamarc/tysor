@@ -775,7 +775,7 @@ compute_gradients_internal(
         const std::int64_t in_features = linear.in_features.value_or(
             (**std::get_if<const SimpleTensor *>(&input)).shape[1]);
         const GraphParameter *weight_param =
-            find_plan_parameter(plan, op.inputs[0], "weight");
+            find_graph_parameter(plan, op.inputs[0], "weight");
         const std::string weight_name =
             weight_param != nullptr
                 ? weight_param->name
@@ -804,7 +804,7 @@ compute_gradients_internal(
             return *diagnostic;
           if (linear.with_bias) {
             const GraphParameter *bias_param =
-                find_plan_parameter(plan, op.inputs[0], "bias");
+                find_graph_parameter(plan, op.inputs[0], "bias");
             const std::string bias_name =
                 bias_param != nullptr
                     ? bias_param->name
@@ -828,7 +828,7 @@ compute_gradients_internal(
         if (const auto *diagnostic = std::get_if<Diagnostic>(&embedding_dim))
           return *diagnostic;
         const GraphParameter *weight_param =
-            find_plan_parameter(plan, op.inputs[0], "weight");
+            find_graph_parameter(plan, op.inputs[0], "weight");
         const std::string weight_name =
             weight_param != nullptr
                 ? weight_param->name
@@ -1043,23 +1043,23 @@ compute_parameter_gradients(const Graph &plan,
 }
 
 std::optional<Diagnostic>
-run_backward_plan_module(const LoweredModule &lowered, const GraphModule &module,
-                         const std::string &entry,
-                         const GraphExecutorOptions &options) {
+run_backward_graph_module(const LoweredModule &lowered, const GraphModule &module,
+                          const std::string &entry,
+                          const GraphExecutorOptions &options) {
   if (module.backend != BackendKind::Host) {
     return backward_error(
         "C++ backward currently supports the local backend only");
   }
-  const Graph *plan = find_plan(module, entry);
+  const Graph *plan = find_graph(module, entry);
   if (plan == nullptr) {
     return backward_error("Entry function '" + entry +
-                          "' not found in execution plan module");
+                          "' not found in graph module");
   }
   auto objective_id = resolve_objective_id(lowered, *plan, plan->name);
   if (const auto *diagnostic = std::get_if<Diagnostic>(&objective_id)) {
     return *diagnostic;
   }
-  auto execution = execute_plan_module(module, entry, options);
+  auto execution = execute_graph_module(module, entry, options);
   if (const auto *diagnostic = std::get_if<Diagnostic>(&execution)) {
     return *diagnostic;
   }

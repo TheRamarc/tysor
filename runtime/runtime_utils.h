@@ -13,7 +13,7 @@
 #include <variant>
 #include <vector>
 
-inline const Graph* find_plan(const GraphModule& module, const std::string& entry) {
+inline const Graph* find_graph(const GraphModule& module, const std::string& entry) {
     auto found_layer = std::find_if(
         module.layers.begin(),
         module.layers.end(),
@@ -30,33 +30,33 @@ inline const Graph* find_plan(const GraphModule& module, const std::string& entr
     return found_fn == module.functions.end() ? nullptr : &*found_fn;
 }
 
-inline const GraphParameter* find_plan_parameter(
-    const Graph& plan,
+inline const GraphParameter* find_graph_parameter(
+    const Graph& graph,
     std::size_t owner_value,
     const std::string& role
 ) {
     auto found = std::find_if(
-        plan.parameters.begin(),
-        plan.parameters.end(),
+        graph.parameters.begin(),
+        graph.parameters.end(),
         [&](const GraphParameter& parameter) {
             return parameter.ownerValue == owner_value && parameter.role == role;
         }
     );
-    return found == plan.parameters.end() ? nullptr : &*found;
+    return found == graph.parameters.end() ? nullptr : &*found;
 }
 
-inline const GraphParameter* find_plan_parameter_by_value(
-    const Graph& plan,
+inline const GraphParameter* find_graph_parameter_by_value(
+    const Graph& graph,
     std::size_t value_id
 ) {
     auto found = std::find_if(
-        plan.parameters.begin(),
-        plan.parameters.end(),
+        graph.parameters.begin(),
+        graph.parameters.end(),
         [&](const GraphParameter& parameter) {
             return parameter.valueId == value_id;
         }
     );
-    return found == plan.parameters.end() ? nullptr : &*found;
+    return found == graph.parameters.end() ? nullptr : &*found;
 }
 
 inline std::optional<std::int64_t> known_graph_dim(

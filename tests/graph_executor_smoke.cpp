@@ -72,7 +72,7 @@ bool matmul_relu_executes() {
     GraphExecutorOptions options;
     options.tensor_shapes["x"] = {8, 1};
     options.tensor_shapes["w"] = {1, 8};
-    auto reference_execution = execute_plan_module(std::get<GraphModule>(module_result), "model", options);
+    auto reference_execution = execute_graph_module(std::get<GraphModule>(module_result), "model", options);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&reference_execution)) {
         std::cerr << "executor-matmul: reference execution failed: " << diagnostic->toString() << '\n';
         return false;
@@ -86,7 +86,7 @@ bool matmul_relu_executes() {
     RuntimeTensorWorkspace workspace;
     options.collect_intermediate_values = false;
     options.tensor_workspace = &workspace;
-    auto execution = execute_plan_module(std::get<GraphModule>(module_result), "model", options);
+    auto execution = execute_graph_module(std::get<GraphModule>(module_result), "model", options);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&execution)) {
         std::cerr << "executor-matmul: execution failed: " << diagnostic->toString() << '\n';
         return false;
@@ -180,7 +180,7 @@ bool callable_linear_and_tanh_execute() {
 
     GraphExecutorOptions options;
     options.tensor_shapes["x"] = {2, 3};
-    auto execution = execute_plan_module(std::get<GraphModule>(module_result), "model", options);
+    auto execution = execute_graph_module(std::get<GraphModule>(module_result), "model", options);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&execution)) {
         std::cerr << "executor-linear: execution failed: " << diagnostic->toString() << '\n';
         return false;
@@ -211,7 +211,7 @@ bool module_local_function_calls_execute() {
 
     GraphExecutorOptions options;
     options.tensor_shapes["x"] = {1, 4};
-    auto execution = execute_plan_module(std::get<GraphModule>(module_result), "model", options);
+    auto execution = execute_graph_module(std::get<GraphModule>(module_result), "model", options);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&execution)) {
         std::cerr << "executor-helper: execution failed: " << diagnostic->toString() << '\n';
         return false;
@@ -235,7 +235,7 @@ bool missing_shape_returns_runtime_diagnostic() {
         return false;
     }
 
-    auto execution = execute_plan_module(std::get<GraphModule>(module_result), "model", GraphExecutorOptions{});
+    auto execution = execute_graph_module(std::get<GraphModule>(module_result), "model", GraphExecutorOptions{});
     const auto* diagnostic = std::get_if<Diagnostic>(&execution);
     if (diagnostic == nullptr || diagnostic->code != DiagnosticCode::RuntimeError || diagnostic->message.find("--shape") == std::string::npos) {
         std::cerr << "executor-missing-shape: expected runtime shape diagnostic\n";
@@ -257,7 +257,7 @@ bool print_builtin_executes() {
 
     GraphExecutorOptions options;
     options.tensor_shapes["x"] = {2, 2};
-    auto execution = execute_plan_module(std::get<GraphModule>(module_result), "model", options);
+    auto execution = execute_graph_module(std::get<GraphModule>(module_result), "model", options);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&execution)) {
         std::cerr << "executor-print: execution failed: " << diagnostic->toString() << '\n';
         return false;

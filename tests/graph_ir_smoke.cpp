@@ -97,7 +97,7 @@ bool graph_ok(const std::string& name, const std::string& source, std::size_t gr
     return true;
 }
 
-std::variant<GraphLayer, Diagnostic> graph_from_source(const std::string& source) {
+std::variant<Graph, Diagnostic> graph_from_source(const std::string& source) {
     auto lowered = lowerModule(source);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
         return *diagnostic;
@@ -107,26 +107,12 @@ std::variant<GraphLayer, Diagnostic> graph_from_source(const std::string& source
         return buildGraphLayer(module.layers.front());
     }
     if (!module.functions.empty()) {
-        auto res = buildGraphFunction(module.functions.front());
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&res)) {
-            return *diagnostic;
-        }
-        auto g_fn = std::get<GraphFunction>(res);
-        GraphLayer layer;
-        layer.name = g_fn.name;
-        layer.returnType = g_fn.returnType;
-        layer.values = g_fn.values;
-        layer.nodes = g_fn.nodes;
-        layer.inputs = g_fn.inputs;
-        layer.outputs = g_fn.outputs;
-        layer.namedValues = g_fn.namedValues;
-        return layer;
+        return buildGraphFunction(module.functions.front());
     }
     return Diagnostic::error(DiagnosticCode::TestError, "expected lowered layer");
 }
 
-template <typename GraphT>
-const GraphTensorType* named_tensor_type(const GraphT& graph, const std::string& name) {
+const GraphTensorType* named_tensor_type(const Graph& graph, const std::string& name) {
     auto found = graph.namedValues.find(name);
     if (found == graph.namedValues.end()) {
         return nullptr;
@@ -137,10 +123,9 @@ const GraphTensorType* named_tensor_type(const GraphT& graph, const std::string&
     return graph.values[found->second].tensorType ? &*graph.values[found->second].tensorType : nullptr;
 }
 
-template <typename GraphT>
 bool expect_named_tensor(
     const std::string& test_name,
-    const GraphT& graph,
+    const Graph& graph,
     const std::string& value_name,
     const std::string& expected
 ) {
@@ -158,37 +143,20 @@ bool expect_named_tensor(
     return true;
 }
 
-template <typename GraphT>
 const GraphParameter* find_graph_parameter(
-    const GraphT& graph,
+    const Graph& graph,
     const std::string& role,
     std::size_t ownerValue
 ) {
-    if constexpr (std::is_same_v<GraphT, GraphLayer>) {
-        auto found = std::find_if(graph.parameters.begin(), graph.parameters.end(), [&](const GraphParameter& parameter) {
-            return parameter.role == role && parameter.ownerValue == ownerValue;
-        });
-        return found == graph.parameters.end() ? nullptr : &*found;
-    } else {
-        return nullptr;
-    }
-}
-
-const GraphParameter* find_plan_parameter(
-    const Graph& plan,
-    const std::string& role,
-    std::size_t ownerValue
-) {
-    auto found = std::find_if(plan.parameters.begin(), plan.parameters.end(), [&](const GraphParameter& parameter) {
+    auto found = std::find_if(graph.parameters.begin(), graph.parameters.end(), [&](const GraphParameter& parameter) {
         return parameter.role == role && parameter.ownerValue == ownerValue;
     });
-    return found == plan.parameters.end() ? nullptr : &*found;
+    return found == graph.parameters.end() ? nullptr : &*found;
 }
 
-template <typename GraphT>
 bool expect_parameter(
     const std::string& test_name,
-    const GraphT& graph,
+    const Graph& graph,
     const std::string& role,
     std::size_t ownerValue,
     const std::string& expected_name,
@@ -235,7 +203,7 @@ bool matmul_relu_graph_ok() {
         std::cerr << "matmul-relu-graph: unexpected graph shape\n" << graphIrToString(module) << '\n';
         return false;
     }
-    const GraphLayer& graph = module.layers.front();
+    const Graph& graph = module.layers.front();
     if (graph.nodes[0].kind != GraphNodeKind::PrimitiveCall || graph.nodes[0].op != "matmul") {
         std::cerr << "matmul-relu-graph: expected first node to be primitive matmul\n";
         return false;
@@ -262,7 +230,7 @@ bool graph_infers_linear_symbolic_shape() {
         std::cerr << "linear-shape-inference: graph lowering failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    const GraphLayer& graph = std::get<GraphLayer>(graph_result);
+    const Graph& graph = std::get<Graph>(graph_result);
     if (!expect_named_tensor("linear-shape-inference", graph, "x", "float32[batch, 3]")) {
         return false;
     }
@@ -301,7 +269,7 @@ bool graph_infers_linear_symbolic_shape() {
         std::cerr << "linear-shape-inference: execution plan did not preserve inferred tensor metadata\n";
         return false;
     }
-    const GraphParameter* weight = find_plan_parameter(plan, "weight", owner);
+    const GraphParameter* weight = find_graph_parameter(plan, "weight", owner);
     if (weight == nullptr || weight->name != expected_weight ||
         graphTensorTypeToString(weight->tensorType) != "float32[3, 4]" ||
         weight->valueId >= plan.values.size() ||
@@ -323,7 +291,7 @@ bool graph_infers_reshape_and_flatten_shapes() {
         std::cerr << "reshape-flatten-shape-inference: graph lowering failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    const GraphLayer& graph = std::get<GraphLayer>(graph_result);
+    const Graph& graph = std::get<Graph>(graph_result);
     return expect_named_tensor("reshape-flatten-shape-inference", graph, "flat", "float32[2, 12]") &&
            expect_named_tensor("reshape-flatten-shape-inference", graph, "reshaped", "float32[4, 6]");
 }
@@ -339,7 +307,7 @@ bool graph_records_embedding_parameter() {
         std::cerr << "embedding-parameter: graph lowering failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    const GraphLayer& graph = std::get<GraphLayer>(graph_result);
+    const Graph& graph = std::get<Graph>(graph_result);
     if (!expect_named_tensor("embedding-parameter", graph, "y", "float32[batch, 8]")) {
         return false;
     }
@@ -368,14 +336,14 @@ bool graph_rejects_matmul_inner_mismatch() {
 }
 
 bool validation_accepts_valid_graph() {
-    GraphFunction graph;
+    Graph graph;
     graph.name = "valid";
     graph.values = {value(0, true), value(1, false)};
     graph.nodes = {constant_node(1)};
     graph.outputs = {1};
     graph.namedValues["x"] = 0;
 
-    if (auto diagnostic = validateGraphFunction(graph)) {
+    if (auto diagnostic = validateGraph(graph)) {
         std::cerr << "validation-valid: unexpected diagnostic: " << diagnostic->toString() << '\n';
         return false;
     }
@@ -383,12 +351,12 @@ bool validation_accepts_valid_graph() {
 }
 
 bool validation_rejects_missing_output() {
-    GraphFunction graph;
+    Graph graph;
     graph.name = "missing_output";
     graph.values = {value(0, true)};
     graph.outputs = {42};
 
-    auto diagnostic = validateGraphFunction(graph);
+    auto diagnostic = validateGraph(graph);
     if (!diagnostic || diagnostic->code != DiagnosticCode::GraphIrError ||
         diagnostic->severity != DiagnosticSeverity::Error || !diagnostic->help ||
         diagnostic->message.find("output 42") == std::string::npos) {
@@ -399,13 +367,13 @@ bool validation_rejects_missing_output() {
 }
 
 bool validation_rejects_read_before_production() {
-    GraphFunction graph;
+    Graph graph;
     graph.name = "bad_order";
     graph.values = {value(0, false), value(1, false)};
     graph.nodes = {binary_node(1, {0, 1})};
     graph.outputs = {1};
 
-    auto diagnostic = validateGraphFunction(graph);
+    auto diagnostic = validateGraph(graph);
     if (!diagnostic || diagnostic->message.find("before it is produced") == std::string::npos) {
         std::cerr << "validation-read-before-production: expected ordering diagnostic\n";
         return false;
@@ -414,13 +382,13 @@ bool validation_rejects_read_before_production() {
 }
 
 bool validation_rejects_bad_binary_shape() {
-    GraphFunction graph;
+    Graph graph;
     graph.name = "bad_binary";
     graph.values = {value(0, true), value(1, false)};
     graph.nodes = {binary_node(1, {0})};
     graph.outputs = {1};
 
-    auto diagnostic = validateGraphFunction(graph);
+    auto diagnostic = validateGraph(graph);
     if (!diagnostic || diagnostic->message.find("exactly two inputs") == std::string::npos) {
         std::cerr << "validation-bad-binary: expected binary input-count diagnostic\n";
         return false;

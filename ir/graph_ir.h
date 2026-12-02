@@ -140,7 +140,7 @@ struct GraphNode {
     std::optional<OpId> resolvedOp;
 };
 
-inline bool planOpIs(const GraphNode& op, OpId id) {
+inline bool graphNodeIsOp(const GraphNode& op, OpId id) {
     if (op.resolvedOp) {
         return *op.resolvedOp == id;
     }
@@ -199,9 +199,6 @@ struct Graph {
     bool isLayer = false;
 };
 
-using GraphFunction = Graph;
-using GraphLayer = Graph;
-
 struct GraphBuildSkipped {
     std::string functionName;
     std::string reason;
@@ -220,8 +217,7 @@ struct GraphOptimizationOptions {
     bool enableOperatorFusion = true;
 };
 
-using GraphFunctionResult = std::variant<Graph, Diagnostic>;
-using GraphLayerResult = std::variant<Graph, Diagnostic>;
+using GraphResult = std::variant<Graph, Diagnostic>;
 using GraphModuleResult = std::variant<GraphModule, Diagnostic>;
 
 inline GraphModule makeGraphModule(Graph graph) {
@@ -234,12 +230,10 @@ inline GraphModule makeGraphModule(Graph graph) {
     return module;
 }
 
-GraphFunctionResult buildGraphFunction(const FeFunction& function);
-GraphLayerResult buildGraphLayer(const FeLayer& layer);
+GraphResult buildGraphFunction(const FeFunction& function);
+GraphResult buildGraphLayer(const FeLayer& layer);
 GraphModuleResult buildGraphModule(const LoweredModule& module);
 std::optional<Diagnostic> validateGraph(const Graph& graph);
-std::optional<Diagnostic> validateGraphFunction(const Graph& graph);
-std::optional<Diagnostic> validateGraphLayer(const Graph& graph);
 std::string graphDimToString(const GraphDim& dim);
 std::string graphTensorTypeToString(const GraphTensorType& type);
 std::string graphModuleSummary(const GraphModule& module);

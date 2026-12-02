@@ -920,7 +920,7 @@ execute_apply(const GraphNode &op, const Graph &plan, const GraphValue &output,
         output.type.tensorDtype.value_or(closure->dtype);
     if (options.persistent_parameters != nullptr) {
       const GraphParameter *param =
-          find_plan_parameter(plan, op.inputs[0], "weight");
+          find_graph_parameter(plan, op.inputs[0], "weight");
       const std::string weight_name =
           param != nullptr
               ? param->name
@@ -984,7 +984,7 @@ execute_apply(const GraphNode &op, const Graph &plan, const GraphValue &output,
   return runtime_error("Unsupported graph apply operation");
 }
 
-std::variant<RuntimeExecutionState, Diagnostic> execute_plan_internal(
+std::variant<RuntimeExecutionState, Diagnostic> execute_graph_internal(
     const Graph &plan, const GraphExecutorOptions &options,
     const GraphModule *module, const std::vector<RuntimeValue> &arguments,
     std::set<std::string> &active_calls, RuntimeTensorWorkspace &workspace) {
@@ -1030,7 +1030,7 @@ std::variant<RuntimeExecutionState, Diagnostic> execute_plan_internal(
           break;
         }
         const GraphParameter *parameter =
-            find_plan_parameter_by_value(plan, value.id);
+            find_graph_parameter_by_value(plan, value.id);
         if (parameter == nullptr) {
           return runtime_error("Model parameter value '" + value.name +
                                "' is missing plan parameter metadata");
@@ -1076,7 +1076,7 @@ std::variant<RuntimeExecutionState, Diagnostic> execute_plan_internal(
       std::optional<std::variant<RuntimeValue, Diagnostic>> result;
       if (op.kind == GraphNodeKind::LibraryCall && module != nullptr && !op.opId &&
           !op.resolvedOp) {
-        const Graph *callee = find_plan(*module, op.op);
+        const Graph *callee = find_graph(*module, op.op);
         if (callee != nullptr) {
           std::vector<RuntimeValue> call_args;
           call_args.reserve(op.inputs.size());
@@ -1088,7 +1088,7 @@ std::variant<RuntimeExecutionState, Diagnostic> execute_plan_internal(
             }
             call_args.push_back(std::get<RuntimeValue>(std::move(input)));
           }
-          auto call_result = execute_plan_internal(
+          auto call_result = execute_graph_internal(
               *callee, options, module, call_args, active_calls, workspace);
           if (const auto *diagnostic = std::get_if<Diagnostic>(&call_result)) {
             return *diagnostic;
@@ -1198,8 +1198,8 @@ public_result_from_state(RuntimeExecutionState state,
 } // namespace
 
 GraphExecutionResultVariant
-execute_execution_plan(const Graph &plan,
-                       const GraphExecutorOptions &options) {
+execute_graph(const Graph &plan,
+              const GraphExecutorOptions &options) {
   std::set<std::string> active_calls;
   RuntimeTensorWorkspace local_workspace;
   RuntimeTensorWorkspace &workspace = options.tensor_workspace != nullptr
@@ -1215,8 +1215,8 @@ execute_execution_plan(const Graph &plan,
     executionPlan = &optimized_plan;
   }
 
-  auto state = execute_plan_internal(*executionPlan, options, nullptr, {},
-                                     active_calls, workspace);
+  auto state = execute_graph_internal(*executionPlan, options, nullptr, {},
+                                      active_calls, workspace);
   if (const auto *diagnostic = std::get_if<Diagnostic>(&state)) {
     return *diagnostic;
   }
@@ -1226,12 +1226,12 @@ execute_execution_plan(const Graph &plan,
 }
 
 GraphExecutionResultVariant
-execute_plan_module(const GraphModule &module, const std::string &entry,
-                    const GraphExecutorOptions &options) {
-  const Graph *plan = find_plan(module, entry);
+execute_graph_module(const GraphModule &module, const std::string &entry,
+                     const GraphExecutorOptions &options) {
+  const Graph *plan = find_graph(module, entry);
   if (plan == nullptr) {
     return runtime_error("Entry function '" + entry +
-                         "' not found in execution plan module");
+                         "' not found in graph module");
   }
   std::set<std::string> active_calls;
   RuntimeTensorWorkspace local_workspace;
@@ -1247,15 +1247,15 @@ execute_plan_module(const GraphModule &module, const std::string &entry,
     optimization_options.preserveIntermediateValues = false;
     optimized_module = optimizeGraphModule(module, optimization_options);
     execution_module = &optimized_module;
-    executionPlan = find_plan(*execution_module, entry);
+    executionPlan = find_graph(*execution_module, entry);
     if (executionPlan == nullptr) {
       return runtime_error("Entry function '" + entry +
-                           "' not found in optimized execution plan module");
+                           "' not found in optimized graph module");
     }
   }
 
-  auto state = execute_plan_internal(*executionPlan, options, execution_module,
-                                     {}, active_calls, workspace);
+  auto state = execute_graph_internal(*executionPlan, options, execution_module,
+                                      {}, active_calls, workspace);
   if (const auto *diagnostic = std::get_if<Diagnostic>(&state)) {
     return *diagnostic;
   }

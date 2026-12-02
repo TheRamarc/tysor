@@ -10,6 +10,6 @@
 // capture needed for backward passes. Similar to cpu_executor but with
 // extensions for training-specific semantics.
 std::optional<Diagnostic>
-run_train_plan_module(const LoweredModule &lowered, const GraphModule &module,
-                      const std::string &entry,
-                      const GraphExecutorOptions &options);
+run_train_graph_module(const LoweredModule &lowered, const GraphModule &module,
+                       const std::string &entry,
+                       const GraphExecutorOptions &options);

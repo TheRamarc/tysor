@@ -27,7 +27,7 @@ bool unsupported_plan_rejects_before_native_context() {
     });
     module.layers.push_back(std::move(plan));
 
-    auto result = execute_metal_plan_module(module, "model", GraphExecutorOptions{});
+    auto result = execute_metal_graph_module(module, "model", GraphExecutorOptions{});
     const auto* diagnostic = std::get_if<Diagnostic>(&result);
     if (diagnostic == nullptr ||
         diagnostic->code != DiagnosticCode::RuntimeExecutionError ||
@@ -81,7 +81,7 @@ bool activation_plan_passes_preflight() {
 
     GraphExecutorOptions options;
     options.tensor_shapes["x"] = {2, 3};
-    auto result = execute_metal_plan_module(module, "model", options);
+    auto result = execute_metal_graph_module(module, "model", options);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&result)) {
         if (diagnostic->message.find("does not support") != std::string::npos ||
             diagnostic->message.find("GELU") != std::string::npos) {
@@ -126,7 +126,7 @@ bool linear_plan_passes_preflight() {
 
     GraphExecutorOptions options;
     options.tensor_shapes["x"] = {2, 3};
-    auto result = execute_metal_plan_module(module, "model", options);
+    auto result = execute_metal_graph_module(module, "model", options);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&result)) {
         if (diagnostic->message.find("does not support") != std::string::npos ||
             diagnostic->message.find("linear") != std::string::npos) {

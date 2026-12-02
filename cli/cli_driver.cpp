@@ -99,8 +99,8 @@ std::optional<Diagnostic> run_entry_function(const CompiledProgram& compiled, co
     
     // Dispatch to the correct backend executor
     auto execution = options.backend == BackendKind::Metal
-        ? execute_metal_plan_module(*compiled.graph, options.entry, executor_options)
-        : execute_plan_module(*compiled.graph, options.entry, executor_options);
+        ? execute_metal_graph_module(*compiled.graph, options.entry, executor_options)
+        : execute_graph_module(*compiled.graph, options.entry, executor_options);
         
     if (const auto* diagnostic = std::get_if<Diagnostic>(&execution)) {
         return *diagnostic;
@@ -169,7 +169,7 @@ int run_program(CliOptions options) {
         }
         GraphExecutorOptions executor_options;
         executor_options.tensor_shapes = options.tensor_shapes;
-        if (const auto diagnostic = run_backward_plan_module(compiled.lowered, *compiled.graph, options.entry, executor_options)) {
+        if (const auto diagnostic = run_backward_graph_module(compiled.lowered, *compiled.graph, options.entry, executor_options)) {
             std::cout.flush();
             std::cerr << diagnostic->toString() << '\n';
             return 1;
@@ -185,7 +185,7 @@ int run_program(CliOptions options) {
         }
         GraphExecutorOptions executor_options;
         executor_options.tensor_shapes = options.tensor_shapes;
-        if (const auto diagnostic = run_train_plan_module(compiled.lowered, *compiled.graph, options.entry, executor_options)) {
+        if (const auto diagnostic = run_train_graph_module(compiled.lowered, *compiled.graph, options.entry, executor_options)) {
             std::cout.flush();
             std::cerr << diagnostic->toString() << '\n';
             return 1;

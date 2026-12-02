@@ -35,7 +35,7 @@ int main() {
 
     GraphExecutorOptions executor_options;
     executor_options.tensor_shapes = options.tensor_shapes;
-    if (auto diagnostic = run_backward_plan_module(compiled.lowered, *compiled.graph, "model", executor_options)) {
+    if (auto diagnostic = run_backward_graph_module(compiled.lowered, *compiled.graph, "model", executor_options)) {
         std::cerr << diagnostic->toString() << '\n';
         return 1;
     }
