@@ -509,5 +509,6 @@ private:
 };
 
 std::string typeToString(const Type &type);
+int countStageSites(const Expr &expr);
 std::string programSummary(const Program &program);
 std::string astToString(const Program &program);

@@ -5,6 +5,8 @@
 #include <iosfwd>
 #include <optional>
 #include <string>
+#include <utility>
+#include <variant>
 
 /**
  * @brief Represents the severity level of a diagnostic message.
@@ -180,3 +182,24 @@ struct Diagnostic {
  * @return The modified output stream.
  */
 std::ostream& operator<<(std::ostream& out, const Diagnostic& diagnostic);
+
+#define TYSOR_PP_CAT_IMPL(a, b) a##b
+#define TYSOR_PP_CAT(a, b) TYSOR_PP_CAT_IMPL(a, b)
+
+#define TYSOR_RETURN_IF_ERROR(expr)                                            \
+  do {                                                                         \
+    if (auto tysor_err_status_ = (expr)) {                                     \
+      return std::move(*tysor_err_status_);                                    \
+    }                                                                          \
+  } while (false)
+
+#define TYSOR_ASSIGN_OR_RETURN_IMPL(tmp_var, err_var, lhs, expr)               \
+  auto tmp_var = (expr);                                                       \
+  if (const auto* err_var = std::get_if<Diagnostic>(&tmp_var)) {               \
+    return *err_var;                                                           \
+  }                                                                            \
+  lhs = std::get<0>(std::move(tmp_var))
+
+#define TYSOR_ASSIGN_OR_RETURN(lhs, expr)                                      \
+  TYSOR_ASSIGN_OR_RETURN_IMPL(TYSOR_PP_CAT(tysor_res_, __LINE__),              \
+                              TYSOR_PP_CAT(tysor_err_, __LINE__), lhs, expr)

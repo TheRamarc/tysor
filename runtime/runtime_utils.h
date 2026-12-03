@@ -261,3 +261,86 @@ inline std::variant<SimpleTensor, Diagnostic> build_tensor_from_plan_constant(
     std::string dtype = output.tensorType->dtype.value_or(output.type.tensorDtype.value_or("float32"));
     return SimpleTensor{std::move(shape), std::move(data), std::move(dtype)};
 }
+
+inline std::optional<OpId> resolved_op_id(const GraphNode& op) {
+    if (op.resolvedOp) {
+        return op.resolvedOp;
+    }
+    return lookupOpId(op.op);
+}
+
+inline std::string parameter_name_or_fallback(
+    const Graph& plan,
+    std::size_t owner_value,
+    const std::string& prefix,
+    const std::string& role
+) {
+    if (const GraphParameter* param = find_graph_parameter(plan, owner_value, role)) {
+        return param->name;
+    }
+    return prefix + "_" + std::to_string(owner_value) + "_" + role;
+}
+
+template <typename RequireInt, typename RequireBool>
+inline std::variant<LinearClosure, Diagnostic> build_linear_closure(
+    const GraphNode& op,
+    const GraphValue& output,
+    RequireInt&& require_int_fn,
+    RequireBool&& require_bool_fn,
+    DiagnosticCode error_code = DiagnosticCode::RuntimeError
+) {
+    LinearClosure closure;
+    if (output.type.callableReturn && output.type.callableReturn->tensorDtype) {
+        closure.dtype = *output.type.callableReturn->tensorDtype;
+    }
+    if (op.inputs.size() == 1) {
+        TYSOR_ASSIGN_OR_RETURN(std::int64_t out_features, require_int_fn(op.inputs[0], "out_features"));
+        closure.out_features = out_features;
+        return closure;
+    }
+    if (op.inputs.size() < 2 || op.inputs.size() > 3) {
+        return Diagnostic::error(error_code, "linear constructor expected 1 to 3 arguments");
+    }
+    if (op.inputs.size() == 2) {
+        auto maybe_bool = require_bool_fn(op.inputs[1], "linear with_bias");
+        if (const auto* with_bias = std::get_if<bool>(&maybe_bool)) {
+            TYSOR_ASSIGN_OR_RETURN(std::int64_t out_features, require_int_fn(op.inputs[0], "out_features"));
+            closure.out_features = out_features;
+            closure.with_bias = *with_bias;
+            return closure;
+        }
+    }
+    TYSOR_ASSIGN_OR_RETURN(std::int64_t in_features, require_int_fn(op.inputs[0], "in_features"));
+    TYSOR_ASSIGN_OR_RETURN(std::int64_t out_features, require_int_fn(op.inputs[1], "out_features"));
+    closure.in_features = in_features;
+    closure.out_features = out_features;
+    if (op.inputs.size() == 3) {
+        TYSOR_ASSIGN_OR_RETURN(bool with_bias, require_bool_fn(op.inputs[2], "with_bias"));
+        closure.with_bias = with_bias;
+    }
+    return closure;
+}
+
+template <typename RequireInt>
+inline std::variant<EmbeddingClosure, Diagnostic> build_embedding_closure(
+    const GraphNode& op,
+    const GraphValue& output,
+    RequireInt&& require_int_fn,
+    DiagnosticCode error_code = DiagnosticCode::RuntimeError
+) {
+    if (op.inputs.size() != 2) {
+        return Diagnostic::error(error_code, "Embedding constructor expected num_embeddings and embedding_dim");
+    }
+    TYSOR_ASSIGN_OR_RETURN(std::int64_t num_embeddings, require_int_fn(op.inputs[0], "num_embeddings"));
+    TYSOR_ASSIGN_OR_RETURN(std::int64_t embedding_dim, require_int_fn(op.inputs[1], "embedding_dim"));
+    if (num_embeddings <= 0 || embedding_dim <= 0) {
+        return Diagnostic::error(error_code, "Embedding dimensions must be positive");
+    }
+    EmbeddingClosure closure;
+    closure.num_embeddings = num_embeddings;
+    closure.embedding_dim = embedding_dim;
+    if (output.type.callableReturn && output.type.callableReturn->tensorDtype) {
+        closure.dtype = *output.type.callableReturn->tensorDtype;
+    }
+    return closure;
+}

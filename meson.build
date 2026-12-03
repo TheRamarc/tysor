@@ -31,17 +31,57 @@ frontend_sources = files(
   'frontend/lexer.cpp',
   'frontend/ops.cpp',
   'frontend/parser.cpp',
+  'frontend/parser_ast.cpp',
+  'frontend/parser_expr.cpp',
   'frontend/semantic_analyzer.cpp',
+  'frontend/semantic_config.cpp',
+  'frontend/semantic_expr.cpp',
+  'ir/frontend_const_eval.cpp',
   'ir/frontend_ir.cpp',
+  'ir/frontend_ir_print.cpp',
+  'ir/graph_builder.cpp',
   'ir/graph_ir.cpp',
+  'ir/graph_scheduler.cpp',
+  'ir/graph_shape.cpp',
 )
 
-runtime_sources = files(
-  'backend/cpu/cpu_backward.cpp',
-  'backend/cpu/cpu_forward.cpp',
-  'backend/cpu/cpu_kernels.cpp',
-  'runtime/runtime_tensor.cpp',
-  'runtime/train_executor.cpp',
+frontend_lib = static_library(
+  'tysor_frontend',
+  frontend_sources,
+  include_directories: include_dirs,
+  cpp_args: cpp_args,
+)
+
+cli_common_lib = static_library(
+  'tysor_cli_common',
+  files(
+    'cli/cli_args.cpp',
+    'cli/cli_pipeline.cpp',
+  ),
+  include_directories: include_dirs,
+  cpp_args: cpp_args,
+)
+
+cpu_forward_lib = static_library(
+  'tysor_cpu_forward',
+  files(
+    'backend/cpu/cpu_forward.cpp',
+    'backend/cpu/cpu_forward_ops.cpp',
+    'backend/cpu/cpu_kernels.cpp',
+    'runtime/runtime_tensor.cpp',
+  ),
+  include_directories: include_dirs,
+  cpp_args: cpp_args,
+)
+
+cpu_backward_lib = static_library(
+  'tysor_cpu_backward',
+  files(
+    'backend/cpu/cpu_backward.cpp',
+    'backend/cpu/cpu_backward_ops.cpp',
+  ),
+  include_directories: include_dirs,
+  cpp_args: cpp_args,
 )
 
 metal_bridge = []
@@ -69,140 +109,135 @@ if host_machine.system() == 'darwin'
   objcpp_args += ['-fobjc-arc']
 endif
 
-tysor = executable(
-  'tysor',
+metal_lib = static_library(
+  'tysor_metal',
   files(
-    'cli/main.cpp',
+    'backend/metal/metal_dispatch.cpp',
     'backend/metal/metal_executor.cpp',
-    'cli/cli_args.cpp',
-    'cli/cli_driver.cpp',
-    'cli/cli_pipeline.cpp',
-  ) + frontend_sources + runtime_sources + metal_bridge,
+  ) + metal_bridge,
   include_directories: include_dirs,
   cpp_args: cpp_args,
   objcpp_args: objcpp_args,
   dependencies: metal_deps,
 )
 
-parser_smoke = executable(
-  'cpptysor_parser_smoke',
-  files('tests/parser_smoke.cpp') + frontend_sources,
+tysor = executable(
+  'tysor',
+  files(
+    'cli/main.cpp',
+    'cli/cli_driver.cpp',
+    'runtime/train_executor.cpp',
+  ),
   include_directories: include_dirs,
   cpp_args: cpp_args,
+  link_with: [
+    cli_common_lib,
+    metal_lib,
+    cpu_backward_lib,
+    cpu_forward_lib,
+    frontend_lib,
+  ],
+)
+
+parser_smoke = executable(
+  'cpptysor_parser_smoke',
+  files('tests/parser_smoke.cpp'),
+  include_directories: include_dirs,
+  cpp_args: cpp_args,
+  link_with: frontend_lib,
 )
 
 semantic_smoke = executable(
   'cpptysor_semantic_smoke',
-  files('tests/semantic_smoke.cpp') + frontend_sources,
+  files('tests/semantic_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
+  link_with: frontend_lib,
 )
 
 frontend_ir_smoke = executable(
   'cpptysor_frontend_ir_smoke',
-  files('tests/frontend_ir_smoke.cpp') + frontend_sources,
+  files('tests/frontend_ir_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
+  link_with: frontend_lib,
 )
 
 graph_ir_smoke = executable(
   'cpptysor_graph_ir_smoke',
-  files('tests/graph_ir_smoke.cpp') + frontend_sources,
+  files('tests/graph_ir_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
+  link_with: frontend_lib,
 )
 
 ops_smoke = executable(
   'cpptysor_ops_smoke',
-  files(
-    'tests/ops_smoke.cpp',
-    'core/arena.cpp',
-    'core/diagnostic.cpp',
-    'frontend/lexer.cpp',
-    'frontend/ops.cpp',
-    'frontend/parser.cpp',
-  ),
+  files('tests/ops_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
+  link_with: frontend_lib,
 )
 
 execution_plan_smoke = executable(
   'cpptysor_execution_plan_smoke',
-  files('tests/execution_plan_smoke.cpp') + frontend_sources,
+  files('tests/execution_plan_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
+  link_with: frontend_lib,
 )
 
 graph_executor_smoke = executable(
   'cpptysor_graph_executor_smoke',
-  files(
-    'tests/graph_executor_smoke.cpp',
-    'backend/cpu/cpu_forward.cpp',
-    'backend/cpu/cpu_kernels.cpp',
-    'runtime/runtime_tensor.cpp',
-  ) + frontend_sources,
+  files('tests/graph_executor_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
+  link_with: [cpu_forward_lib, frontend_lib],
 )
 
 runtime_bench = executable(
   'cpptysor_runtime_bench',
-  files(
-    'bench/runtime_bench.cpp',
-    'cli/cli_args.cpp',
-    'cli/cli_pipeline.cpp',
-    'backend/cpu/cpu_forward.cpp',
-    'backend/cpu/cpu_kernels.cpp',
-    'runtime/runtime_tensor.cpp',
-  ) + frontend_sources,
+  files('bench/runtime_bench.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
+  link_with: [cli_common_lib, cpu_forward_lib, frontend_lib],
 )
 
 backward_smoke = executable(
   'cpptysor_backward_smoke',
-  files(
-    'tests/backward_smoke.cpp',
-    'cli/cli_args.cpp',
-    'cli/cli_pipeline.cpp',
-    'backend/cpu/cpu_backward.cpp',
-    'backend/cpu/cpu_forward.cpp',
-    'backend/cpu/cpu_kernels.cpp',
-    'runtime/runtime_tensor.cpp',
-  ) + frontend_sources,
+  files('tests/backward_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
+  link_with: [
+    cli_common_lib,
+    cpu_backward_lib,
+    cpu_forward_lib,
+    frontend_lib,
+  ],
 )
 
 train_smoke = executable(
   'cpptysor_train_smoke',
   files(
     'tests/train_smoke.cpp',
-    'cli/cli_args.cpp',
-    'cli/cli_pipeline.cpp',
-    'backend/cpu/cpu_backward.cpp',
-    'backend/cpu/cpu_forward.cpp',
-    'backend/cpu/cpu_kernels.cpp',
-    'runtime/runtime_tensor.cpp',
     'runtime/train_executor.cpp',
-  ) + frontend_sources,
+  ),
   include_directories: include_dirs,
   cpp_args: cpp_args,
+  link_with: [
+    cli_common_lib,
+    cpu_backward_lib,
+    cpu_forward_lib,
+    frontend_lib,
+  ],
 )
 
 metal_executor_smoke = executable(
   'cpptysor_metal_executor_smoke',
-  files(
-    'tests/metal_executor_smoke.cpp',
-    'backend/metal/metal_executor.cpp',
-    'backend/cpu/cpu_forward.cpp',
-    'backend/cpu/cpu_kernels.cpp',
-    'runtime/runtime_tensor.cpp',
-  ) + frontend_sources + metal_bridge,
+  files('tests/metal_executor_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
-  objcpp_args: objcpp_args,
-  dependencies: metal_deps,
+  link_with: [metal_lib, cpu_forward_lib, frontend_lib],
 )
 
 test('parser_smoke', parser_smoke)

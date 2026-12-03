@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frontend_ir.h"
+#include "ops.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -317,6 +318,11 @@ struct EmbeddingClosure {
     // What mutates it: Defined at model instantiation.
     std::int64_t embedding_dim = 0;
     std::string dtype = "float32";
+};
+
+struct ActivationClosure {
+    OpId op = OpId::Silu;
+    double probability = 0.0;
 };
 
 // C++17-friendly non-owning shape view. This keeps shape APIs lightweight
