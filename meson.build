@@ -41,6 +41,7 @@ frontend_sources = files(
   'ir/frontend_ir_print.cpp',
   'ir/graph_builder.cpp',
   'ir/graph_ir.cpp',
+  'ir/graph_params.cpp',
   'ir/graph_scheduler.cpp',
   'ir/graph_shape.cpp',
 )

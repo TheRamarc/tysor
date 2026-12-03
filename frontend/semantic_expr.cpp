@@ -116,21 +116,15 @@ SemanticAnalyzer::analyzeExpr(const Expr &expr, const Program &program) {
         } else if constexpr (std::is_same_v<T, TupleExpr>) {
           std::vector<Type> types;
           for (const auto &element : value.elements) {
-            auto analyzed = analyzeExpr(*element, program);
-            if (const auto *diagnostic = std::get_if<Diagnostic>(&analyzed)) {
-              return *diagnostic;
-            }
-            types.push_back(std::get<Type>(std::move(analyzed)));
+            TYSOR_ASSIGN_OR_RETURN(Type item, analyzeExpr(*element, program));
+            types.push_back(std::move(item));
           }
           return Type::tuple(std::move(types));
         } else if constexpr (std::is_same_v<T, ListExpr>) {
           std::vector<Type> types;
           for (const auto &element : value.elements) {
-            auto analyzed = analyzeExpr(*element, program);
-            if (const auto *diagnostic = std::get_if<Diagnostic>(&analyzed)) {
-              return *diagnostic;
-            }
-            Type element_type = std::get<Type>(std::move(analyzed));
+            TYSOR_ASSIGN_OR_RETURN(Type element_type,
+                                   analyzeExpr(*element, program));
             const bool known = std::any_of(
                 types.begin(), types.end(), [&](const Type &known_type) {
                   return isCompatible(known_type, element_type);
@@ -175,20 +169,13 @@ SemanticAnalyzer::visitCall(const Expr &expr, const std::string &callee,
                             const SourceSpan &span, const Program &program) {
   auto function = functions_.find(callee);
   if (function != functions_.end()) {
-    if (auto diagnostic = ensureCallAllowed(callee, false, span)) {
-      return *diagnostic;
-    }
-    if (auto diagnostic =
-            validateSignatureArity(function->second, args.size(), span)) {
-      return *diagnostic;
-    }
+    TYSOR_RETURN_IF_ERROR(ensureCallAllowed(callee, false, span));
+    TYSOR_RETURN_IF_ERROR(
+        validateSignatureArity(function->second, args.size(), span));
     std::vector<Type> argTypes;
     for (std::size_t index = 0; index < args.size(); ++index) {
-      auto analyzed = analyzeExpr(*args[index].value, program);
-      if (const auto *diagnostic = std::get_if<Diagnostic>(&analyzed)) {
-        return *diagnostic;
-      }
-      Type actual = std::get<Type>(std::move(analyzed));
+      TYSOR_ASSIGN_OR_RETURN(Type actual,
+                             analyzeExpr(*args[index].value, program));
       argTypes.push_back(actual);
       if (index < function->second.argTypes.size() &&
           !isCompatible(function->second.argTypes[index], actual)) {
@@ -209,20 +196,13 @@ SemanticAnalyzer::visitCall(const Expr &expr, const std::string &callee,
 
   auto layer = layers_.find(callee);
   if (layer != layers_.end()) {
-    if (auto diagnostic = ensureCallAllowed(callee, true, span)) {
-      return *diagnostic;
-    }
-    if (auto diagnostic =
-            validateSignatureArity(layer->second, args.size(), span)) {
-      return *diagnostic;
-    }
+    TYSOR_RETURN_IF_ERROR(ensureCallAllowed(callee, true, span));
+    TYSOR_RETURN_IF_ERROR(
+        validateSignatureArity(layer->second, args.size(), span));
     std::vector<Type> argTypes;
     for (std::size_t index = 0; index < args.size(); ++index) {
-      auto analyzed = analyzeExpr(*args[index].value, program);
-      if (const auto *diagnostic = std::get_if<Diagnostic>(&analyzed)) {
-        return *diagnostic;
-      }
-      Type actual = std::get<Type>(std::move(analyzed));
+      TYSOR_ASSIGN_OR_RETURN(Type actual,
+                             analyzeExpr(*args[index].value, program));
       argTypes.push_back(actual);
       if (index < layer->second.argTypes.size() &&
           !isCompatible(layer->second.argTypes[index], actual)) {
@@ -246,11 +226,7 @@ SemanticAnalyzer::visitCall(const Expr &expr, const std::string &callee,
           "Callable value '" + callee +
               "' must be invoked with exactly one pipeline/input argument");
     }
-    auto input = analyzeExpr(*args[0].value, program);
-    if (const auto *diagnostic = std::get_if<Diagnostic>(&input)) {
-      return *diagnostic;
-    }
-    Type input_type = std::get<Type>(std::move(input));
+    TYSOR_ASSIGN_OR_RETURN(Type input_type, analyzeExpr(*args[0].value, program));
     Type result = semantic_detail::tensor_any();
     if (symbol->type.callableReturn) {
       if (symbol->type.callableReturn->base == TypeBase::Tensor &&
@@ -273,16 +249,9 @@ SemanticAnalyzer::visitCall(const Expr &expr, const std::string &callee,
 std::variant<Type, Diagnostic>
 SemanticAnalyzer::visitUnary(const Expr &operand, TokenType op,
                              const SourceSpan &span, const Program &program) {
-  auto analyzed = analyzeExpr(operand, program);
-  if (const auto *diagnostic = std::get_if<Diagnostic>(&analyzed)) {
-    return *diagnostic;
-  }
-  Type operand_type = std::get<Type>(std::move(analyzed));
+  TYSOR_ASSIGN_OR_RETURN(Type operand_type, analyzeExpr(operand, program));
   if (op == TokenType::Bang) {
-    if (auto diagnostic =
-            ensureConditionType(operand_type, span, "Unary '!'")) {
-      return *diagnostic;
-    }
+    TYSOR_RETURN_IF_ERROR(ensureConditionType(operand_type, span, "Unary '!'"));
     return Type::boolType();
   }
   if (op == TokenType::Minus && !(operand_type.base == TypeBase::Int ||
@@ -318,16 +287,8 @@ SemanticAnalyzer::visitBinary(const Expr &expr, const Expr &lhs, const Expr &rhs
         "Only config field access of the form configName.field is supported");
   }
 
-  auto left = analyzeExpr(lhs, program);
-  if (const auto *diagnostic = std::get_if<Diagnostic>(&left)) {
-    return *diagnostic;
-  }
-  auto right = analyzeExpr(rhs, program);
-  if (const auto *diagnostic = std::get_if<Diagnostic>(&right)) {
-    return *diagnostic;
-  }
-  Type lhs_type = std::get<Type>(std::move(left));
-  Type rhs_type = std::get<Type>(std::move(right));
+  TYSOR_ASSIGN_OR_RETURN(Type lhs_type, analyzeExpr(lhs, program));
+  TYSOR_ASSIGN_OR_RETURN(Type rhs_type, analyzeExpr(rhs, program));
 
   if (op == TokenType::Plus || op == TokenType::Minus ||
       op == TokenType::Star || op == TokenType::Slash ||
@@ -382,25 +343,11 @@ std::variant<Type, Diagnostic>
 SemanticAnalyzer::visitTernary(const Expr &thenExpr, const Expr &condition,
                                const Expr &elseExpr, const SourceSpan &span,
                                const Program &program) {
-  auto condition_type = analyzeExpr(condition, program);
-  if (const auto *diagnostic = std::get_if<Diagnostic>(&condition_type)) {
-    return *diagnostic;
-  }
-  if (auto diagnostic =
-          ensureConditionType(std::get<Type>(condition_type), condition.span,
-                              "Ternary condition")) {
-    return *diagnostic;
-  }
-  auto left = analyzeExpr(thenExpr, program);
-  if (const auto *diagnostic = std::get_if<Diagnostic>(&left)) {
-    return *diagnostic;
-  }
-  auto right = analyzeExpr(elseExpr, program);
-  if (const auto *diagnostic = std::get_if<Diagnostic>(&right)) {
-    return *diagnostic;
-  }
-  Type then_type = std::get<Type>(std::move(left));
-  Type else_type = std::get<Type>(std::move(right));
+  TYSOR_ASSIGN_OR_RETURN(Type condition_type, analyzeExpr(condition, program));
+  TYSOR_RETURN_IF_ERROR(ensureConditionType(condition_type, condition.span,
+                                            "Ternary condition"));
+  TYSOR_ASSIGN_OR_RETURN(Type then_type, analyzeExpr(thenExpr, program));
+  TYSOR_ASSIGN_OR_RETURN(Type else_type, analyzeExpr(elseExpr, program));
   if (!isCompatible(then_type, else_type) &&
       !isCompatible(else_type, then_type)) {
     return error(span, "Ternary branches must have compatible types");
@@ -561,11 +508,8 @@ std::variant<Type, Diagnostic> SemanticAnalyzer::analyzeArrowCall(
     const SourceSpan &span, const Type &input_type, const Program &program) {
   std::vector<Type> argTypes{input_type};
   for (const auto &arg : args) {
-    auto analyzed = analyzeExpr(*arg.value, program);
-    if (const auto *diagnostic = std::get_if<Diagnostic>(&analyzed)) {
-      return *diagnostic;
-    }
-    argTypes.push_back(std::get<Type>(std::move(analyzed)));
+    TYSOR_ASSIGN_OR_RETURN(Type analyzed, analyzeExpr(*arg.value, program));
+    argTypes.push_back(std::move(analyzed));
   }
 
   auto function = functions_.find(callee);
@@ -578,25 +522,18 @@ std::variant<Type, Diagnostic> SemanticAnalyzer::analyzeArrowCall(
                                "cannot be used inside fn");
       }
       std::vector<Type> ctor_arg_types(argTypes.begin() + 1, argTypes.end());
-      if (auto diagnostic = validateSignatureArity(
-              function->second, ctor_arg_types.size(), span)) {
-        return *diagnostic;
-      }
+      TYSOR_RETURN_IF_ERROR(validateSignatureArity(
+          function->second, ctor_arg_types.size(), span));
       stage_type = semantic_detail::infer_call_result_type(
           callee, function->second.returnType, ctor_arg_types);
     } else {
-      if (auto diagnostic =
-              validateSignatureArity(function->second, argTypes.size(), span)) {
-        return *diagnostic;
-      }
+      TYSOR_RETURN_IF_ERROR(
+          validateSignatureArity(function->second, argTypes.size(), span));
       stage_type = semantic_detail::infer_call_result_type(
           callee, function->second.returnType, argTypes);
     }
-    auto unwrapped = unwrapCallableStage(stage_type, input_type);
-    if (const auto *diagnostic = std::get_if<Diagnostic>(&unwrapped)) {
-      return *diagnostic;
-    }
-    Type result = std::get<Type>(std::move(unwrapped));
+    TYSOR_ASSIGN_OR_RETURN(Type result,
+                           unwrapCallableStage(stage_type, input_type));
     recordCall(expr.id, span, callee,
                isBuiltinOp(callee) ? SemanticCallTargetKind::BuiltinFunction
                                    : SemanticCallTargetKind::Function,
@@ -606,9 +543,7 @@ std::variant<Type, Diagnostic> SemanticAnalyzer::analyzeArrowCall(
 
   auto layer = layers_.find(callee);
   if (layer != layers_.end()) {
-    if (auto diagnostic = ensureCallAllowed(callee, true, span)) {
-      return *diagnostic;
-    }
+    TYSOR_RETURN_IF_ERROR(ensureCallAllowed(callee, true, span));
     Type result = layer->second.returnType;
     recordCall(expr.id, span, callee, SemanticCallTargetKind::Layer, result, true);
     return result;
@@ -624,11 +559,8 @@ std::variant<Type, Diagnostic> SemanticAnalyzer::analyzeArrowCall(
                        "' is a callable/layer value and cannot be used inside "
                        "fn; fn arrow stages must stay function-only");
     }
-    auto unwrapped = unwrapCallableStage(symbol->type, input_type);
-    if (const auto *diagnostic = std::get_if<Diagnostic>(&unwrapped)) {
-      return *diagnostic;
-    }
-    Type result = std::get<Type>(std::move(unwrapped));
+    TYSOR_ASSIGN_OR_RETURN(Type result,
+                           unwrapCallableStage(symbol->type, input_type));
     recordCall(expr.id, span, callee, SemanticCallTargetKind::CallableLocal, result,
                true);
     return result;

@@ -117,44 +117,31 @@ public:
                 if (!decl->hasValue || !decl->value) {
                     return graph_detail::graph_error("Graph builder expected value");
                 }
-                auto valueId = lower_expr(decl->value, graph);
-                if (const auto* diagnostic = std::get_if<Diagnostic>(&valueId)) {
-                    return *diagnostic;
-                }
-                graph.namedValues[decl->name] = std::get<std::size_t>(valueId);
-                graph.values[std::get<std::size_t>(valueId)].name = decl->name;
+                TYSOR_ASSIGN_OR_RETURN(std::size_t valueId, lower_expr(decl->value, graph));
+                graph.namedValues[decl->name] = valueId;
+                graph.values[valueId].name = decl->name;
             } else if (const auto* assign = std::get_if<FeAssignStmt>(&stmt.kind)) {
                 if (is_frontend_only_expr(assign->value)) {
                     continue;
                 }
-                auto valueId = lower_expr(assign->value, graph);
-                if (const auto* diagnostic = std::get_if<Diagnostic>(&valueId)) {
-                    return *diagnostic;
-                }
-                graph.namedValues[assign->name] = std::get<std::size_t>(valueId);
-                graph.values[std::get<std::size_t>(valueId)].name = assign->name;
+                TYSOR_ASSIGN_OR_RETURN(std::size_t valueId, lower_expr(assign->value, graph));
+                graph.namedValues[assign->name] = valueId;
+                graph.values[valueId].name = assign->name;
             } else if (const auto* ret = std::get_if<FeReturnStmt>(&stmt.kind)) {
-                auto output_id = lower_expr(ret->value, graph);
-                if (const auto* diagnostic = std::get_if<Diagnostic>(&output_id)) {
-                    return *diagnostic;
-                }
-                graph.outputs.push_back(std::get<std::size_t>(output_id));
+                TYSOR_ASSIGN_OR_RETURN(std::size_t output_id, lower_expr(ret->value, graph));
+                graph.outputs.push_back(output_id);
             } else if (const auto* expr_stmt = std::get_if<FeExprStmt>(&stmt.kind)) {
                 if (is_frontend_only_expr(expr_stmt->value)) {
                     continue;
                 }
-                auto valueId = lower_expr(expr_stmt->value, graph);
-                if (const auto* diagnostic = std::get_if<Diagnostic>(&valueId)) {
-                    return *diagnostic;
-                }
+                TYSOR_ASSIGN_OR_RETURN(std::size_t valueId, lower_expr(expr_stmt->value, graph));
+                (void)valueId;
             } else {
                 return graph_detail::graph_error("Graph builder currently supports straight-line statements only");
             }
         }
 
-        if (auto diagnostic = validateGraph(graph)) {
-            return *diagnostic;
-        }
+        TYSOR_RETURN_IF_ERROR(validateGraph(graph));
         return graph;
     }
 
@@ -173,9 +160,7 @@ private:
             constant.value,
             {},
         };
-        if (auto diagnostic = graph_detail::append_node(graph, std::move(node))) {
-            return *diagnostic;
-        }
+        TYSOR_RETURN_IF_ERROR(graph_detail::append_node(graph, std::move(node)));
         return output;
     }
 
@@ -184,14 +169,8 @@ private:
     }
 
     std::variant<std::size_t, Diagnostic> lowerBinaryExpr(const FeBinaryExpr& binary, const FeType& type, Graph& graph) const {
-        auto lhs = lower_expr(binary.lhs, graph);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&lhs)) {
-            return *diagnostic;
-        }
-        auto rhs = lower_expr(binary.rhs, graph);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&rhs)) {
-            return *diagnostic;
-        }
+        TYSOR_ASSIGN_OR_RETURN(std::size_t lhs, lower_expr(binary.lhs, graph));
+        TYSOR_ASSIGN_OR_RETURN(std::size_t rhs, lower_expr(binary.rhs, graph));
         const std::size_t output = graph_detail::append_value(graph, std::string{}, type, false);
         GraphNode node{
             GraphNodeKind::Binary,
@@ -200,11 +179,9 @@ private:
             std::nullopt,
             binary.op,
             FeValue::none(),
-            {std::get<std::size_t>(lhs), std::get<std::size_t>(rhs)},
+            {lhs, rhs},
         };
-        if (auto diagnostic = graph_detail::append_node(graph, std::move(node))) {
-            return *diagnostic;
-        }
+        TYSOR_RETURN_IF_ERROR(graph_detail::append_node(graph, std::move(node)));
         return output;
     }
 
@@ -215,9 +192,7 @@ private:
             }
             std::vector<std::int64_t> shape;
             std::vector<FeValue> flat_values;
-            if (auto diagnostic = extract_tensor_literal(call.args[0].value, shape, flat_values)) {
-                return *diagnostic;
-            }
+            TYSOR_RETURN_IF_ERROR(extract_tensor_literal(call.args[0].value, shape, flat_values));
             std::vector<GraphDim> dims;
             dims.reserve(shape.size());
             for (const std::int64_t dim : shape) {
@@ -244,18 +219,13 @@ private:
                 FeValue::listValue(std::move(flat_values)),
                 {},
             };
-            if (auto diagnostic = graph_detail::append_node(graph, std::move(node))) {
-                return *diagnostic;
-            }
+            TYSOR_RETURN_IF_ERROR(graph_detail::append_node(graph, std::move(node)));
             return output;
         }
         std::vector<std::size_t> inputs;
         for (const auto& arg : call.args) {
-            auto lowered = lower_expr(arg.value, graph);
-            if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
-                return *diagnostic;
-            }
-            inputs.push_back(std::get<std::size_t>(lowered));
+            TYSOR_ASSIGN_OR_RETURN(std::size_t lowered, lower_expr(arg.value, graph));
+            inputs.push_back(lowered);
         }
         const std::size_t output = graph_detail::append_value(graph, std::string{}, type, false);
         const bool is_ctor = type.kind == FeTypeKind::Callable || isCallableLibraryOp(call.callee);
@@ -271,32 +241,22 @@ private:
             FeValue::none(),
             std::move(inputs),
         };
-        if (auto diagnostic = graph_detail::append_node(graph, std::move(node))) {
-            return *diagnostic;
-        }
+        TYSOR_RETURN_IF_ERROR(graph_detail::append_node(graph, std::move(node)));
         return output;
     }
 
     std::variant<std::size_t, Diagnostic> lowerApplyExpr(const FeApplyExpr& apply, const FeType& type, Graph& graph) const {
         std::vector<std::size_t> inputs;
-        auto callee = lower_expr(apply.callee, graph);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&callee)) {
-            return *diagnostic;
-        }
-        inputs.push_back(std::get<std::size_t>(callee));
+        TYSOR_ASSIGN_OR_RETURN(std::size_t callee, lower_expr(apply.callee, graph));
+        inputs.push_back(callee);
         for (const auto& arg : apply.args) {
-            auto lowered = lower_expr(arg.value, graph);
-            if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
-                return *diagnostic;
-            }
-            inputs.push_back(std::get<std::size_t>(lowered));
+            TYSOR_ASSIGN_OR_RETURN(std::size_t lowered, lower_expr(arg.value, graph));
+            inputs.push_back(lowered);
         }
         if (inputs.size() == 2) {
-            auto lowered_linear = graph_detail::try_lower_linear_apply(graph, inputs[0], inputs[1], type);
-            if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered_linear)) {
-                return *diagnostic;
-            }
-            if (const auto lowered_output = std::get<std::optional<std::size_t>>(lowered_linear)) {
+            TYSOR_ASSIGN_OR_RETURN(const auto lowered_output,
+                                   graph_detail::try_lower_linear_apply(graph, inputs[0], inputs[1], type));
+            if (lowered_output) {
                 return *lowered_output;
             }
         }
@@ -310,9 +270,7 @@ private:
             FeValue::none(),
             std::move(inputs),
         };
-        if (auto diagnostic = graph_detail::append_node(graph, std::move(node))) {
-            return *diagnostic;
-        }
+        TYSOR_RETURN_IF_ERROR(graph_detail::append_node(graph, std::move(node)));
         return output;
     }
 

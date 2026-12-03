@@ -3,6 +3,7 @@
 #include "graph_ir.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -23,6 +24,27 @@ std::optional<Diagnostic> validate_node_shape(
     std::size_t index,
     GraphNodeKind kind,
     std::size_t input_count
+);
+
+std::optional<GraphTensorType> tensor_type_from_fe_type(const FeType& type);
+FeType fe_tensor_type_from_graph_tensor(const GraphTensorType& tensor);
+std::variant<GraphTensorType, Diagnostic> require_tensor_type(
+    const Graph& graph,
+    std::size_t valueId,
+    const std::string& label
+);
+std::optional<std::int64_t> constant_int_value(const Graph& graph, std::size_t valueId);
+std::optional<bool> constant_bool_value(const Graph& graph, std::size_t valueId);
+const GraphNode* producer_node(const Graph& graph, std::size_t valueId);
+bool has_known_dim(const GraphTensorType& tensor, std::size_t index);
+std::variant<std::optional<GraphTensorType>, Diagnostic> infer_linear_apply_tensor_type(
+    const Graph& graph,
+    const GraphNode& ctor,
+    const GraphTensorType& input
+);
+std::variant<std::optional<GraphTensorType>, Diagnostic> infer_and_apply_node_tensor_type(
+    Graph& graph,
+    const GraphNode& node
 );
 
 std::size_t append_value(Graph& graph, std::string name, FeType type, bool isParameter);

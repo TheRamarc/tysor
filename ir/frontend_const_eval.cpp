@@ -61,32 +61,21 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalConstantExpr(const Expr& 
                     return FeValue::none();
                 }
                 return FeValue::stringValue(value.name);
-            } else if constexpr (std::is_same_v<T, TupleExpr>) {
+            } else if constexpr (std::is_same_v<T, TupleExpr> || std::is_same_v<T, ListExpr>) {
                 std::vector<FeValue> values;
+                values.reserve(value.elements.size());
                 for (const auto& element : value.elements) {
-                    auto evaluated = evalConstantExpr(*element);
-                    if (const auto* diagnostic = std::get_if<Diagnostic>(&evaluated)) {
-                        return *diagnostic;
-                    }
-                    values.push_back(std::get<FeValue>(std::move(evaluated)));
+                    TYSOR_ASSIGN_OR_RETURN(FeValue item, evalConstantExpr(*element));
+                    values.push_back(std::move(item));
                 }
-                return FeValue::tupleValue(std::move(values));
-            } else if constexpr (std::is_same_v<T, ListExpr>) {
-                std::vector<FeValue> values;
-                for (const auto& element : value.elements) {
-                    auto evaluated = evalConstantExpr(*element);
-                    if (const auto* diagnostic = std::get_if<Diagnostic>(&evaluated)) {
-                        return *diagnostic;
-                    }
-                    values.push_back(std::get<FeValue>(std::move(evaluated)));
+                if constexpr (std::is_same_v<T, TupleExpr>) {
+                    return FeValue::tupleValue(std::move(values));
+                } else {
+                    return FeValue::listValue(std::move(values));
                 }
-                return FeValue::listValue(std::move(values));
             } else if constexpr (std::is_same_v<T, UnaryExpr>) {
-                auto operand = evalConstantExpr(*value.operand);
-                if (const auto* diagnostic = std::get_if<Diagnostic>(&operand)) {
-                    return *diagnostic;
-                }
-                return evalUnary(value.op, std::get<FeValue>(std::move(operand)), expr.span);
+                TYSOR_ASSIGN_OR_RETURN(FeValue operand, evalConstantExpr(*value.operand));
+                return evalUnary(value.op, operand, expr.span);
             } else if constexpr (std::is_same_v<T, BinaryExpr>) {
                 if (value.op == TokenType::Dot) {
                     auto access = semanticConfigFieldAccessForExpr(expr);
@@ -95,26 +84,14 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalConstantExpr(const Expr& 
                     }
                     return evalConfigField(access->configName, access->fieldName, expr.span);
                 }
-                auto lhs = evalConstantExpr(*value.lhs);
-                if (const auto* diagnostic = std::get_if<Diagnostic>(&lhs)) {
-                    return *diagnostic;
-                }
-                auto rhs = evalConstantExpr(*value.rhs);
-                if (const auto* diagnostic = std::get_if<Diagnostic>(&rhs)) {
-                    return *diagnostic;
-                }
-                return evalBinary(value.op, std::get<FeValue>(std::move(lhs)), std::get<FeValue>(std::move(rhs)), expr.span);
+                TYSOR_ASSIGN_OR_RETURN(FeValue lhs, evalConstantExpr(*value.lhs));
+                TYSOR_ASSIGN_OR_RETURN(FeValue rhs, evalConstantExpr(*value.rhs));
+                return evalBinary(value.op, lhs, rhs, expr.span);
             } else if constexpr (std::is_same_v<T, TernaryExpr>) {
-                auto condition = evalConstantExpr(*value.condition);
-                if (const auto* diagnostic = std::get_if<Diagnostic>(&condition)) {
-                    return *diagnostic;
-                }
-                auto bool_condition = frontend_detail::as_bool(std::get<FeValue>(condition), value.condition->span);
-                if (const auto* diagnostic = std::get_if<Diagnostic>(&bool_condition)) {
-                    return *diagnostic;
-                }
-                return std::get<bool>(bool_condition) ? evalConstantExpr(*value.thenExpr)
-                                                      : evalConstantExpr(*value.elseExpr);
+                TYSOR_ASSIGN_OR_RETURN(FeValue condition, evalConstantExpr(*value.condition));
+                TYSOR_ASSIGN_OR_RETURN(bool bool_condition, frontend_detail::as_bool(condition, value.condition->span));
+                return bool_condition ? evalConstantExpr(*value.thenExpr)
+                                      : evalConstantExpr(*value.elseExpr);
             } else {
                 return errorSpan(expr.span, "Expression is not compile-time constant");
             }
@@ -124,33 +101,23 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalConstantExpr(const Expr& 
 }
 
 std::variant<std::vector<FeValue>, Diagnostic> FrontendLowerer::evalConstantFieldValues(const Expr& expr) {
-    if (const auto* tuple = std::get_if<TupleExpr>(&expr.kind)) {
+    auto eval_elements = [&](const std::vector<ExprPtr>& elements) -> std::variant<std::vector<FeValue>, Diagnostic> {
         std::vector<FeValue> values;
-        for (const auto& element : tuple->elements) {
-            auto evaluated = evalConstantExpr(*element);
-            if (const auto* diagnostic = std::get_if<Diagnostic>(&evaluated)) {
-                return *diagnostic;
-            }
-            values.push_back(std::get<FeValue>(std::move(evaluated)));
+        values.reserve(elements.size());
+        for (const auto& element : elements) {
+            TYSOR_ASSIGN_OR_RETURN(FeValue item, evalConstantExpr(*element));
+            values.push_back(std::move(item));
         }
         return values;
+    };
+    if (const auto* tuple = std::get_if<TupleExpr>(&expr.kind)) {
+        return eval_elements(tuple->elements);
     }
     if (const auto* list = std::get_if<ListExpr>(&expr.kind)) {
-        std::vector<FeValue> values;
-        for (const auto& element : list->elements) {
-            auto evaluated = evalConstantExpr(*element);
-            if (const auto* diagnostic = std::get_if<Diagnostic>(&evaluated)) {
-                return *diagnostic;
-            }
-            values.push_back(std::get<FeValue>(std::move(evaluated)));
-        }
-        return values;
+        return eval_elements(list->elements);
     }
-    auto value = evalConstantExpr(expr);
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&value)) {
-        return *diagnostic;
-    }
-    return std::vector<FeValue>{std::get<FeValue>(std::move(value))};
+    TYSOR_ASSIGN_OR_RETURN(FeValue value, evalConstantExpr(expr));
+    return std::vector<FeValue>{std::move(value)};
 }
 
 std::variant<FeValue, Diagnostic> FrontendLowerer::evalConfigField(
@@ -217,16 +184,8 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalBinary(TokenType op, cons
     if (op == TokenType::Plus || op == TokenType::Minus || op == TokenType::Star ||
         op == TokenType::Slash || op == TokenType::DoubleSlash || op == TokenType::Lt ||
         op == TokenType::Gt || op == TokenType::LtEq || op == TokenType::GtEq) {
-        auto left = lhs_num();
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&left)) {
-            return *diagnostic;
-        }
-        auto right = rhs_num();
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&right)) {
-            return *diagnostic;
-        }
-        const double l = std::get<double>(left);
-        const double r = std::get<double>(right);
+        TYSOR_ASSIGN_OR_RETURN(double l, lhs_num());
+        TYSOR_ASSIGN_OR_RETURN(double r, rhs_num());
         switch (op) {
             case TokenType::Plus:
                 return FeValue::floatValue(l + r);
@@ -257,34 +216,18 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalBinary(TokenType op, cons
         if (std::holds_alternative<bool>(lhs.value) && std::holds_alternative<bool>(rhs.value)) {
             return FeValue::boolValue(std::get<bool>(lhs.value) == std::get<bool>(rhs.value));
         }
-        auto left = frontend_detail::as_double(lhs, span);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&left)) {
-            return *diagnostic;
-        }
-        auto right = frontend_detail::as_double(rhs, span);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&right)) {
-            return *diagnostic;
-        }
-        return FeValue::boolValue(std::abs(std::get<double>(left) - std::get<double>(right)) < 1e-12);
+        TYSOR_ASSIGN_OR_RETURN(double left, frontend_detail::as_double(lhs, span));
+        TYSOR_ASSIGN_OR_RETURN(double right, frontend_detail::as_double(rhs, span));
+        return FeValue::boolValue(std::abs(left - right) < 1e-12);
     }
     if (op == TokenType::Neq) {
-        auto equal = evalBinary(TokenType::EqEq, lhs, rhs, span);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&equal)) {
-            return *diagnostic;
-        }
-        return FeValue::boolValue(!std::get<bool>(std::get<FeValue>(equal).value));
+        TYSOR_ASSIGN_OR_RETURN(FeValue equal, evalBinary(TokenType::EqEq, lhs, rhs, span));
+        return FeValue::boolValue(!std::get<bool>(equal.value));
     }
     if (op == TokenType::AmpAmp || op == TokenType::PipePipe) {
-        auto left = frontend_detail::as_bool(lhs, span);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&left)) {
-            return *diagnostic;
-        }
-        auto right = frontend_detail::as_bool(rhs, span);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&right)) {
-            return *diagnostic;
-        }
-        return FeValue::boolValue(op == TokenType::AmpAmp ? (std::get<bool>(left) && std::get<bool>(right))
-                                                           : (std::get<bool>(left) || std::get<bool>(right)));
+        TYSOR_ASSIGN_OR_RETURN(bool left, frontend_detail::as_bool(lhs, span));
+        TYSOR_ASSIGN_OR_RETURN(bool right, frontend_detail::as_bool(rhs, span));
+        return FeValue::boolValue(op == TokenType::AmpAmp ? (left && right) : (left || right));
     }
     return errorSpan(span, "Constant evaluation failed: unsupported binary operator");
 }
@@ -294,18 +237,12 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalUnary(TokenType op, const
         if (std::holds_alternative<std::int64_t>(operand.value)) {
             return FeValue::intValue(-std::get<std::int64_t>(operand.value));
         }
-        auto value = frontend_detail::as_double(operand, span);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&value)) {
-            return *diagnostic;
-        }
-        return FeValue::floatValue(-std::get<double>(value));
+        TYSOR_ASSIGN_OR_RETURN(double value, frontend_detail::as_double(operand, span));
+        return FeValue::floatValue(-value);
     }
     if (op == TokenType::Bang) {
-        auto value = frontend_detail::as_bool(operand, span);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&value)) {
-            return *diagnostic;
-        }
-        return FeValue::boolValue(!std::get<bool>(value));
+        TYSOR_ASSIGN_OR_RETURN(bool value, frontend_detail::as_bool(operand, span));
+        return FeValue::boolValue(!value);
     }
     return errorSpan(span, "Constant evaluation failed: unsupported unary operator");
 }

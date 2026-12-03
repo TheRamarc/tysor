@@ -65,42 +65,27 @@ std::optional<Diagnostic> FrontendLowerer::takeLastDiagnostic() {
 FrontendResult FrontendLowerer::lower() {
     LoweredModule module;
     for (const auto& config : program_.configs) {
-        auto lowered_config = lowerConfig(config);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered_config)) {
-            return *diagnostic;
-        }
-        module.configs.push_back(std::get<FeConfig>(std::move(lowered_config)));
+        TYSOR_ASSIGN_OR_RETURN(FeConfig lowered_config, lowerConfig(config));
+        module.configs.push_back(std::move(lowered_config));
         if (is_train_config(config)) {
-            auto lowered_train = lowerTrainConfig(config);
-            if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered_train)) {
-                return *diagnostic;
-            }
-            module.trains.push_back(std::get<FeTrain>(std::move(lowered_train)));
+            TYSOR_ASSIGN_OR_RETURN(FeTrain lowered_train, lowerTrainConfig(config));
+            module.trains.push_back(std::move(lowered_train));
         }
     }
 
     currentSymbols_.clear();
     // Lower global statements.
     for (const auto& stmt : program_.globals) {
-        auto lowered = lowerStmt(stmt);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
-            return *diagnostic;
-        }
-        module.globals.push_back(std::get<FeStmt>(std::move(lowered)));
+        TYSOR_ASSIGN_OR_RETURN(FeStmt lowered, lowerStmt(stmt));
+        module.globals.push_back(std::move(lowered));
     }
     for (const auto& layer : program_.layers) {
-        auto lowered = lowerLayer(layer);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
-            return *diagnostic;
-        }
-        module.layers.push_back(std::get<FeLayer>(std::move(lowered)));
+        TYSOR_ASSIGN_OR_RETURN(FeLayer lowered, lowerLayer(layer));
+        module.layers.push_back(std::move(lowered));
     }
     for (const auto& function : program_.functions) {
-        auto lowered = lowerFunction(function);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
-            return *diagnostic;
-        }
-        module.functions.push_back(std::get<FeFunction>(std::move(lowered)));
+        TYSOR_ASSIGN_OR_RETURN(FeFunction lowered, lowerFunction(function));
+        module.functions.push_back(std::move(lowered));
     }
 
     const bool has_model_layer = std::any_of(module.layers.begin(), module.layers.end(), [](const FeLayer& layer) {
@@ -110,11 +95,8 @@ FrontendResult FrontendLowerer::lower() {
         return train.name == "model";
     });
     if (has_model_layer && has_model_train) {
-        auto plan = buildExecutionPlan(module);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&plan)) {
-            return *diagnostic;
-        }
-        module.executionPlan = std::get<FeExecutionPlan>(std::move(plan));
+        TYSOR_ASSIGN_OR_RETURN(FeExecutionPlan plan, buildExecutionPlan(module));
+        module.executionPlan = std::move(plan);
     }
     return module;
 }
@@ -499,10 +481,7 @@ std::variant<FeFunction, Diagnostic> FrontendLowerer::lowerFunction(const Functi
     auto body = lowerScope(function.body);
     currentSymbols_ = saved_symbols;
     currentOwner_ = saved_owner;
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&body)) {
-        return *diagnostic;
-    }
-    lowered.body = std::get<std::vector<FeStmt>>(std::move(body));
+    TYSOR_ASSIGN_OR_RETURN(lowered.body, std::move(body));
     return lowered;
 }
 
@@ -522,10 +501,7 @@ std::variant<FeLayer, Diagnostic> FrontendLowerer::lowerLayer(const Layer& layer
     auto body = lowerScope(layer.body);
     currentSymbols_ = saved_symbols;
     currentOwner_ = saved_owner;
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&body)) {
-        return *diagnostic;
-    }
-    lowered.body = std::get<std::vector<FeStmt>>(std::move(body));
+    TYSOR_ASSIGN_OR_RETURN(lowered.body, std::move(body));
     for (const auto& stmt : lowered.body) {
         if (const auto* ret = std::get_if<FeReturnStmt>(&stmt.kind)) {
             if (const auto* var = std::get_if<FeVarExpr>(&ret->value->kind)) {
@@ -546,11 +522,8 @@ std::variant<FeConfig, Diagnostic> FrontendLowerer::lowerConfig(const Config& co
     FeConfig lowered;
     lowered.name = config.name;
     for (const auto& field : config.fields) {
-        auto value = evalConfigField(config.name, field.name, config.span);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&value)) {
-            return *diagnostic;
-        }
-        lowered.fields[field.name] = std::get<FeValue>(std::move(value));
+        TYSOR_ASSIGN_OR_RETURN(FeValue value, evalConfigField(config.name, field.name, config.span));
+        lowered.fields[field.name] = std::move(value);
     }
     return lowered;
 }
@@ -562,11 +535,7 @@ std::variant<FeTrain, Diagnostic> FrontendLowerer::lowerTrainConfig(const Config
     for (const auto& field : config.fields) {
         std::vector<FeValue> values;
         if (field.init) {
-            auto evaluated = evalConstantFieldValues(*field.init);
-            if (const auto* diagnostic = std::get_if<Diagnostic>(&evaluated)) {
-                return *diagnostic;
-            }
-            values = std::get<std::vector<FeValue>>(std::move(evaluated));
+            TYSOR_ASSIGN_OR_RETURN(values, evalConstantFieldValues(*field.init));
         } else {
             values = {FeValue::none()};
         }

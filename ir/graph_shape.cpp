@@ -93,92 +93,10 @@ std::optional<std::vector<GraphDim>> parse_shape_expr(const std::string& value) 
     return dims;
 }
 
-std::optional<GraphTensorType> tensor_type_from_fe_type(const FeType& type) {
-    if (type.kind != FeTypeKind::Tensor) {
-        return std::nullopt;
-    }
-    GraphTensorType tensor;
-    tensor.dtype = type.tensorDtype;
-    if (type.tensorShapeExpr) {
-        const std::string shape_expr = trim_copy(*type.tensorShapeExpr);
-        const bool looks_like_slice = type.tensorRank && shape_expr.find(':') != std::string::npos;
-        if (!looks_like_slice) {
-            if (auto parsed_shape = parse_shape_expr(shape_expr)) {
-                tensor.shape = std::move(*parsed_shape);
-                tensor.hasKnownRank = true;
-                return tensor;
-            }
-        }
-        if (type.tensorRank) {
-            tensor.shape.assign(*type.tensorRank, GraphDim::unknown());
-            tensor.hasKnownRank = true;
-            return tensor;
-        }
-        if (auto parsed_shape = parse_shape_expr(shape_expr)) {
-            tensor.shape = std::move(*parsed_shape);
-            tensor.hasKnownRank = true;
-            return tensor;
-        }
-    }
-    if (type.tensorRank) {
-        tensor.shape.assign(*type.tensorRank, GraphDim::unknown());
-        tensor.hasKnownRank = true;
-    }
-    return tensor;
-}
-
 GraphTensorType unknown_tensor(std::optional<std::string> dtype = std::nullopt) {
     GraphTensorType tensor;
     tensor.dtype = std::move(dtype);
     return tensor;
-}
-
-std::variant<GraphTensorType, Diagnostic> require_tensor_type(
-    const Graph& graph,
-    std::size_t valueId,
-    const std::string& label
-) {
-    if (valueId >= graph.values.size()) {
-        return graph_error(label + " references missing value " + std::to_string(valueId));
-    }
-    const GraphValue& value = graph.values[valueId];
-    if (!value.tensorType) {
-        return graph_error(label + " must be a tensor value");
-    }
-    return *value.tensorType;
-}
-
-std::optional<std::int64_t> constant_int_value(const Graph& graph, std::size_t valueId) {
-    for (const auto& node : graph.nodes) {
-        if (node.output != valueId || node.kind != GraphNodeKind::Constant) {
-            continue;
-        }
-        if (const auto* value = std::get_if<std::int64_t>(&node.constant.value)) {
-            return *value;
-        }
-        return std::nullopt;
-    }
-    return std::nullopt;
-}
-
-std::optional<bool> constant_bool_value(const Graph& graph, std::size_t valueId) {
-    for (const auto& node : graph.nodes) {
-        if (node.output != valueId || node.kind != GraphNodeKind::Constant) {
-            continue;
-        }
-        if (const auto* value = std::get_if<bool>(&node.constant.value)) {
-            return *value;
-        }
-        return std::nullopt;
-    }
-    return std::nullopt;
-}
-
-const GraphNode* producer_node(const Graph& graph, std::size_t valueId) {
-    auto found = std::find_if(graph.nodes.begin(), graph.nodes.end(), [&](const GraphNode& node) {
-        return node.output == valueId;
-    });
-    return found == graph.nodes.end() ? nullptr : &*found;
 }
 
 bool same_dtype_or_unknown(const GraphTensorType& lhs, const GraphTensorType& rhs) {
@@ -293,12 +211,6 @@ std::optional<std::int64_t> known_element_count(const GraphTensorType& tensor) {
     return product;
 }
 
-bool has_known_dim(const GraphTensorType& tensor, std::size_t index) {
-    return tensor.hasKnownRank &&
-           index < tensor.shape.size() &&
-           tensor.shape[index].kind == GraphDimKind::Known;
-}
-
 GraphTensorType tensor_with_shape(const GraphTensorType& source, std::vector<GraphDim> shape) {
     GraphTensorType result;
     result.dtype = source.dtype;
@@ -334,217 +246,6 @@ std::string shape_expr_from_tensor_type(const GraphTensorType& tensor) {
     return out.str();
 }
 
-FeType fe_tensor_type_from_graph_tensor(const GraphTensorType& tensor) {
-    std::optional<std::string> shape_expr;
-    if (tensor.hasKnownRank) {
-        shape_expr = shape_expr_from_tensor_type(tensor);
-    }
-    return FeType::tensor(
-        tensor.dtype,
-        shape_expr,
-        tensor.hasKnownRank ? std::optional<std::size_t>{tensor.shape.size()} : std::nullopt
-    );
-}
-
-std::size_t append_tensor_value(
-    Graph& graph,
-    std::string name,
-    GraphTensorType tensorType,
-    bool isModelParameter
-) {
-    const std::size_t id = graph.values.size();
-    FeType type = fe_tensor_type_from_graph_tensor(tensorType);
-    graph.values.push_back(GraphValue{id, name, std::move(type), false, isModelParameter, isModelParameter, tensorType});
-    if (!name.empty()) {
-        graph.namedValues[name] = id;
-    }
-    return id;
-}
-
-std::string graph_linear_weight_name(std::size_t ownerValue) {
-    return "linear_" + std::to_string(ownerValue) + "_weight";
-}
-
-std::string graph_linear_bias_name(std::size_t ownerValue) {
-    return "linear_" + std::to_string(ownerValue) + "_bias";
-}
-
-std::string graph_embedding_weight_name(std::size_t ownerValue) {
-    return "embedding_" + std::to_string(ownerValue) + "_weight";
-}
-
-bool graph_has_parameter(const Graph& graph, const std::string& name) {
-    return std::any_of(graph.parameters.begin(), graph.parameters.end(), [&](const GraphParameter& parameter) {
-        return parameter.name == name;
-    });
-}
-
-const GraphParameter* find_graph_parameter(
-    const Graph& graph,
-    std::size_t ownerValue,
-    const std::string& role
-) {
-    auto found = std::find_if(graph.parameters.begin(), graph.parameters.end(), [&](const GraphParameter& parameter) {
-        return parameter.ownerValue == ownerValue && parameter.role == role;
-    });
-    return found == graph.parameters.end() ? nullptr : &*found;
-}
-
-void append_graph_parameter(
-    Graph& graph,
-    std::string name,
-    std::string role,
-    std::size_t ownerValue,
-    std::size_t valueId,
-    GraphTensorType tensorType
-) {
-    if (!graph.isLayer || graph_has_parameter(graph, name)) {
-        return;
-    }
-    graph.parameters.push_back(GraphParameter{
-        std::move(name),
-        std::move(role),
-        ownerValue,
-        valueId,
-        std::move(tensorType),
-        true
-    });
-}
-
-std::optional<GraphDim> last_dim(const GraphTensorType& tensor) {
-    if (!tensor.hasKnownRank || tensor.shape.empty()) {
-        return std::nullopt;
-    }
-    return tensor.shape.back();
-}
-
-GraphTensorType parameter_tensor(
-    std::optional<std::string> dtype,
-    std::vector<GraphDim> shape
-) {
-    GraphTensorType tensor;
-    tensor.dtype = std::move(dtype);
-    tensor.shape = std::move(shape);
-    tensor.hasKnownRank = true;
-    return tensor;
-}
-
-std::optional<bool> linear_with_bias(const Graph& graph, const GraphNode& ctor) {
-    if (ctor.inputs.size() == 1) {
-        return true;
-    }
-    if (ctor.inputs.size() == 2) {
-        if (auto with_bias = constant_bool_value(graph, ctor.inputs[1])) {
-            return *with_bias;
-        }
-        return true;
-    }
-    if (ctor.inputs.size() >= 3) {
-        return constant_bool_value(graph, ctor.inputs[2]).value_or(true);
-    }
-    return true;
-}
-
-std::optional<std::int64_t> linear_in_features(const Graph& graph, const GraphNode& ctor) {
-    if (ctor.inputs.size() >= 2 && !constant_bool_value(graph, ctor.inputs[1]).has_value()) {
-        return constant_int_value(graph, ctor.inputs[0]);
-    }
-    return std::nullopt;
-}
-
-std::optional<std::int64_t> linear_out_features(const Graph& graph, const GraphNode& ctor) {
-    if (ctor.inputs.empty()) {
-        return std::nullopt;
-    }
-    if (ctor.inputs.size() == 1) {
-        return constant_int_value(graph, ctor.inputs[0]);
-    }
-    if (constant_bool_value(graph, ctor.inputs[1]).has_value()) {
-        return constant_int_value(graph, ctor.inputs[0]);
-    }
-    return constant_int_value(graph, ctor.inputs[1]);
-}
-
-void append_linear_parameters_for_apply(
-    Graph& graph,
-    const GraphNode& ctor,
-    const GraphTensorType& input
-) {
-    const auto out_features = linear_out_features(graph, ctor);
-    if (!out_features) {
-        return;
-    }
-
-    GraphDim in_dim = GraphDim::unknown();
-    if (auto explicit_in = linear_in_features(graph, ctor)) {
-        in_dim = GraphDim::known(*explicit_in);
-    } else if (auto inferred_in = last_dim(input)) {
-        in_dim = *inferred_in;
-    }
-    const GraphDim out_dim = GraphDim::known(*out_features);
-    const GraphTensorType weight_type = parameter_tensor(input.dtype, {in_dim, out_dim});
-    const std::string weight_name = graph_linear_weight_name(ctor.output);
-    if (find_graph_parameter(graph, ctor.output, "weight") == nullptr) {
-        const std::size_t weight_value = append_tensor_value(graph, weight_name, weight_type, true);
-        append_graph_parameter(graph, weight_name, "weight", ctor.output, weight_value, weight_type);
-    }
-    if (linear_with_bias(graph, ctor).value_or(true)) {
-        const GraphTensorType bias_type = parameter_tensor(input.dtype, {out_dim});
-        const std::string bias_name = graph_linear_bias_name(ctor.output);
-        if (find_graph_parameter(graph, ctor.output, "bias") == nullptr) {
-            const std::size_t bias_value = append_tensor_value(graph, bias_name, bias_type, true);
-            append_graph_parameter(graph, bias_name, "bias", ctor.output, bias_value, bias_type);
-        }
-    }
-}
-
-void append_embedding_parameters_for_apply(
-    Graph& graph,
-    const GraphNode& ctor,
-    const GraphTensorType& output
-) {
-    if (ctor.inputs.size() < 2) {
-        return;
-    }
-    auto num_embeddings = constant_int_value(graph, ctor.inputs[0]);
-    auto embedding_dim = constant_int_value(graph, ctor.inputs[1]);
-    if (!num_embeddings || !embedding_dim) {
-        return;
-    }
-    const GraphTensorType weight_type = parameter_tensor(
-        output.dtype,
-        {GraphDim::known(*num_embeddings), GraphDim::known(*embedding_dim)}
-    );
-    const std::string weight_name = graph_embedding_weight_name(ctor.output);
-    if (find_graph_parameter(graph, ctor.output, "weight") == nullptr) {
-        const std::size_t weight_value = append_tensor_value(graph, weight_name, weight_type, true);
-        append_graph_parameter(graph, weight_name, "weight", ctor.output, weight_value, weight_type);
-    }
-}
-
-void append_trainable_parameters_for_node(
-    Graph& graph,
-    const GraphNode& node,
-    const std::optional<GraphTensorType>& inferred
-) {
-    if (node.kind != GraphNodeKind::Apply || node.inputs.size() < 2 || !inferred) {
-        return;
-    }
-    const GraphNode* ctor = producer_node(graph, node.inputs[0]);
-    if (ctor == nullptr || ctor->kind != GraphNodeKind::LibraryCtor) {
-        return;
-    }
-    const auto input = require_tensor_type(graph, node.inputs[1], "apply input");
-    if (const auto* tensor = std::get_if<GraphTensorType>(&input)) {
-        if (ctor->op == "linear") {
-            append_linear_parameters_for_apply(graph, *ctor, *tensor);
-        }
-    }
-    if (ctor->op == "Embedding") {
-        append_embedding_parameters_for_apply(graph, *ctor, *inferred);
-    }
-}
-
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_binary_tensor_type(
     const Graph& graph,
     const GraphNode& node
@@ -557,14 +258,10 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_binary_tensor_typ
                                                  node.binaryOp == FeBinaryOp::Mul;
         if (supports_trailing_broadcast &&
             lhs->hasKnownRank && rhs->hasKnownRank && lhs->shape.size() == 2 && rhs->shape.size() == 1) {
-            if (auto diagnostic = ensure_trailing_vector_broadcast(*lhs, *rhs, "binary op")) {
-                return *diagnostic;
-            }
+            TYSOR_RETURN_IF_ERROR(ensure_trailing_vector_broadcast(*lhs, *rhs, "binary op"));
             return *lhs;
         }
-        if (auto diagnostic = ensure_same_shape(*lhs, *rhs, "binary op")) {
-            return *diagnostic;
-        }
+        TYSOR_RETURN_IF_ERROR(ensure_same_shape(*lhs, *rhs, "binary op"));
         return *lhs;
     }
     if (lhs) {
@@ -580,12 +277,10 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_matmul_tensor_typ
     const Graph& graph,
     const GraphNode& node
 ) {
-    auto lhs = require_tensor_type(graph, node.inputs[0], "matmul lhs");
-    auto rhs = require_tensor_type(graph, node.inputs[1], "matmul rhs");
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&lhs)) return *diagnostic;
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&rhs)) return *diagnostic;
-    const GraphTensorType lhs_tensor = std::get<GraphTensorType>(lhs);
-    const GraphTensorType rhs_tensor = std::get<GraphTensorType>(rhs);
+    TYSOR_ASSIGN_OR_RETURN(const GraphTensorType lhs_tensor,
+                           graph_detail::require_tensor_type(graph, node.inputs[0], "matmul lhs"));
+    TYSOR_ASSIGN_OR_RETURN(const GraphTensorType rhs_tensor,
+                           graph_detail::require_tensor_type(graph, node.inputs[1], "matmul rhs"));
     if (!same_dtype_or_unknown(lhs_tensor, rhs_tensor)) {
         return graph_error("matmul dtype mismatch: " + *lhs_tensor.dtype + " vs " + *rhs_tensor.dtype);
     }
@@ -596,9 +291,7 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_matmul_tensor_typ
         return graph_error("matmul rhs requires rank-2 tensor when rank is known");
     }
     if (lhs_tensor.hasKnownRank && rhs_tensor.hasKnownRank) {
-        if (auto diagnostic = ensure_compatible_dim(lhs_tensor.shape[1], rhs_tensor.shape[0], "matmul inner")) {
-            return *diagnostic;
-        }
+        TYSOR_RETURN_IF_ERROR(ensure_compatible_dim(lhs_tensor.shape[1], rhs_tensor.shape[0], "matmul inner"));
         return tensor_with_shape(lhs_tensor, {lhs_tensor.shape[0], rhs_tensor.shape[1]});
     }
     return unknown_tensor(lhs_tensor.dtype ? lhs_tensor.dtype : rhs_tensor.dtype);
@@ -608,13 +301,12 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_reshape_tensor_ty
     const Graph& graph,
     const GraphNode& node
 ) {
-    auto input = require_tensor_type(graph, node.inputs[0], "reshape input");
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&input)) return *diagnostic;
-    const GraphTensorType input_tensor = std::get<GraphTensorType>(input);
+    TYSOR_ASSIGN_OR_RETURN(const GraphTensorType input_tensor,
+                           graph_detail::require_tensor_type(graph, node.inputs[0], "reshape input"));
     std::vector<GraphDim> shape;
     shape.reserve(node.inputs.size() - 1);
     for (std::size_t index = 1; index < node.inputs.size(); ++index) {
-        auto dim = constant_int_value(graph, node.inputs[index]);
+        auto dim = graph_detail::constant_int_value(graph, node.inputs[index]);
         if (!dim) {
             return graph_error("reshape dimensions must be compile-time integer constants in Graph IR");
         }
@@ -635,9 +327,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_transpose_tensor_
     const Graph& graph,
     const GraphNode& node
 ) {
-    auto input = require_tensor_type(graph, node.inputs[0], "transpose input");
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&input)) return *diagnostic;
-    GraphTensorType tensor = std::get<GraphTensorType>(input);
+    TYSOR_ASSIGN_OR_RETURN(GraphTensorType tensor,
+                           graph_detail::require_tensor_type(graph, node.inputs[0], "transpose input"));
     if (!tensor.hasKnownRank) {
         return tensor;
     }
@@ -652,13 +343,12 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_reduce_tensor_typ
     const Graph& graph,
     const GraphNode& node
 ) {
-    auto input = require_tensor_type(graph, node.inputs[0], node.op + " input");
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&input)) return *diagnostic;
-    const GraphTensorType input_tensor = std::get<GraphTensorType>(input);
+    TYSOR_ASSIGN_OR_RETURN(const GraphTensorType input_tensor,
+                           graph_detail::require_tensor_type(graph, node.inputs[0], node.op + " input"));
     if (node.inputs.size() == 1) {
         return tensor_with_shape(input_tensor, {GraphDim::known(1)});
     }
-    auto axis = constant_int_value(graph, node.inputs[1]);
+    auto axis = graph_detail::constant_int_value(graph, node.inputs[1]);
     if (!axis) {
         return graph_error(node.op + " axis must be a compile-time integer constant in Graph IR");
     }
@@ -685,15 +375,11 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_cross_entropy_ten
     const Graph& graph,
     const GraphNode& node
 ) {
-    auto logits = require_tensor_type(graph, node.inputs[0], "cross_entropy logits");
-    auto target = require_tensor_type(graph, node.inputs[1], "cross_entropy target");
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&logits)) return *diagnostic;
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&target)) return *diagnostic;
-    const GraphTensorType logits_tensor = std::get<GraphTensorType>(logits);
-    const GraphTensorType target_tensor = std::get<GraphTensorType>(target);
-    if (auto diagnostic = ensure_same_shape(logits_tensor, target_tensor, "cross_entropy")) {
-        return *diagnostic;
-    }
+    TYSOR_ASSIGN_OR_RETURN(const GraphTensorType logits_tensor,
+                           graph_detail::require_tensor_type(graph, node.inputs[0], "cross_entropy logits"));
+    TYSOR_ASSIGN_OR_RETURN(const GraphTensorType target_tensor,
+                           graph_detail::require_tensor_type(graph, node.inputs[1], "cross_entropy target"));
+    TYSOR_RETURN_IF_ERROR(ensure_same_shape(logits_tensor, target_tensor, "cross_entropy"));
     if (!logits_tensor.hasKnownRank) {
         return unknown_tensor(logits_tensor.dtype);
     }
@@ -708,9 +394,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_flatten_heads_ten
     const Graph& graph,
     const GraphNode& node
 ) {
-    auto input = require_tensor_type(graph, node.inputs[0], "flatten_heads input");
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&input)) return *diagnostic;
-    const GraphTensorType input_tensor = std::get<GraphTensorType>(input);
+    TYSOR_ASSIGN_OR_RETURN(const GraphTensorType input_tensor,
+                           graph_detail::require_tensor_type(graph, node.inputs[0], "flatten_heads input"));
     if (!input_tensor.hasKnownRank || input_tensor.shape.size() < 3) {
         return input_tensor;
     }
@@ -723,10 +408,9 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_repeat_kv_tensor_
     const Graph& graph,
     const GraphNode& node
 ) {
-    auto input = require_tensor_type(graph, node.inputs[0], "repeat_kv input");
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&input)) return *diagnostic;
-    GraphTensorType tensor = std::get<GraphTensorType>(input);
-    auto repeats = constant_int_value(graph, node.inputs[1]);
+    TYSOR_ASSIGN_OR_RETURN(GraphTensorType tensor,
+                           graph_detail::require_tensor_type(graph, node.inputs[0], "repeat_kv input"));
+    auto repeats = graph_detail::constant_int_value(graph, node.inputs[1]);
     if (!repeats) {
         return graph_error("repeat_kv repeats must be a compile-time integer constant in Graph IR");
     }
@@ -763,43 +447,6 @@ std::optional<Diagnostic> validate_last_dim(
     return std::nullopt;
 }
 
-std::variant<std::optional<GraphTensorType>, Diagnostic> infer_linear_apply_tensor_type(
-    const Graph& graph,
-    const GraphNode& ctor,
-    const GraphTensorType& input
-) {
-    if (ctor.inputs.empty()) {
-        return graph_error("linear constructor requires out_features for graph shape inference");
-    }
-    std::optional<std::int64_t> in_features;
-    std::optional<std::int64_t> out_features;
-    if (ctor.inputs.size() == 1) {
-        out_features = constant_int_value(graph, ctor.inputs[0]);
-    } else {
-        const bool second_is_bias = constant_bool_value(graph, ctor.inputs[1]).has_value();
-        if (second_is_bias) {
-            out_features = constant_int_value(graph, ctor.inputs[0]);
-        } else {
-            in_features = constant_int_value(graph, ctor.inputs[0]);
-            out_features = constant_int_value(graph, ctor.inputs[1]);
-        }
-    }
-    if (!out_features) {
-        return graph_error("linear out_features must be a compile-time integer constant in Graph IR");
-    }
-    if (in_features) {
-        if (auto diagnostic = validate_last_dim(input, *in_features, "linear input")) {
-            return *diagnostic;
-        }
-    }
-    if (!input.hasKnownRank || input.shape.empty()) {
-        return unknown_tensor(input.dtype);
-    }
-    std::vector<GraphDim> shape = input.shape;
-    shape.back() = GraphDim::known(*out_features);
-    return tensor_with_shape(input, std::move(shape));
-}
-
 std::variant<std::optional<GraphTensorType>, Diagnostic> infer_embedding_apply_tensor_type(
     const Graph& graph,
     const GraphNode& ctor,
@@ -808,7 +455,7 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_embedding_apply_t
     if (ctor.inputs.size() < 2) {
         return graph_error("Embedding constructor requires num_embeddings and embedding_dim for graph shape inference");
     }
-    auto embedding_dim = constant_int_value(graph, ctor.inputs[1]);
+    auto embedding_dim = graph_detail::constant_int_value(graph, ctor.inputs[1]);
     if (!embedding_dim) {
         return graph_error("Embedding embedding_dim must be a compile-time integer constant in Graph IR");
     }
@@ -829,15 +476,14 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_apply_tensor_type
     const Graph& graph,
     const GraphNode& node
 ) {
-    auto input = require_tensor_type(graph, node.inputs[1], "apply input");
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&input)) return *diagnostic;
-    const GraphTensorType input_tensor = std::get<GraphTensorType>(input);
-    const GraphNode* ctor = producer_node(graph, node.inputs[0]);
+    TYSOR_ASSIGN_OR_RETURN(const GraphTensorType input_tensor,
+                           graph_detail::require_tensor_type(graph, node.inputs[1], "apply input"));
+    const GraphNode* ctor = graph_detail::producer_node(graph, node.inputs[0]);
     if (ctor == nullptr || ctor->kind != GraphNodeKind::LibraryCtor) {
         return input_tensor;
     }
     if (ctor->op == "linear") {
-        return infer_linear_apply_tensor_type(graph, *ctor, input_tensor);
+        return graph_detail::infer_linear_apply_tensor_type(graph, *ctor, input_tensor);
     }
     if (ctor->op == "Embedding") {
         return infer_embedding_apply_tensor_type(graph, *ctor, input_tensor);
@@ -877,7 +523,7 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_library_call_tens
         std::vector<GraphDim> dims;
         dims.reserve(node.inputs.size());
         for (const std::size_t input_id : node.inputs) {
-            auto dim = constant_int_value(graph, input_id);
+            auto dim = graph_detail::constant_int_value(graph, input_id);
             if (!dim) {
                 dims.push_back(GraphDim::unknown());
                 continue;
@@ -889,21 +535,16 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_library_call_tens
         }
         return GraphTensorType{std::string("float32"), std::move(dims), true};
     }
-    auto input = require_tensor_type(graph, node.inputs[0], node.op + " input");
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&input)) return *diagnostic;
-    GraphTensorType input_tensor = std::get<GraphTensorType>(input);
+    TYSOR_ASSIGN_OR_RETURN(GraphTensorType input_tensor,
+                           graph_detail::require_tensor_type(graph, node.inputs[0], node.op + " input"));
     if (node.op == "rms_norm" && node.inputs.size() > 1) {
-        if (auto hidden = constant_int_value(graph, node.inputs[1])) {
-            if (auto diagnostic = validate_last_dim(input_tensor, *hidden, "rms_norm input")) {
-                return *diagnostic;
-            }
+        if (auto hidden = graph_detail::constant_int_value(graph, node.inputs[1])) {
+            TYSOR_RETURN_IF_ERROR(validate_last_dim(input_tensor, *hidden, "rms_norm input"));
         }
     }
     if (node.op == "rope" && node.inputs.size() > 1) {
-        if (auto head_dim = constant_int_value(graph, node.inputs[1])) {
-            if (auto diagnostic = validate_last_dim(input_tensor, *head_dim, "rope input")) {
-                return *diagnostic;
-            }
+        if (auto head_dim = graph_detail::constant_int_value(graph, node.inputs[1])) {
+            TYSOR_RETURN_IF_ERROR(validate_last_dim(input_tensor, *head_dim, "rope input"));
         }
     }
     return input_tensor;
@@ -929,9 +570,9 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_node_tensor_type(
         if (node.inputs.empty()) {
             return std::optional<GraphTensorType>{};
         }
-        auto input = require_tensor_type(graph, node.inputs[0], node.op + " input");
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&input)) return *diagnostic;
-        return std::get<GraphTensorType>(input);
+        TYSOR_ASSIGN_OR_RETURN(GraphTensorType input_tensor,
+                               graph_detail::require_tensor_type(graph, node.inputs[0], node.op + " input"));
+        return input_tensor;
     }
     if (node.kind == GraphNodeKind::LibraryCall) {
         return infer_library_call_tensor_type(graph, node);
@@ -972,117 +613,156 @@ std::optional<Diagnostic> apply_inferred_tensor_type(
 
 namespace graph_detail {
 
+std::optional<GraphTensorType> tensor_type_from_fe_type(const FeType& type) {
+    if (type.kind != FeTypeKind::Tensor) {
+        return std::nullopt;
+    }
+    GraphTensorType tensor;
+    tensor.dtype = type.tensorDtype;
+    if (type.tensorShapeExpr) {
+        const std::string shape_expr = trim_copy(*type.tensorShapeExpr);
+        const bool looks_like_slice = type.tensorRank && shape_expr.find(':') != std::string::npos;
+        if (!looks_like_slice) {
+            if (auto parsed_shape = parse_shape_expr(shape_expr)) {
+                tensor.shape = std::move(*parsed_shape);
+                tensor.hasKnownRank = true;
+                return tensor;
+            }
+        }
+        if (type.tensorRank) {
+            tensor.shape.assign(*type.tensorRank, GraphDim::unknown());
+            tensor.hasKnownRank = true;
+            return tensor;
+        }
+        if (auto parsed_shape = parse_shape_expr(shape_expr)) {
+            tensor.shape = std::move(*parsed_shape);
+            tensor.hasKnownRank = true;
+            return tensor;
+        }
+    }
+    if (type.tensorRank) {
+        tensor.shape.assign(*type.tensorRank, GraphDim::unknown());
+        tensor.hasKnownRank = true;
+    }
+    return tensor;
+}
+
+FeType fe_tensor_type_from_graph_tensor(const GraphTensorType& tensor) {
+    std::optional<std::string> shape_expr;
+    if (tensor.hasKnownRank) {
+        shape_expr = shape_expr_from_tensor_type(tensor);
+    }
+    return FeType::tensor(
+        tensor.dtype,
+        shape_expr,
+        tensor.hasKnownRank ? std::optional<std::size_t>{tensor.shape.size()} : std::nullopt
+    );
+}
+
+std::variant<GraphTensorType, Diagnostic> require_tensor_type(
+    const Graph& graph,
+    std::size_t valueId,
+    const std::string& label
+) {
+    if (valueId >= graph.values.size()) {
+        return graph_error(label + " references missing value " + std::to_string(valueId));
+    }
+    const GraphValue& value = graph.values[valueId];
+    if (!value.tensorType) {
+        return graph_error(label + " must be a tensor value");
+    }
+    return *value.tensorType;
+}
+
+std::optional<std::int64_t> constant_int_value(const Graph& graph, std::size_t valueId) {
+    for (const auto& node : graph.nodes) {
+        if (node.output != valueId || node.kind != GraphNodeKind::Constant) {
+            continue;
+        }
+        if (const auto* value = std::get_if<std::int64_t>(&node.constant.value)) {
+            return *value;
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::optional<bool> constant_bool_value(const Graph& graph, std::size_t valueId) {
+    for (const auto& node : graph.nodes) {
+        if (node.output != valueId || node.kind != GraphNodeKind::Constant) {
+            continue;
+        }
+        if (const auto* value = std::get_if<bool>(&node.constant.value)) {
+            return *value;
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+const GraphNode* producer_node(const Graph& graph, std::size_t valueId) {
+    auto found = std::find_if(graph.nodes.begin(), graph.nodes.end(), [&](const GraphNode& node) {
+        return node.output == valueId;
+    });
+    return found == graph.nodes.end() ? nullptr : &*found;
+}
+
+bool has_known_dim(const GraphTensorType& tensor, std::size_t index) {
+    return tensor.hasKnownRank &&
+           index < tensor.shape.size() &&
+           tensor.shape[index].kind == GraphDimKind::Known;
+}
+
+std::variant<std::optional<GraphTensorType>, Diagnostic> infer_linear_apply_tensor_type(
+    const Graph& graph,
+    const GraphNode& ctor,
+    const GraphTensorType& input
+) {
+    if (ctor.inputs.empty()) {
+        return graph_error("linear constructor requires out_features for graph shape inference");
+    }
+    std::optional<std::int64_t> in_features;
+    std::optional<std::int64_t> out_features;
+    if (ctor.inputs.size() == 1) {
+        out_features = constant_int_value(graph, ctor.inputs[0]);
+    } else {
+        const bool second_is_bias = constant_bool_value(graph, ctor.inputs[1]).has_value();
+        if (second_is_bias) {
+            out_features = constant_int_value(graph, ctor.inputs[0]);
+        } else {
+            in_features = constant_int_value(graph, ctor.inputs[0]);
+            out_features = constant_int_value(graph, ctor.inputs[1]);
+        }
+    }
+    if (!out_features) {
+        return graph_error("linear out_features must be a compile-time integer constant in Graph IR");
+    }
+    if (in_features) {
+        TYSOR_RETURN_IF_ERROR(validate_last_dim(input, *in_features, "linear input"));
+    }
+    if (!input.hasKnownRank || input.shape.empty()) {
+        return unknown_tensor(input.dtype);
+    }
+    std::vector<GraphDim> shape = input.shape;
+    shape.back() = GraphDim::known(*out_features);
+    return tensor_with_shape(input, std::move(shape));
+}
+
+std::variant<std::optional<GraphTensorType>, Diagnostic> infer_and_apply_node_tensor_type(
+    Graph& graph,
+    const GraphNode& node
+) {
+    TYSOR_ASSIGN_OR_RETURN(auto inferred, infer_node_tensor_type(graph, node));
+    TYSOR_RETURN_IF_ERROR(apply_inferred_tensor_type(graph, node, inferred));
+    return inferred;
+}
+
 std::optional<std::string> graph_op_id_name(const std::string& name) {
     auto id = lookupOpId(name);
     if (!id) {
         return std::nullopt;
     }
     return std::string(opIdName(*id));
-}
-
-std::size_t append_value(Graph& graph, std::string name, FeType type, bool isParameter) {
-    const std::size_t id = graph.values.size();
-    const bool requiresGrad = isParameter && type.kind == FeTypeKind::Tensor;
-    const auto tensorType = tensor_type_from_fe_type(type);
-    graph.values.push_back(GraphValue{id, name, std::move(type), isParameter, requiresGrad, false, tensorType});
-    if (!name.empty()) {
-        graph.namedValues[name] = id;
-    }
-    return id;
-}
-
-std::optional<Diagnostic> append_node(Graph& graph, GraphNode node) {
-    auto inferred = infer_node_tensor_type(graph, node);
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&inferred)) {
-        return *diagnostic;
-    }
-    if (auto diagnostic = apply_inferred_tensor_type(graph, node, std::get<std::optional<GraphTensorType>>(inferred))) {
-        return diagnostic;
-    }
-    append_trainable_parameters_for_node(graph, node, std::get<std::optional<GraphTensorType>>(inferred));
-    graph.nodes.push_back(std::move(node));
-    return std::nullopt;
-}
-
-std::variant<std::optional<std::size_t>, Diagnostic> try_lower_linear_apply(
-    Graph& graph,
-    std::size_t callee_id,
-    std::size_t input_id,
-    const FeType& output_type
-) {
-    const GraphNode* ctor = producer_node(graph, callee_id);
-    if (ctor == nullptr || ctor->kind != GraphNodeKind::LibraryCtor || ctor->op != "linear") {
-        return std::optional<std::size_t>{};
-    }
-
-    auto input = require_tensor_type(graph, input_id, "linear input");
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&input)) {
-        return *diagnostic;
-    }
-    const GraphTensorType input_tensor = std::get<GraphTensorType>(input);
-    auto inferred = infer_linear_apply_tensor_type(graph, *ctor, input_tensor);
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&inferred)) {
-        return *diagnostic;
-    }
-    const auto inferred_tensor = std::get<std::optional<GraphTensorType>>(inferred);
-    if (!inferred_tensor) {
-        return graph_error("linear apply did not infer an output tensor type");
-    }
-
-    append_linear_parameters_for_apply(graph, *ctor, input_tensor);
-    const GraphParameter* weight = find_graph_parameter(graph, ctor->output, "weight");
-    if (weight == nullptr) {
-        return graph_error("linear apply could not materialize a weight parameter");
-    }
-    if (!has_known_dim(weight->tensorType, 0) || !has_known_dim(weight->tensorType, 1)) {
-        return std::optional<std::size_t>{};
-    }
-
-    const bool with_bias = linear_with_bias(graph, *ctor).value_or(true);
-    const GraphParameter* bias = nullptr;
-    if (with_bias) {
-        bias = find_graph_parameter(graph, ctor->output, "bias");
-        if (bias == nullptr) {
-            return graph_error("linear apply could not materialize a bias parameter");
-        }
-        if (!has_known_dim(bias->tensorType, 0)) {
-            return std::optional<std::size_t>{};
-        }
-    }
-
-    const std::size_t matmul_output = with_bias
-        ? append_tensor_value(graph, std::string{}, *inferred_tensor, false)
-        : append_value(graph, std::string{}, output_type, false);
-    GraphNode matmul_node{
-        GraphNodeKind::PrimitiveCall,
-        matmul_output,
-        "matmul",
-        graph_op_id_name("matmul"),
-        FeBinaryOp::Add,
-        FeValue::none(),
-        {input_id, weight->valueId},
-    };
-    if (auto diagnostic = append_node(graph, std::move(matmul_node))) {
-        return *diagnostic;
-    }
-    if (!with_bias) {
-        return std::optional<std::size_t>{matmul_output};
-    }
-
-    const std::size_t output = append_value(graph, std::string{}, output_type, false);
-    GraphNode bias_node{
-        GraphNodeKind::Binary,
-        output,
-        std::string{},
-        std::nullopt,
-        FeBinaryOp::Add,
-        FeValue::none(),
-        {matmul_output, bias->valueId},
-    };
-    if (auto diagnostic = append_node(graph, std::move(bias_node))) {
-        return *diagnostic;
-    }
-    return std::optional<std::size_t>{output};
 }
 
 } // namespace graph_detail
