@@ -26,7 +26,7 @@ Implemented today:
 - Symbolic and known tensor shape metadata in Graph IR.
 - Explicit Graph IR parameter values for `linear` weights and bias.
 - Execution plans with host/device placement, operation steps, outputs, and trainable parameter metadata.
-- Local CPU backend (`backend/cpu/`) for forward execution, reverse-mode autodiff (`--backward`), and SGD training (`--train`).
+- Local CPU backend (`backend/cpu/`) for forward execution, reverse-mode autodiff (`--backward`), and SGD/Adam/AdamW training (`--train`).
 - Tensor literals (`tensor([[...]])`), tensor generators (`zeros`, `ones`, `randn`), and Xavier/normal PRNG parameter initialization.
 - Static shape resolution & CLI `--shape` conflict validation (no `--shape` needed for concrete `tensor[float32, [2, 3]]` annotations, literals, or generators).
 - Runtime tensor alignment, metadata-only reshape/flatten views, and workspace buffer reuse.
@@ -42,7 +42,7 @@ Important limits:
 - Runtime tensors are float-backed; dtype is mostly compiler/runtime metadata.
 - Unannotated or symbolic `layer` parameters (e.g. `tensor[float32]` or
   `tensor[float32, [batch, 3]]`) still need CLI `--shape` entries at runtime.
-- Training supports local CPU SGD without external dataset loading or
+- Training supports local CPU SGD, Adam, and AdamW without external dataset loading or
   serialized model checkpoints yet.
 - `examples/llama_sketch.ty` is currently an architectural sketch, not a guaranteed
   runnable quick-start program.
@@ -60,7 +60,8 @@ backend/metal/     Metal executor bridge and kernel dispatch integration
 cli/               command-line parsing, compiler pipeline driver
 tests/             smoke tests for each compiler/runtime stage
 bench/             runtime microbenchmark executable
-examples/          runnable examples (01..06) and architectural sketches
+examples/          runnable examples (01..07) and architectural sketches
+editors/           editor support (VS Code / Antigravity / Cursor .ty syntax extension)
 core/              diagnostics, arena allocator, and source utilities
 ```
 
@@ -181,6 +182,30 @@ More runnable examples in `examples/`:
 - `examples/04_xor_mlp_training.ty` — 2-layer MLP solving XOR (`--train`)
 - `examples/05_dynamic_shapes.ty` — symbolic `[batch, 3]` dimensions with `--shape` (`--train --shape x=2x3 --shape target=2x2`)
 - `examples/06_transformer_ops.ty` — `Embedding`, `rms_norm`, `rope`, `repeat_kv`, `causal_mask`, `Softmax`, `flatten_heads` (`--train`)
+- `examples/07_adamw_rms_norm_training.ty` — residual MLP with `rms_norm`, `rsqrt`, `relu`, and `adamw` (`--run`, `--backward`, `--train`)
+
+## Editor Support (Syntax Highlighting)
+
+The repository includes a TextMate syntax highlighting extension for `.ty` files at [editors/vscode-tysor](editors/vscode-tysor) with keywords, types, built-in ops/layers, `#` comment toggling, bracket auto-closing, and indentation rules.
+
+Install locally by symlinking into your editor's extensions directory and reloading the window:
+
+```bash
+# Antigravity
+ln -s "$(pwd)/editors/vscode-tysor" ~/.antigravity/extensions/tysor
+
+# VS Code
+ln -s "$(pwd)/editors/vscode-tysor" ~/.vscode/extensions/tysor
+
+# Cursor
+ln -s "$(pwd)/editors/vscode-tysor" ~/.cursor/extensions/tysor
+```
+
+Or test without installing permanently:
+
+```bash
+code --extensionDevelopmentPath="$(pwd)/editors/vscode-tysor" examples/07_adamw_rms_norm_training.ty
+```
 
 ## Language Sketch
 
@@ -259,7 +284,7 @@ source of truth for a backend.
 - copy-on-write metadata views for reshape/flatten
 - local CPU forward, backward, and tensor math kernels (`backend/cpu/`)
 - workspace pooling for temporary tensors
-- shared SGD training loop (`runtime/train_executor.*`)
+- shared SGD/Adam/AdamW training loop (`runtime/train_executor.*`)
 
 ## Development Commands
 

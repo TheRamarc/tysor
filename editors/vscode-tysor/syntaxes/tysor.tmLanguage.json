@@ -1,0 +1,127 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Tysor",
+  "scopeName": "source.tysor",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#declarations" },
+    { "include": "#keywords" },
+    { "include": "#constants" },
+    { "include": "#builtins" },
+    { "include": "#types" },
+    { "include": "#numbers" },
+    { "include": "#operators" },
+    { "include": "#calls" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.number-sign.tysor",
+          "match": "#.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.tysor",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.tysor",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "^\\s*(layer|fn|config)\\s+([A-Za-z][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.function.tysor" },
+            "2": { "name": "entity.name.function.tysor" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.tysor",
+          "match": "\\b(return|if|elif|else|while|for)\\b"
+        },
+        {
+          "name": "storage.type.tysor",
+          "match": "\\b(layer|fn|config)\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.tysor",
+          "match": "\\b(true|false|None)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.tysor",
+          "match": "\\b(tensor|tuple|list|callable|int|float|bool|str|float32|float16|bfloat16|int32|int64|uint8)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.class.builtin.tysor",
+          "match": "\\b(linear|Embedding|Dropout|RMSNorm|SiLU|GELU|Tanh|Sigmoid|Softmax)\\b"
+        },
+        {
+          "name": "support.function.builtin.tysor",
+          "match": "\\b(zeros|ones|randn|matmul|relu|scale|rms_norm|cross_entropy|rope|reshape|transpose|sum|mean|sqrt|rsqrt|causal_mask|flatten_heads|repeat_kv|print)\\b|\\btensor(?=\\s*\\()"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.float.tysor",
+          "match": "\\b\\d+(?:\\.\\d+(?:[eE][+-]?\\d+)?|[eE][+-]?\\d+)\\b"
+        },
+        {
+          "name": "constant.numeric.integer.tysor",
+          "match": "\\b\\d+\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.arrow.tysor",
+          "match": "->"
+        },
+        {
+          "name": "keyword.operator.tysor",
+          "match": "(//|==|!=|<=|>=|&&|\\|\\||\\*=|\\.\\.|[+\\-*/=<>!&|])"
+        }
+      ]
+    },
+    "calls": {
+      "patterns": [
+        {
+          "match": "\\b([A-Za-z][A-Za-z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "entity.name.function.call.tysor" }
+          }
+        }
+      ]
+    }
+  }
+}

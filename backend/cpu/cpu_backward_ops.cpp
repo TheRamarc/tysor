@@ -319,6 +319,66 @@ backward_cross_entropy_target(const SimpleTensor &target) {
   return zeros_like(target);
 }
 
+std::variant<SimpleTensor, Diagnostic>
+backward_rms_norm_input(const SimpleTensor &grad, const SimpleTensor &input,
+                        std::int64_t hidden_size) {
+  if (input.shape != grad.shape) {
+    return backward_error("backward_rms_norm_input shape mismatch");
+  }
+  if (hidden_size <= 0 || input.shape.empty() ||
+      input.shape.back() != hidden_size) {
+    return backward_error("backward_rms_norm_input hidden size mismatch");
+  }
+  const auto width = static_cast<std::size_t>(hidden_size);
+  const std::size_t rows = input.data.size() / width;
+  SimpleTensor output = zeros_like(input);
+  for (std::size_t row = 0; row < rows; ++row) {
+    const std::size_t start = row * width;
+    float mean_square = 0.0F;
+    float dot = 0.0F;
+    for (std::size_t index = 0; index < width; ++index) {
+      const float x = input.data[start + index];
+      mean_square += x * x;
+      dot += grad.data[start + index] * x;
+    }
+    mean_square /= static_cast<float>(width);
+    const float inv_rms = 1.0F / std::sqrt(mean_square + 1e-5F);
+    const float coeff = (dot * inv_rms * inv_rms) / static_cast<float>(width);
+    for (std::size_t index = 0; index < width; ++index) {
+      output.data[start + index] =
+          inv_rms * (grad.data[start + index] - coeff * input.data[start + index]);
+    }
+  }
+  return output;
+}
+
+std::variant<SimpleTensor, Diagnostic>
+backward_sqrt_input(const SimpleTensor &grad, const SimpleTensor &input) {
+  if (input.shape != grad.shape) {
+    return backward_error("backward_sqrt_input shape mismatch");
+  }
+  SimpleTensor output = zeros_like(input);
+  for (std::size_t index = 0; index < output.data.size(); ++index) {
+    const float denom = 2.0F * std::sqrt(input.data[index]);
+    output.data[index] = denom == 0.0F ? 0.0F : (grad.data[index] / denom);
+  }
+  return output;
+}
+
+std::variant<SimpleTensor, Diagnostic>
+backward_rsqrt_input(const SimpleTensor &grad, const SimpleTensor &input) {
+  if (input.shape != grad.shape) {
+    return backward_error("backward_rsqrt_input shape mismatch");
+  }
+  SimpleTensor output = zeros_like(input);
+  for (std::size_t index = 0; index < output.data.size(); ++index) {
+    const float x = input.data[index];
+    const float denom = x * std::sqrt(x);
+    output.data[index] = denom == 0.0F ? 0.0F : (-0.5F * grad.data[index] / denom);
+  }
+  return output;
+}
+
 namespace {
 
 std::optional<Diagnostic>
@@ -409,8 +469,16 @@ backward_binary(const GraphNode &op, const GraphExecutionResult &execution,
           tensor_scalar_binary(FeBinaryOp::Mul, grad, scalar));
       return accumulate(gradients, op.inputs[1], rhs_grad);
     }
-    return backward_error(
-        "Backward for scalar/tensor division is not implemented yet");
+    if (op.binaryOp == FeBinaryOp::Div) {
+      TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_sq,
+                             multiply(*rhs_tensor, *rhs_tensor));
+      TYSOR_ASSIGN_OR_RETURN(
+          SimpleTensor scaled_grad,
+          tensor_scalar_binary(FeBinaryOp::Mul, grad, scalar));
+      TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_grad, divide(scaled_grad, rhs_sq));
+      return accumulate(gradients, op.inputs[1], negate(rhs_grad));
+    }
+    return backward_error("Unsupported scalar/tensor binary op in backward");
   }
   return std::nullopt;
 }

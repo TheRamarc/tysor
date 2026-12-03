@@ -86,6 +86,16 @@ backward_cross_entropy_logits(const SimpleTensor &logits,
 std::variant<SimpleTensor, Diagnostic>
 backward_cross_entropy_target(const SimpleTensor &target);
 
+std::variant<SimpleTensor, Diagnostic>
+backward_rms_norm_input(const SimpleTensor &grad, const SimpleTensor &input,
+                        std::int64_t hidden_size);
+
+std::variant<SimpleTensor, Diagnostic> backward_sqrt_input(const SimpleTensor &grad,
+                                                           const SimpleTensor &input);
+
+std::variant<SimpleTensor, Diagnostic>
+backward_rsqrt_input(const SimpleTensor &grad, const SimpleTensor &input);
+
 std::optional<Diagnostic>
 backward_binary(const GraphNode &op, const GraphExecutionResult &execution,
                 const SimpleTensor &grad,

@@ -300,17 +300,29 @@ compute_gradients_internal(
 
     if (op.kind == GraphNodeKind::PrimitiveCall) {
       switch (*op_id) {
-      case OpId::Matmul: {
+      case OpId::Matmul:
+      case OpId::MatmulRelu: {
         TYSOR_ASSIGN_OR_RETURN(
             const SimpleTensor *lhs,
             require_tensor(execution, op.inputs[0], "matmul lhs"));
         TYSOR_ASSIGN_OR_RETURN(
             const SimpleTensor *rhs,
             require_tensor(execution, op.inputs[1], "matmul rhs"));
+        SimpleTensor upstream = grad;
+        if (*op_id == OpId::MatmulRelu) {
+          TYSOR_ASSIGN_OR_RETURN(
+              const SimpleTensor *output,
+              require_tensor(execution, op.output, "matmul_relu output"));
+          SimpleTensor mask = zeros_like(*output);
+          for (std::size_t index = 0; index < mask.data.size(); ++index) {
+            mask.data[index] = output->data[index] > 0.0F ? 1.0F : 0.0F;
+          }
+          TYSOR_ASSIGN_OR_RETURN(upstream, multiply(grad, mask));
+        }
         TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_t, transpose_2d(*rhs));
         TYSOR_ASSIGN_OR_RETURN(SimpleTensor lhs_t, transpose_2d(*lhs));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor lhs_grad, matmul(grad, rhs_t));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_grad, matmul(lhs_t, grad));
+        TYSOR_ASSIGN_OR_RETURN(SimpleTensor lhs_grad, matmul(upstream, rhs_t));
+        TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_grad, matmul(lhs_t, upstream));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], lhs_grad));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[1], rhs_grad));
         continue;
@@ -349,9 +361,31 @@ compute_gradients_internal(
       case OpId::Randn:
         continue;
       case OpId::RmsNorm:
-      case OpId::RmsNormCall:
-        TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], grad));
+      case OpId::RmsNormCall: {
+        TYSOR_ASSIGN_OR_RETURN(
+            const SimpleTensor *input,
+            require_tensor(execution, op.inputs[0], "rms_norm input"));
+        TYSOR_ASSIGN_OR_RETURN(
+            std::int64_t hidden_size,
+            require_int(execution, op.inputs[1], "rms_norm hidden size"));
+        TYSOR_ASSIGN_OR_RETURN(
+            SimpleTensor input_grad,
+            backward_rms_norm_input(grad, *input, hidden_size));
+        TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], input_grad));
         continue;
+      }
+      case OpId::Sqrt:
+      case OpId::Rsqrt: {
+        TYSOR_ASSIGN_OR_RETURN(
+            const SimpleTensor *input,
+            require_tensor(execution, op.inputs[0], op.op + " input"));
+        TYSOR_ASSIGN_OR_RETURN(SimpleTensor input_grad,
+                               *op_id == OpId::Sqrt
+                                   ? backward_sqrt_input(grad, *input)
+                                   : backward_rsqrt_input(grad, *input));
+        TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], input_grad));
+        continue;
+      }
       case OpId::CrossEntropy: {
         TYSOR_ASSIGN_OR_RETURN(
             const SimpleTensor *logits,

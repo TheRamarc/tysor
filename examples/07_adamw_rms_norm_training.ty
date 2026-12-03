@@ -1,0 +1,29 @@
+# Residual RMSNorm + AdamW classification example
+# Run:      ./build/tysor examples/07_adamw_rms_norm_training.ty --run
+# Backward: ./build/tysor examples/07_adamw_rms_norm_training.ty --backward
+# Train:    ./build/tysor examples/07_adamw_rms_norm_training.ty --train
+
+layer model(): tensor[float32]:
+  x = tensor([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])
+  target = tensor([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0]])
+
+  fc1 = linear(2, 8, true)
+  fc2 = linear(8, 8, true)
+  head = linear(8, 2, true)
+
+  h = fc1(x) -> relu()
+  normed = rms_norm(h, 8)
+  scaled = fc2(normed) * rsqrt(ones(4, 8) * 8.0)
+  logits = head((h + scaled) / 2.0)
+  loss = cross_entropy(logits, target)
+  return loss
+
+config model:
+  optimizer = "adamw"
+  lr = 0.05
+  beta1 = 0.9
+  beta2 = 0.999
+  eps = 1e-8
+  weight_decay = 0.01
+  iteration = 40
+  objective = loss

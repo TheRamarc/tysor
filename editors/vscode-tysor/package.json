@@ -1,0 +1,35 @@
+{
+  "name": "tysor",
+  "displayName": "Tysor",
+  "description": "Syntax highlighting and language support for Tysor (.ty) deep learning programs",
+  "version": "0.1.0",
+  "publisher": "tysor",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "tysor",
+        "aliases": [
+          "Tysor",
+          "tysor"
+        ],
+        "extensions": [
+          ".ty"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "tysor",
+        "scopeName": "source.tysor",
+        "path": "./syntaxes/tysor.tmLanguage.json"
+      }
+    ]
+  }
+}

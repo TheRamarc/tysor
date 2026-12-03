@@ -78,7 +78,44 @@ int main() {
         "  iteration = 3\n"
         "  objective = loss\n";
 
+    const std::string adam_source =
+        "layer model(x: tensor[float32], target: tensor[float32]): tensor[float32]:\n"
+        "  proj = linear(3, 3, true)\n"
+        "  logits = x -> proj()\n"
+        "  loss = cross_entropy(logits, target)\n"
+        "  return loss\n"
+        "\n"
+        "config model:\n"
+        "  optimizer = \"adam\"\n"
+        "  lr = 0.05\n"
+        "  iteration = 5\n"
+        "  objective = loss\n";
+
+    const std::string adamw_source =
+        "layer model(): tensor[float32]:\n"
+        "  x = tensor([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])\n"
+        "  target = tensor([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0]])\n"
+        "  fc1 = linear(2, 8, true)\n"
+        "  fc2 = linear(8, 2, true)\n"
+        "  hidden = fc1(x) -> Tanh()\n"
+        "  logits = fc2(hidden)\n"
+        "  loss = cross_entropy(logits, target)\n"
+        "  return loss\n"
+        "\n"
+        "config model:\n"
+        "  optimizer = \"adamw\"\n"
+        "  lr = 0.05\n"
+        "  weight_decay = 0.01\n"
+        "  iteration = 10\n"
+        "  objective = loss\n";
+
     if (run_train_smoke("linear_train_smoke", linear_source, {{"x", {2, 3}}, {"target", {2, 3}}}) != 0) {
+        return 1;
+    }
+    if (run_train_smoke("adam_train_smoke", adam_source, {{"x", {2, 3}}, {"target", {2, 3}}}) != 0) {
+        return 1;
+    }
+    if (run_train_smoke("adamw_xor_train_smoke", adamw_source, {}) != 0) {
         return 1;
     }
     if (run_train_smoke("transformer_train_smoke", transformer_source, {{"idx", {1}}, {"target", {1, 3}}}) != 0) {

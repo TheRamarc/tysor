@@ -4,6 +4,7 @@
 #include "runtime_utils.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -11,8 +12,29 @@
 #include <optional>
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace {
+
+enum class OptimizerKind {
+    Sgd,
+    Adam,
+    AdamW,
+};
+
+struct OptimizerConfig {
+    OptimizerKind kind = OptimizerKind::Sgd;
+    double lr = 0.01;
+    double beta1 = 0.9;
+    double beta2 = 0.999;
+    double eps = 1e-8;
+    double weight_decay = 0.0;
+};
+
+struct AdamMoments {
+    std::vector<float> m;
+    std::vector<float> v;
+};
 
 Diagnostic train_error(std::string message) {
     return Diagnostic::error(DiagnosticCode::RuntimeTrainError, std::move(message));
@@ -39,14 +61,50 @@ const FeExecutionRun* find_train_run(const LoweredModule& lowered, const std::st
     return nullptr;
 }
 
-std::variant<std::string, Diagnostic> train_optimizer(const FeExecutionRun& run) {
-    if (!run.optimizer) {
-        return std::string("sgd");
+const FeTrain* find_train_config(const LoweredModule& lowered, const std::string& train_name) {
+    for (const auto& train : lowered.trains) {
+        if (train.name == train_name) {
+            return &train;
+        }
     }
-    if (const auto* value = std::get_if<std::string>(&run.optimizer->value)) {
+    return nullptr;
+}
+
+double extra_scalar_or(const FeTrain* train_config, const std::string& key, double fallback) {
+    if (train_config == nullptr) {
+        return fallback;
+    }
+    auto found = train_config->extraProperties.find(key);
+    if (found == train_config->extraProperties.end()) {
+        return fallback;
+    }
+    if (const auto* value = std::get_if<double>(&found->second.value)) {
         return *value;
     }
-    return train_error("Train optimizer must be a string");
+    if (const auto* value = std::get_if<std::int64_t>(&found->second.value)) {
+        return static_cast<double>(*value);
+    }
+    return fallback;
+}
+
+std::variant<OptimizerKind, Diagnostic> parse_optimizer_kind(const FeExecutionRun& run) {
+    if (!run.optimizer) {
+        return OptimizerKind::Sgd;
+    }
+    const auto* value = std::get_if<std::string>(&run.optimizer->value);
+    if (value == nullptr) {
+        return train_error("Train optimizer must be a string");
+    }
+    if (*value == "sgd") {
+        return OptimizerKind::Sgd;
+    }
+    if (*value == "adam") {
+        return OptimizerKind::Adam;
+    }
+    if (*value == "adamw") {
+        return OptimizerKind::AdamW;
+    }
+    return train_error("Train executor supports optimizer='sgd', 'adam', or 'adamw'");
 }
 
 double train_learning_rate(const FeExecutionRun& run) {
@@ -90,11 +148,16 @@ float tensor_sum(const SimpleTensor& tensor) {
     return std::accumulate(tensor.data.begin(), tensor.data.end(), 0.0F);
 }
 
-std::optional<Diagnostic> apply_sgd(
+std::optional<Diagnostic> apply_optimizer_step(
     std::map<std::string, SimpleTensor>& parameters,
     const std::map<std::string, SimpleTensor>& gradients,
-    double learning_rate
+    const OptimizerConfig& config,
+    std::int64_t step_number,
+    std::map<std::string, AdamMoments>& moments
 ) {
+    const double bias_correction1 = 1.0 - std::pow(config.beta1, static_cast<double>(step_number));
+    const double bias_correction2 = 1.0 - std::pow(config.beta2, static_cast<double>(step_number));
+
     for (const auto& [name, grad] : gradients) {
         auto parameter = parameters.find(name);
         if (parameter == parameters.end()) {
@@ -103,8 +166,49 @@ std::optional<Diagnostic> apply_sgd(
         if (parameter->second.shape != grad.shape || parameter->second.data.size() != grad.data.size()) {
             return train_error("Parameter gradient shape mismatch for '" + name + "'");
         }
-        for (std::size_t index = 0; index < parameter->second.data.size(); ++index) {
-            parameter->second.data[index] -= static_cast<float>(learning_rate) * grad.data[index];
+        const std::size_t count = parameter->second.data.size();
+        if (config.kind == OptimizerKind::Sgd) {
+            const float lr = static_cast<float>(config.lr);
+            const float wd = static_cast<float>(config.weight_decay);
+            for (std::size_t index = 0; index < count; ++index) {
+                const float g = wd != 0.0F
+                    ? grad.data[index] + wd * parameter->second.data[index]
+                    : grad.data[index];
+                parameter->second.data[index] -= lr * g;
+            }
+            continue;
+        }
+
+        auto& state = moments[name];
+        if (state.m.size() != count) {
+            state.m.assign(count, 0.0F);
+            state.v.assign(count, 0.0F);
+        }
+        const float b1 = static_cast<float>(config.beta1);
+        const float b2 = static_cast<float>(config.beta2);
+        const float one_minus_b1 = 1.0F - b1;
+        const float one_minus_b2 = 1.0F - b2;
+        const float inv_bc1 = static_cast<float>(1.0 / bias_correction1);
+        const float inv_bc2 = static_cast<float>(1.0 / bias_correction2);
+        const float lr = static_cast<float>(config.lr);
+        const float eps = static_cast<float>(config.eps);
+        const float wd = static_cast<float>(config.weight_decay);
+
+        for (std::size_t index = 0; index < count; ++index) {
+            float p = parameter->second.data[index];
+            float g = grad.data[index];
+            if (config.kind == OptimizerKind::AdamW) {
+                if (wd != 0.0F) {
+                    p -= lr * wd * p;
+                }
+            } else if (wd != 0.0F) {
+                g += wd * p;
+            }
+            state.m[index] = b1 * state.m[index] + one_minus_b1 * g;
+            state.v[index] = b2 * state.v[index] + one_minus_b2 * g * g;
+            const float m_hat = state.m[index] * inv_bc1;
+            const float v_hat = state.v[index] * inv_bc2;
+            parameter->second.data[index] = p - lr * m_hat / (std::sqrt(v_hat) + eps);
         }
     }
     return std::nullopt;
@@ -132,20 +236,24 @@ std::optional<Diagnostic> run_train_graph_module(
     if (run == nullptr) {
         return train_error("Train executor requires a resolved 'config model' execution run");
     }
-    auto optimizer = train_optimizer(*run);
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&optimizer)) {
-        return *diagnostic;
-    }
-    if (std::get<std::string>(optimizer) != "sgd") {
-        return train_error("Train executor currently supports only optimizer='sgd'");
-    }
-    auto objective_id = resolve_objective_id(*run, *graph);
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&objective_id)) {
-        return *diagnostic;
-    }
+    TYSOR_ASSIGN_OR_RETURN(OptimizerKind optimizer_kind, parse_optimizer_kind(*run));
+    TYSOR_ASSIGN_OR_RETURN(std::size_t objective_id, resolve_objective_id(*run, *graph));
+
+    const FeTrain* train_config = find_train_config(lowered, run->trainName);
+    OptimizerConfig config;
+    config.kind = optimizer_kind;
+    config.lr = train_learning_rate(*run);
+    config.beta1 = extra_scalar_or(train_config, "beta1", 0.9);
+    config.beta2 = extra_scalar_or(train_config, "beta2", 0.999);
+    config.eps = extra_scalar_or(train_config, "eps", 1e-8);
+    config.weight_decay = extra_scalar_or(
+        train_config,
+        "weight_decay",
+        optimizer_kind == OptimizerKind::AdamW ? 0.01 : 0.0
+    );
 
     std::map<std::string, SimpleTensor> parameters;
-    const double learning_rate = train_learning_rate(*run);
+    std::map<std::string, AdamMoments> moments;
     const std::int64_t iterations = train_iterations(*run);
 
     GraphExecutorOptions step_options = options;
@@ -155,23 +263,19 @@ std::optional<Diagnostic> run_train_graph_module(
     std::cout << "\n--- Training Output ---\n";
     std::cout << "backend=local\n";
     for (std::int64_t step = 0; step < iterations; ++step) {
-        auto execution = execute_graph(*graph, step_options);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&execution)) {
-            return *diagnostic;
-        }
-        const GraphExecutionResult& result = std::get<GraphExecutionResult>(execution);
-        auto objective = require_tensor(result, std::get<std::size_t>(objective_id), "objective runtime value", DiagnosticCode::RuntimeTrainError);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&objective)) {
-            return *diagnostic;
-        }
-        auto backward = compute_parameter_gradients(*graph, result, std::get<std::size_t>(objective_id), &parameters);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&backward)) {
-            return *diagnostic;
-        }
-        const float loss = tensor_sum(**std::get_if<const SimpleTensor*>(&objective));
-        if (auto diagnostic = apply_sgd(parameters, std::get<BackwardResult>(backward).param_grads, learning_rate)) {
-            return *diagnostic;
-        }
+        TYSOR_ASSIGN_OR_RETURN(GraphExecutionResult result, execute_graph(*graph, step_options));
+        TYSOR_ASSIGN_OR_RETURN(
+            const SimpleTensor* objective,
+            require_tensor(result, objective_id, "objective runtime value", DiagnosticCode::RuntimeTrainError)
+        );
+        TYSOR_ASSIGN_OR_RETURN(
+            BackwardResult backward,
+            compute_parameter_gradients(*graph, result, objective_id, &parameters)
+        );
+        const float loss = tensor_sum(*objective);
+        TYSOR_RETURN_IF_ERROR(
+            apply_optimizer_step(parameters, backward.param_grads, config, step + 1, moments)
+        );
         std::cout << "step=" << (step + 1)
                   << " loss=" << std::fixed << std::setprecision(6) << loss
                   << " params=" << parameters.size() << '\n';
