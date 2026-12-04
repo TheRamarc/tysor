@@ -323,7 +323,7 @@ std::variant<GraphModule, Diagnostic> buildGraphModule(const LoweredModule& modu
     for (const auto& layer : module.layers) {
         auto graph = buildGraphLayer(layer);
         if (const auto* diagnostic = std::get_if<Diagnostic>(&graph)) {
-            graph_module.skipped.push_back(GraphBuildSkipped{layer.name, diagnostic->message});
+            graph_module.skipped.push_back(GraphBuildSkipped{layer.name, diagnostic->message, *diagnostic});
             continue;
         }
         graph_module.layers.push_back(std::get<Graph>(std::move(graph)));
@@ -331,7 +331,7 @@ std::variant<GraphModule, Diagnostic> buildGraphModule(const LoweredModule& modu
     for (const auto& function : module.functions) {
         auto graph = buildGraphFunction(function);
         if (const auto* diagnostic = std::get_if<Diagnostic>(&graph)) {
-            graph_module.skipped.push_back(GraphBuildSkipped{function.name, diagnostic->message});
+            graph_module.skipped.push_back(GraphBuildSkipped{function.name, diagnostic->message, *diagnostic});
             continue;
         }
         graph_module.functions.push_back(std::get<Graph>(std::move(graph)));

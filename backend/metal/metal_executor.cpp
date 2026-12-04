@@ -566,10 +566,10 @@ GraphExecutionResultVariant execute_metal_graph_module(
     const std::string& entry,
     const GraphExecutorOptions& options
 ) {
-    const Graph* plan = find_graph(module, entry);
-    if (plan == nullptr) {
-        return metal_error("Entry function '" + entry + "' not found in graph module");
-    }
+    TYSOR_ASSIGN_OR_RETURN(
+        const Graph* plan,
+        require_entry_graph(module, entry, DiagnosticCode::BackendError)
+    );
 #if defined(__APPLE__)
     return execute_graph_native(*plan, options);
 #else

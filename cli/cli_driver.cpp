@@ -51,11 +51,21 @@ std::optional<int> handle_builtin_command(const std::vector<std::string>& raw_ar
 std::variant<CliOptions, int> parse_or_report(const std::vector<std::string>& raw_args) {
     CliParseResult parsed = parse_cli(raw_args);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&parsed)) {
-        std::cerr << "error: " << diagnostic->message << '\n';
+        std::cerr << diagnostic->toString() << '\n';
         std::cerr << "usage: " << usage();
         return 2;
     }
     return std::get<CliOptions>(std::move(parsed));
+}
+
+int fail_with_diagnostic(
+    const std::string& path,
+    const std::string& source,
+    const Diagnostic& diagnostic
+) {
+    std::cout.flush();
+    std::cerr << diagnostic.formatWithSource(path, source) << '\n';
+    return 1;
 }
 
 // Checks if the user requested any actions that are not yet implemented in the C++ port
@@ -135,8 +145,7 @@ int run_program(CliOptions options) {
     // Compile the source code to an execution plan
     CompileResult compiled_result = compile_source(source, options);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&compiled_result)) {
-        std::cerr << diagnostic->toString() << '\n';
-        return 1;
+        return fail_with_diagnostic(*options.input_path, source, *diagnostic);
     }
 
     // Output any requested debug dumps
@@ -146,49 +155,45 @@ int run_program(CliOptions options) {
 
     // Validate that the requested actions are supported
     if (const auto unsupported = unsupported_requested_actions(options)) {
-        std::cout.flush();
-        std::cerr << unsupported->toString() << '\n';
-        return 1;
+        return fail_with_diagnostic(*options.input_path, source, *unsupported);
     }
 
     // Execute the forward pass if requested
     if (options.run) {
         if (const auto diagnostic = run_entry_function(compiled, options)) {
-            std::cout.flush();
-            std::cerr << diagnostic->toString() << '\n';
-            return 1;
+            return fail_with_diagnostic(*options.input_path, source, *diagnostic);
         }
     }
 
     // Execute the backward pass (gradients) if requested
     if (options.backward) {
         if (!compiled.graph || !compiled.graph->scheduled) {
-            std::cout.flush();
-            std::cerr << Diagnostic::error(DiagnosticCode::RuntimeBackwardError, "scheduled graph was not built for --backward").toString() << '\n';
-            return 1;
+            return fail_with_diagnostic(
+                *options.input_path,
+                source,
+                Diagnostic::error(DiagnosticCode::RuntimeBackwardError, "scheduled graph was not built for --backward")
+            );
         }
         GraphExecutorOptions executor_options;
         executor_options.tensor_shapes = options.tensor_shapes;
         if (const auto diagnostic = run_backward_graph_module(compiled.lowered, *compiled.graph, options.entry, executor_options)) {
-            std::cout.flush();
-            std::cerr << diagnostic->toString() << '\n';
-            return 1;
+            return fail_with_diagnostic(*options.input_path, source, *diagnostic);
         }
     }
 
     // Execute the training loop if requested
     if (options.train) {
         if (!compiled.graph || !compiled.graph->scheduled) {
-            std::cout.flush();
-            std::cerr << Diagnostic::error(DiagnosticCode::RuntimeTrainError, "scheduled graph was not built for --train").toString() << '\n';
-            return 1;
+            return fail_with_diagnostic(
+                *options.input_path,
+                source,
+                Diagnostic::error(DiagnosticCode::RuntimeTrainError, "scheduled graph was not built for --train")
+            );
         }
         GraphExecutorOptions executor_options;
         executor_options.tensor_shapes = options.tensor_shapes;
         if (const auto diagnostic = run_train_graph_module(compiled.lowered, *compiled.graph, options.entry, executor_options)) {
-            std::cout.flush();
-            std::cerr << diagnostic->toString() << '\n';
-            return 1;
+            return fail_with_diagnostic(*options.input_path, source, *diagnostic);
         }
     }
 

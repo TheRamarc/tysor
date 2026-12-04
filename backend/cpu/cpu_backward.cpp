@@ -513,11 +513,9 @@ run_backward_graph_module(const LoweredModule &lowered, const GraphModule &modul
     return backward_error(
         "C++ backward currently supports the local backend only");
   }
-  const Graph *plan = find_graph(module, entry);
-  if (plan == nullptr) {
-    return backward_error("Entry function '" + entry +
-                          "' not found in graph module");
-  }
+  TYSOR_ASSIGN_OR_RETURN(
+      const Graph *plan,
+      require_entry_graph(module, entry, DiagnosticCode::RuntimeBackwardError));
   auto objective_id = resolve_objective_id(lowered, *plan, plan->name);
   if (const auto *diagnostic = std::get_if<Diagnostic>(&objective_id)) {
     return *diagnostic;

@@ -202,6 +202,7 @@ struct Graph {
 struct GraphBuildSkipped {
     std::string functionName;
     std::string reason;
+    std::optional<Diagnostic> diagnostic;
 };
 
 struct GraphModule {

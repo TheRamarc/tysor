@@ -237,8 +237,52 @@ bool missing_shape_returns_runtime_diagnostic() {
 
     auto execution = execute_graph_module(std::get<GraphModule>(module_result), "model", GraphExecutorOptions{});
     const auto* diagnostic = std::get_if<Diagnostic>(&execution);
-    if (diagnostic == nullptr || diagnostic->code != DiagnosticCode::RuntimeError || diagnostic->message.find("--shape") == std::string::npos) {
-        std::cerr << "executor-missing-shape: expected runtime shape diagnostic\n";
+    if (diagnostic == nullptr ||
+        diagnostic->code != DiagnosticCode::RuntimeError ||
+        diagnostic->message.find("--shape") == std::string::npos ||
+        !diagnostic->help ||
+        diagnostic->help->find("--shape x=") == std::string::npos) {
+        std::cerr << "executor-missing-shape: expected runtime shape diagnostic with --shape help\n";
+        return false;
+    }
+    return true;
+}
+
+bool skipped_and_unknown_entry_diagnostics() {
+    auto skipped_module = plan_module(
+        "layer model(x: tensor[float32]): tensor[float32]:\n"
+        "  if true:\n"
+        "    return x\n"
+        "  else:\n"
+        "    return x\n"
+    );
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&skipped_module)) {
+        std::cerr << "executor-skipped-entry: plan failed: " << diagnostic->toString() << '\n';
+        return false;
+    }
+    auto skipped_exec = execute_graph_module(std::get<GraphModule>(skipped_module), "model", GraphExecutorOptions{});
+    const auto* skipped_diag = std::get_if<Diagnostic>(&skipped_exec);
+    if (skipped_diag == nullptr ||
+        skipped_diag->message.find("skipped during graph lowering") == std::string::npos ||
+        skipped_diag->message.find("straight-line") == std::string::npos) {
+        std::cerr << "executor-skipped-entry: expected skip reason diagnostic\n";
+        return false;
+    }
+
+    auto valid_module = plan_module(
+        "layer model(): tensor[float32]:\n"
+        "  return tensor([1.0])\n"
+    );
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&valid_module)) {
+        std::cerr << "executor-unknown-entry: plan failed: " << diagnostic->toString() << '\n';
+        return false;
+    }
+    auto unknown_exec = execute_graph_module(std::get<GraphModule>(valid_module), "other", GraphExecutorOptions{});
+    const auto* unknown_diag = std::get_if<Diagnostic>(&unknown_exec);
+    if (unknown_diag == nullptr ||
+        !unknown_diag->help ||
+        unknown_diag->help->find("Available entries: model") == std::string::npos) {
+        std::cerr << "executor-unknown-entry: expected available entries help hint\n";
         return false;
     }
     return true;
@@ -274,6 +318,7 @@ int main() {
         callable_linear_and_tanh_execute(),
         module_local_function_calls_execute(),
         missing_shape_returns_runtime_diagnostic(),
+        skipped_and_unknown_entry_diagnostics(),
         print_builtin_executes(),
     };
 

@@ -5,6 +5,7 @@
 #include <iosfwd>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -172,6 +173,11 @@ struct Diagnostic {
      * @return A string containing the stage, severity, message, location, code, and help text.
      */
     [[nodiscard]] std::string toString() const;
+
+    /**
+     * @brief Formats the diagnostic with file path, source line context, and a caret pointer.
+     */
+    [[nodiscard]] std::string formatWithSource(std::string_view path, std::string_view source) const;
 };
 
 /**

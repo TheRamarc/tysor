@@ -40,15 +40,6 @@ Diagnostic train_error(std::string message) {
     return Diagnostic::error(DiagnosticCode::RuntimeTrainError, std::move(message));
 }
 
-std::optional<std::string> find_skipped_graph_reason(const GraphModule& module, const std::string& entry) {
-    for (const auto& skipped : module.skipped) {
-        if (skipped.functionName == entry) {
-            return skipped.reason;
-        }
-    }
-    return std::nullopt;
-}
-
 const FeExecutionRun* find_train_run(const LoweredModule& lowered, const std::string& entry) {
     if (!lowered.executionPlan) {
         return nullptr;
@@ -225,13 +216,10 @@ std::optional<Diagnostic> run_train_graph_module(
     if (module.backend != BackendKind::Host) {
         return train_error("C++ train currently supports the local backend only");
     }
-    const Graph* graph = find_graph(module, entry);
-    if (graph == nullptr) {
-        if (auto skipped_reason = find_skipped_graph_reason(module, entry)) {
-            return train_error("Entry function '" + entry + "' was skipped during graph lowering: " + *skipped_reason);
-        }
-        return train_error("Entry function '" + entry + "' not found in graph module");
-    }
+    TYSOR_ASSIGN_OR_RETURN(
+        const Graph* graph,
+        require_entry_graph(module, entry, DiagnosticCode::RuntimeTrainError)
+    );
     const FeExecutionRun* run = find_train_run(lowered, entry);
     if (run == nullptr) {
         return train_error("Train executor requires a resolved 'config model' execution run");

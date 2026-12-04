@@ -1,7 +1,9 @@
 #include "diagnostic.h"
 
+#include <algorithm>
 #include <ostream>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 const char* getDiagnosticStageString(DiagnosticCode code) {
@@ -78,6 +80,42 @@ Diagnostic makeDiagnostic(
     return diagnostic;
 }
 
+std::optional<std::string_view> extract_source_line(std::string_view source, std::size_t target_line) {
+    if (target_line == 0 || source.empty()) {
+        return std::nullopt;
+    }
+    std::size_t current_line = 1;
+    std::size_t start = 0;
+    while (start <= source.size()) {
+        const std::size_t newline = source.find('\n', start);
+        const std::size_t end = newline == std::string_view::npos ? source.size() : newline;
+        if (current_line == target_line) {
+            std::string_view slice = source.substr(start, end - start);
+            if (!slice.empty() && slice.back() == '\r') {
+                slice.remove_suffix(1);
+            }
+            return slice;
+        }
+        if (newline == std::string_view::npos) {
+            break;
+        }
+        start = newline + 1;
+        ++current_line;
+    }
+    return std::nullopt;
+}
+
+std::string build_caret_prefix(std::string_view line_text, std::size_t column) {
+    const std::size_t zero_col = column > 0 ? column - 1 : 0;
+    const std::size_t clamped = std::min(zero_col, line_text.size());
+    std::string prefix;
+    prefix.reserve(clamped);
+    for (std::size_t i = 0; i < clamped; ++i) {
+        prefix.push_back(line_text[i] == '\t' ? '\t' : ' ');
+    }
+    return prefix;
+}
+
 } // namespace
 
 const char* diagnosticSeverityName(DiagnosticSeverity severity) {
@@ -141,6 +179,41 @@ std::string Diagnostic::stageLabel() const {
 std::string Diagnostic::toString() const {
     std::ostringstream out;
     out << *this;
+    return out.str();
+}
+
+std::string Diagnostic::formatWithSource(std::string_view path, std::string_view source) const {
+    std::ostringstream out;
+    if (!path.empty()) {
+        out << path;
+        if (span.has_value()) {
+            out << ':' << span->line << ':' << span->column;
+        }
+        out << ": ";
+    } else if (span.has_value()) {
+        out << span->line << ':' << span->column << ": ";
+    }
+
+    out << stageLabel()
+        << ' '
+        << diagnosticSeverityName(severity)
+        << " [" << getDiagnosticCodeString(code) << "]: "
+        << message;
+
+    if (span.has_value()) {
+        if (const auto line_text = extract_source_line(source, span->line)) {
+            const std::string line_num = std::to_string(span->line);
+            const std::string gutter(line_num.size(), ' ');
+            out << '\n' << ' ' << line_num << " | " << *line_text
+                << '\n' << ' ' << gutter << " | "
+                << build_caret_prefix(*line_text, span->column) << '^';
+        }
+    }
+
+    if (help.has_value() && !help->empty()) {
+        out << "\nhelp: " << *help;
+    }
+
     return out.str();
 }
 

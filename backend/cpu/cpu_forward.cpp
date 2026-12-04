@@ -506,11 +506,9 @@ execute_graph(const Graph &plan,
 GraphExecutionResultVariant
 execute_graph_module(const GraphModule &module, const std::string &entry,
                      const GraphExecutorOptions &options) {
-  const Graph *plan = find_graph(module, entry);
-  if (plan == nullptr) {
-    return runtime_error("Entry function '" + entry +
-                         "' not found in graph module");
-  }
+  TYSOR_ASSIGN_OR_RETURN(
+      const Graph *plan,
+      require_entry_graph(module, entry, DiagnosticCode::RuntimeError));
   std::set<std::string> active_calls;
   RuntimeTensorWorkspace local_workspace;
   RuntimeTensorWorkspace &workspace = options.tensor_workspace != nullptr

@@ -30,6 +30,57 @@ inline const Graph* find_graph(const GraphModule& module, const std::string& ent
     return found_fn == module.functions.end() ? nullptr : &*found_fn;
 }
 
+inline std::variant<const Graph*, Diagnostic> require_entry_graph(
+    const GraphModule& module,
+    const std::string& entry,
+    DiagnosticCode error_code
+) {
+    if (const Graph* found = find_graph(module, entry)) {
+        return found;
+    }
+
+    for (const auto& skipped : module.skipped) {
+        if (skipped.functionName != entry) {
+            continue;
+        }
+        DiagnosticCode code = skipped.diagnostic ? skipped.diagnostic->code : error_code;
+        Diagnostic diag = Diagnostic::error(
+            code,
+            "Entry '" + entry + "' was skipped during graph lowering: " + skipped.reason
+        );
+        if (skipped.diagnostic && skipped.diagnostic->span) {
+            diag = diag.withSourceSpan(*skipped.diagnostic->span);
+        }
+        if (skipped.diagnostic && skipped.diagnostic->help && !skipped.diagnostic->help->empty()) {
+            diag = diag.withHelp(*skipped.diagnostic->help);
+        } else {
+            diag = diag.withHelp("Inspect graph lowering details with --graph or check unsupported control flow/ops.");
+        }
+        return diag;
+    }
+
+    std::vector<std::string> available;
+    available.reserve(module.layers.size() + module.functions.size());
+    for (const auto& layer : module.layers) {
+        available.push_back(layer.name);
+    }
+    for (const auto& fn : module.functions) {
+        available.push_back(fn.name);
+    }
+    Diagnostic diag = Diagnostic::error(error_code, "Entry function '" + entry + "' not found in graph module");
+    if (available.empty()) {
+        return diag.withHelp("No runnable layers or functions were lowered into the graph; pass --graph to inspect.");
+    }
+    std::string joined;
+    for (std::size_t i = 0; i < available.size(); ++i) {
+        if (i != 0) {
+            joined += ", ";
+        }
+        joined += available[i];
+    }
+    return diag.withHelp("Available entries: " + joined + ". Pass --entry <name> to select one.");
+}
+
 inline const GraphParameter* find_graph_parameter(
     const Graph& graph,
     std::size_t owner_value,
@@ -180,7 +231,7 @@ inline std::variant<std::vector<std::int64_t>, Diagnostic> resolve_tensor_argume
                     "CLI --shape for '" + value.name + "' has rank " +
                     std::to_string(provided.size()) + ", expected rank " +
                     std::to_string(declared.size())
-                );
+                ).withHelp("Pass --shape " + value.name + "=<dim0>x... matching rank " + std::to_string(declared.size()) + ".");
             }
             for (std::size_t i = 0; i < declared.size(); ++i) {
                 if (declared[i].kind == GraphDimKind::Known &&
@@ -190,7 +241,7 @@ inline std::variant<std::vector<std::int64_t>, Diagnostic> resolve_tensor_argume
                         "CLI --shape for '" + value.name + "' dim " + std::to_string(i) +
                         " is " + std::to_string(provided[i]) + ", expected " +
                         std::to_string(declared[i].value)
-                    );
+                    ).withHelp("Set dimension " + std::to_string(i) + " of --shape " + value.name + " to " + std::to_string(declared[i].value) + ".");
                 }
             }
         }
@@ -210,17 +261,18 @@ inline std::variant<std::vector<std::int64_t>, Diagnostic> resolve_tensor_argume
                     code,
                     "Missing --shape for tensor parameter '" + value.name +
                     "' (symbolic dimension '" + dim.symbol + "' requires --shape)"
-                );
+                ).withHelp("Pass --shape " + value.name + "=<dim0>x<dim1> (e.g. --shape " + value.name + "=2x3).");
             }
             return Diagnostic::error(
                 code,
                 "Missing --shape for tensor parameter '" + value.name + "'"
-            );
+            ).withHelp("Pass --shape " + value.name + "=<dim0>x<dim1> on the command line.");
         }
         return resolved;
     }
 
-    return Diagnostic::error(code, "Missing --shape for tensor parameter '" + value.name + "'");
+    return Diagnostic::error(code, "Missing --shape for tensor parameter '" + value.name + "'")
+        .withHelp("Pass --shape " + value.name + "=<dim0>x<dim1> on the command line.");
 }
 
 inline std::variant<SimpleTensor, Diagnostic> build_tensor_from_plan_constant(

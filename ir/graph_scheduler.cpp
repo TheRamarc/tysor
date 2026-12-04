@@ -27,10 +27,13 @@ const char* backend_name(BackendKind backend) {
 }
 
 Diagnostic capability_error(BackendKind backend, std::size_t opIndex, std::string reason) {
+    std::string help = backend == BackendKind::Metal
+        ? "The frontend accepted this program, but Metal does not support this op yet. Retry with --backend local."
+        : "The frontend accepted this program, but the selected backend cannot execute one of the planned operations yet.";
     return Diagnostic::error(
         DiagnosticCode::BackendError,
         std::string("Unsupported ") + backend_name(backend) + " op #" + std::to_string(opIndex) + ": " + reason
-    ).withHelp("The frontend accepted this program, but the selected backend cannot execute one of the planned operations yet.");
+    ).withHelp(std::move(help));
 }
 
 bool contains_string(const std::vector<std::string>& values, const std::string& target) {

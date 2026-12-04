@@ -57,6 +57,25 @@ bool parse_fails(const std::string& name, const std::string& source, const std::
     return true;
 }
 
+bool diagnostic_format_with_source() {
+    const std::string source =
+        "layer model(): tensor[float32]:\n"
+        "  y = missing_fn(1)\n"
+        "  return y\n";
+    const Diagnostic diag = Diagnostic::error(DiagnosticCode::SemanticError, "Unknown symbol 'missing_fn'")
+        .withSpan(2, 7)
+        .withHelp("Declare 'missing_fn' before calling it.");
+    const std::string formatted = diag.formatWithSource("test.ty", source);
+    if (formatted.find("test.ty:2:7: Semantic Error [S0001]: Unknown symbol 'missing_fn'") == std::string::npos ||
+        formatted.find(" 2 |   y = missing_fn(1)") == std::string::npos ||
+        formatted.find("   |       ^") == std::string::npos ||
+        formatted.find("help: Declare 'missing_fn' before calling it.") == std::string::npos) {
+        std::cerr << "diagnostic_format_with_source: unexpected formatted output:\n" << formatted << '\n';
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -87,6 +106,7 @@ int main() {
             "123 = 45\n",
             "Unexpected token at top level"
         ),
+        diagnostic_format_with_source(),
     };
 
     for (bool check : checks) {
