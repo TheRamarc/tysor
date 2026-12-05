@@ -20,8 +20,9 @@ namespace cpu_forward_detail {
 // RuntimeValue includes callable closures because graph lowering represents
 // layer constructors and later application as separate graph operations.
 using RuntimeValue =
-    std::variant<std::int64_t, double, bool, std::string, SimpleTensor,
-                 LinearClosure, EmbeddingClosure, ActivationClosure>;
+    std::variant<std::monostate, std::int64_t, double, bool, std::string,
+                 SimpleTensor, LinearClosure, EmbeddingClosure,
+                 ActivationClosure>;
 
 struct RuntimeValueStore {
   explicit RuntimeValueStore(std::size_t size) : slots(size) {}

@@ -323,7 +323,7 @@ std::optional<Diagnostic> validateGraph(const Graph& graph) {
             );
         }
     }
-    if (graph.outputs.empty()) {
+    if (graph.outputs.empty() && graph.returnType.kind != FeTypeKind::None) {
         return graph_detail::graph_error("Graph '" + graph.name + "' must have at least one output");
     }
     for (const auto output : graph.outputs) {

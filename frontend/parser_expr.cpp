@@ -346,6 +346,9 @@ Type Parser::parseType() {
     if (name == "float64") {
       return Type::float64();
     }
+    if (name == "None") {
+      return Type::noneType();
+    }
     failToken("Expected type", *token);
   }
   case TokenType::Tensor: {

@@ -173,6 +173,9 @@ make_model_parameter_tensor(const GraphValue &value,
 
 std::variant<GraphRuntimeValue, Diagnostic>
 to_graph_value(const RuntimeValue &value) {
+  if (std::holds_alternative<std::monostate>(value)) {
+    return std::monostate{};
+  }
   if (const auto *item = std::get_if<std::int64_t>(&value)) {
     return *item;
   }
@@ -197,7 +200,9 @@ constant_to_runtime_value(const FeValue &value) {
   return std::visit(
       [](const auto &inner) -> std::variant<RuntimeValue, Diagnostic> {
         using T = std::decay_t<decltype(inner)>;
-        if constexpr (std::is_same_v<T, std::int64_t>) {
+        if constexpr (std::is_same_v<T, std::monostate>) {
+          return RuntimeValue{std::monostate{}};
+        } else if constexpr (std::is_same_v<T, std::int64_t>) {
           return RuntimeValue{inner};
         } else if constexpr (std::is_same_v<T, double>) {
           return RuntimeValue{inner};
@@ -373,11 +378,15 @@ std::variant<RuntimeExecutionState, Diagnostic> execute_graph_internal(
           }
           RuntimeExecutionState child_state =
               std::get<RuntimeExecutionState>(std::move(call_result));
-          if (callee->outputs.size() != 1 || child_state.outputs.empty()) {
+          if (callee->returnType.kind == FeTypeKind::None &&
+              callee->outputs.empty()) {
+            result = RuntimeValue{std::monostate{}};
+          } else if (callee->outputs.size() != 1 || child_state.outputs.empty()) {
             return runtime_error("Runtime interpreter currently supports a "
                                  "single function-call return value");
+          } else {
+            result = std::move(child_state.outputs.begin()->second);
           }
-          result = std::move(child_state.outputs.begin()->second);
         }
       }
 
@@ -546,7 +555,9 @@ void print_graph_runtime_value(const GraphRuntimeValue &value) {
     return;
   }
   std::cout << "\n--- Execution Output ---\n";
-  if (const auto *item = std::get_if<std::int64_t>(&value)) {
+  if (std::holds_alternative<std::monostate>(value)) {
+    std::cout << "value=None\n";
+  } else if (const auto *item = std::get_if<std::int64_t>(&value)) {
     std::cout << "value=" << *item << '\n';
   } else if (const auto *item = std::get_if<double>(&value)) {
     std::cout << "value=" << *item << '\n';

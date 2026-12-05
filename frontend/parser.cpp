@@ -209,7 +209,14 @@ Stmt Parser::parseStmt() {
   switch (token->kind) {
   case TokenType::Return: {
     Token start = consume();
-    auto expr = parseExpression();
+    ExprPtr expr;
+    auto next = peekKind(0);
+    if (!next || *next == TokenType::Semi || *next == TokenType::Newline ||
+        *next == TokenType::Dedent || *next == TokenType::Eof) {
+      expr = makeExpr(span_of(start), IdentifierExpr{"None"});
+    } else {
+      expr = parseExpression();
+    }
     consumeTerminator();
     return makeStmt(span_of(start), ReturnStmt{std::move(expr)});
   }

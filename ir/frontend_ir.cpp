@@ -37,6 +37,25 @@ std::optional<T> pick_broadcast(const std::vector<T>& values, std::size_t index)
     return std::nullopt;
 }
 
+bool body_has_return(const std::vector<FeStmt>& body) {
+    for (const auto& stmt : body) {
+        if (std::holds_alternative<FeReturnStmt>(stmt.kind)) {
+            return true;
+        }
+        if (const auto* if_stmt = std::get_if<FeIfStmt>(&stmt.kind)) {
+            if (body_has_return(if_stmt->thenBody) || body_has_return(if_stmt->elseBody)) {
+                return true;
+            }
+            for (const auto& branch : if_stmt->elifBodies) {
+                if (body_has_return(branch.body)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 FrontendLowerer::FrontendLowerer(const Program& program, const SemanticInfo& semantic_info)
@@ -482,6 +501,9 @@ std::variant<FeFunction, Diagnostic> FrontendLowerer::lowerFunction(const Functi
     currentSymbols_ = saved_symbols;
     currentOwner_ = saved_owner;
     TYSOR_ASSIGN_OR_RETURN(lowered.body, std::move(body));
+    if (lowered.returnType.kind == FeTypeKind::Unknown && !body_has_return(lowered.body)) {
+        lowered.returnType = FeType::none();
+    }
     return lowered;
 }
 
@@ -502,6 +524,9 @@ std::variant<FeLayer, Diagnostic> FrontendLowerer::lowerLayer(const Layer& layer
     currentSymbols_ = saved_symbols;
     currentOwner_ = saved_owner;
     TYSOR_ASSIGN_OR_RETURN(lowered.body, std::move(body));
+    if (lowered.returnType.kind == FeTypeKind::Unknown && !body_has_return(lowered.body)) {
+        lowered.returnType = FeType::none();
+    }
     for (const auto& stmt : lowered.body) {
         if (const auto* ret = std::get_if<FeReturnStmt>(&stmt.kind)) {
             if (const auto* var = std::get_if<FeVarExpr>(&ret->value->kind)) {

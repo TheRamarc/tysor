@@ -157,6 +157,40 @@ int main() {
             1
         ),
 
+        analyze_ok(
+            "explicit-none-return",
+            "layer model(): None:\n"
+            "  print(\"hi\")\n",
+            1
+        ),
+        analyze_ok(
+            "implicit-none-return",
+            "fn log_msg():\n"
+            "  print(\"hi\")\n"
+            "\n"
+            "layer model():\n"
+            "  log_msg()\n",
+            2
+        ),
+        analyze_ok(
+            "bare-return-in-none",
+            "fn log_msg(): None:\n"
+            "  print(\"hi\")\n"
+            "  return\n",
+            1
+        ),
+        analyze_fails(
+            "non-none-missing-return",
+            "layer model(): int32:\n"
+            "  print(\"hi\")\n",
+            "is missing a return statement"
+        ),
+        analyze_fails(
+            "none-return-value-mismatch",
+            "layer model(): None:\n"
+            "  return 1\n",
+            "Return type mismatch"
+        ),
         analyze_fails(
             "unknown-symbol",
             "layer model(x: tensor[float16]): tensor[float16]:\n"

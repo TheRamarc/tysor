@@ -9,9 +9,15 @@ Tysor (`.ty`) is a Python-like tensor and neural-network programming language. T
 Every runnable Tysor program defines an entry `layer` or `fn` named `model` (or another name passed with `--entry <name>`):
 
 ```tysor
-layer model(): int32:
+layer model(): None:
   print("Hello from Tysor!")
-  return 0
+```
+
+Or omit the return type when nothing is returned (it defaults to `None` automatically):
+
+```tysor
+layer model():
+  print("Hello from Tysor!")
 ```
 
 Run it with:
@@ -105,7 +111,7 @@ When writing a type annotation for numbers, **always specify the bit width** (`i
 | `float16`, `float32`, `float64` | Floating-point numbers (unannotated float literals default to `float64`) | `lr: float32 = 0.01` |
 | `bool` | Boolean (`true` or `false`) | `flag: bool = true` |
 | `str` | Double-quoted single-line string | `name: str = "sgd"` |
-| `None` | Empty / no-value literal | `x = None` |
+| `None` | Empty / no-value type and literal (also used for functions/layers that return nothing) | `x = None`, `fn log(): None:` |
 
 ### Tensors
 Tensors can be annotated with no shape, with a dtype, or with both dtype and dimensions:
@@ -133,7 +139,7 @@ Supported tensor dtypes: `float16`, `float32`, `float64`, `bfloat16`, `int16`, `
 Use `print(...)` inside any `layer` or `fn` to print up to 8 values separated by spaces. It accepts strings, integers, floats, booleans, and tensors:
 
 ```tysor
-layer model(): int32:
+layer model(): None:
   x: int32 = 10
   ok = true
   t = ones(2, 2)
@@ -142,7 +148,6 @@ layer model(): int32:
   print("x =", x, "ok =", ok)
   print("tensor =", t)
   print()
-  return 0
 ```
 
 > **Note:** `print` works on the default CPU backend (`--run`) and is skipped safely during `--backward`. It is not yet supported on `--backend metal`.
@@ -226,11 +231,14 @@ layer block(x: tensor[float32]): tensor[float32]:
 
 ### Rules for `fn` and `layer`
 - **Parameters**: Write `name: Type`, `name: Type = default`, or just `name` (if unannotated).
-- **Return types**: Write `: ReturnType:` after the parameter list, or just `:` to let it be inferred. Every `layer` or `fn` with a non-empty return requires a `return` statement.
+- **Return types & returning nothing (`None`)**:
+  - Write `: ReturnType:` after the parameter list (for example `: tensor[float32]:` or `: None:`), or write `:` to omit it.
+  - If a `layer` or `fn` has return type `None`—or omits its return type and has no `return` statement—it defaults to returning `None` and does not need a `return` statement (you may also write `return` or `return None`).
+  - If you declare an explicit non-`None` return type (such as `: int32:` or `: tensor[float32]:`), a `return` statement is required.
 - **Calling rules**:
   - A `layer` can call other `layer`s, `fn`s, and neural-network constructors (`linear`, `Embedding`, `Tanh`, etc.).
   - A `fn` **cannot** call a `layer`, cannot instantiate or apply `linear`/`Embedding`/activation constructors, and cannot use layer values in `->` stages.
-- **Running from CLI**: `--run` and function calls currently expect a single returned value (for example, `return loss`).
+- **Running from CLI**: `--run` and function calls support either `None` (no output) or a single returned value (for example, `return loss`).
 
 ---
 

@@ -425,9 +425,25 @@ std::optional<Diagnostic> SemanticAnalyzer::visitCallable(
   }
   popScope();
 
-  if (returnType.base != TypeBase::None && !currentCallableHasReturn_) {
-    return error(span, std::string(label) + " '" + name +
-                           "' is missing a return statement");
+  if (!currentCallableHasReturn_) {
+    if (returnType.base == TypeBase::Unknown) {
+      auto &table = kind == CallableKind::Layer ? layers_ : functions_;
+      auto found = table.find(name);
+      if (found != table.end()) {
+        found->second.returnType = Type::noneType();
+      }
+      const SemanticSymbolKind target_kind = kind == CallableKind::Layer
+                                                 ? SemanticSymbolKind::Layer
+                                                 : SemanticSymbolKind::Function;
+      for (auto &symbol : semanticInfo_.symbols) {
+        if (symbol.kind == target_kind && symbol.name == name) {
+          symbol.type = Type::noneType();
+        }
+      }
+    } else if (returnType.base != TypeBase::None) {
+      return error(span, std::string(label) + " '" + name +
+                             "' is missing a return statement");
+    }
   }
 
   currentReturnType_ = previous_return;

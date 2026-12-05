@@ -23,7 +23,7 @@ struct GraphExecutorOptions {
     std::map<std::string, SimpleTensor>* persistent_parameters = nullptr;
 };
 
-using GraphRuntimeValue = std::variant<std::int64_t, double, bool, std::string, SimpleTensor>;
+using GraphRuntimeValue = std::variant<std::monostate, std::int64_t, double, bool, std::string, SimpleTensor>;
 
 struct GraphExecutionResult {
     std::map<std::size_t, GraphRuntimeValue> values;

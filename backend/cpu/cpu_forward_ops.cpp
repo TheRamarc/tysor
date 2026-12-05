@@ -81,12 +81,14 @@ execute_primitive(const GraphNode &op, const RuntimeValueStore &values,
         std::cout << (*item ? "true" : "false");
       } else if (const auto *item = std::get_if<std::string>(val)) {
         std::cout << *item;
+      } else if (std::holds_alternative<std::monostate>(*val)) {
+        std::cout << "None";
       } else {
         std::cout << "<value>";
       }
     }
     std::cout << '\n';
-    return RuntimeValue{std::int64_t(0)};
+    return RuntimeValue{std::monostate{}};
   }
   default:
     return runtime_error("Unsupported primitive graph op '" + op.op + "'");

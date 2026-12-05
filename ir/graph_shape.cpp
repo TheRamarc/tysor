@@ -535,6 +535,13 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_library_call_tens
         }
         return GraphTensorType{std::string("float32"), std::move(dims), true};
     }
+    if (node.inputs.empty()) {
+        return std::optional<GraphTensorType>{};
+    }
+    if (!node.opId && !node.resolvedOp &&
+        graph.values[node.output].type.kind == FeTypeKind::None) {
+        return std::optional<GraphTensorType>{};
+    }
     TYSOR_ASSIGN_OR_RETURN(GraphTensorType input_tensor,
                            graph_detail::require_tensor_type(graph, node.inputs[0], node.op + " input"));
     if (node.op == "rms_norm" && node.inputs.size() > 1) {

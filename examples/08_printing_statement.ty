@@ -1,4 +1,2 @@
-layer model(): int32:
-	x:int32 = 2
-	print(x)
-	return x
+layer model():
+  print("Hello from Tysor!")

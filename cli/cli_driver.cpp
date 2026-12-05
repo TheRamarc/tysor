@@ -4,6 +4,7 @@
 #include "cli_pipeline.h"
 #include "cpu_executor.h"
 #include "metal_executor.h"
+#include "runtime_utils.h"
 #include "train_executor.h"
 
 #include <fstream>
@@ -118,6 +119,10 @@ std::optional<Diagnostic> run_entry_function(const CompiledProgram& compiled, co
     
     const GraphExecutionResult& result = std::get<GraphExecutionResult>(execution);
     if (result.outputs.empty()) {
+        const Graph* entry_graph = find_graph(*compiled.graph, options.entry);
+        if (entry_graph != nullptr && entry_graph->returnType.kind == FeTypeKind::None) {
+            return std::nullopt;
+        }
         return Diagnostic::error(DiagnosticCode::RuntimeError, "Entry function did not return a value");
     }
     if (result.outputs.size() != 1) {

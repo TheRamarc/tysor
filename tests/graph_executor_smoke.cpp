@@ -4,6 +4,7 @@
 #include "cpu_kernels.h"
 #include "lexer.h"
 #include "parser.h"
+#include "runtime_utils.h"
 #include "semantic_analyzer.h"
 
 #include <algorithm>
@@ -309,6 +310,50 @@ bool print_builtin_executes() {
     return true;
 }
 
+bool none_return_and_implicit_none_execute() {
+    for (const std::string& source : {
+        std::string(
+            "layer model(): None:\n"
+            "  print(\"hi\")\n"
+        ),
+        std::string(
+            "fn helper():\n"
+            "  print(\"from helper\")\n"
+            "\n"
+            "layer model():\n"
+            "  helper()\n"
+            "  print(\"from model\")\n"
+        ),
+        std::string(
+            "layer model(): None:\n"
+            "  print(\"bare return\")\n"
+            "  return\n"
+        )
+    }) {
+        auto module_result = plan_module(source);
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&module_result)) {
+            std::cerr << "executor-none-return: plan failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        const GraphModule& module = std::get<GraphModule>(module_result);
+        const Graph* model = find_graph(module, "model");
+        if (model == nullptr || model->returnType.kind != FeTypeKind::None || !model->outputs.empty()) {
+            std::cerr << "executor-none-return: expected None return type with 0 outputs\n";
+            return false;
+        }
+        auto execution = execute_graph_module(module, "model", GraphExecutorOptions{});
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&execution)) {
+            std::cerr << "executor-none-return: execution failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        if (!std::get<GraphExecutionResult>(execution).outputs.empty()) {
+            std::cerr << "executor-none-return: expected empty runtime outputs for None function\n";
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -320,6 +365,7 @@ int main() {
         missing_shape_returns_runtime_diagnostic(),
         skipped_and_unknown_entry_diagnostics(),
         print_builtin_executes(),
+        none_return_and_implicit_none_execute(),
     };
 
     for (bool check : checks) {

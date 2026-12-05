@@ -106,6 +106,13 @@ int main() {
             "123 = 45\n",
             "Unexpected token at top level"
         ),
+        parse_ok(
+            "none-return-and-bare-return",
+            "layer model(): None:\n"
+            "  print(\"hi\")\n"
+            "  return\n",
+            "-> None"
+        ),
         diagnostic_format_with_source(),
     };
 

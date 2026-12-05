@@ -128,6 +128,13 @@ public:
                 graph.namedValues[assign->name] = valueId;
                 graph.values[valueId].name = assign->name;
             } else if (const auto* ret = std::get_if<FeReturnStmt>(&stmt.kind)) {
+                if (ret->value && ret->value->type.kind == FeTypeKind::None) {
+                    if (!std::holds_alternative<FeConstantExpr>(ret->value->kind)) {
+                        TYSOR_ASSIGN_OR_RETURN(std::size_t valueId, lower_expr(ret->value, graph));
+                        (void)valueId;
+                    }
+                    continue;
+                }
                 TYSOR_ASSIGN_OR_RETURN(std::size_t output_id, lower_expr(ret->value, graph));
                 graph.outputs.push_back(output_id);
             } else if (const auto* expr_stmt = std::get_if<FeExprStmt>(&stmt.kind)) {
