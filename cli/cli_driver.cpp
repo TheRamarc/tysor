@@ -108,10 +108,34 @@ std::optional<Diagnostic> run_entry_function(const CompiledProgram& compiled, co
     GraphExecutorOptions executor_options;
     executor_options.tensor_shapes = options.tensor_shapes;
     
+    const Graph* entry_graph = find_graph(*compiled.graph, options.entry);
+    bool entry_returns_none = entry_graph != nullptr && entry_graph->returnType.kind == FeTypeKind::None;
+    bool use_frontend_eval = false;
+    if (entry_graph == nullptr && options.backend == BackendKind::Host) {
+        for (const auto& layer : compiled.lowered.layers) {
+            if (layer.name == options.entry) {
+                use_frontend_eval = true;
+                entry_returns_none = layer.returnType.kind == FeTypeKind::None;
+                break;
+            }
+        }
+        if (!use_frontend_eval) {
+            for (const auto& fn : compiled.lowered.functions) {
+                if (fn.name == options.entry) {
+                    use_frontend_eval = true;
+                    entry_returns_none = fn.returnType.kind == FeTypeKind::None;
+                    break;
+                }
+            }
+        }
+    }
+
     // Dispatch to the correct backend executor
     auto execution = options.backend == BackendKind::Metal
         ? execute_metal_graph_module(*compiled.graph, options.entry, executor_options)
-        : execute_graph_module(*compiled.graph, options.entry, executor_options);
+        : (use_frontend_eval
+            ? execute_frontend_module(compiled.lowered, options.entry, executor_options)
+            : execute_graph_module(*compiled.graph, options.entry, executor_options));
         
     if (const auto* diagnostic = std::get_if<Diagnostic>(&execution)) {
         return *diagnostic;
@@ -119,8 +143,7 @@ std::optional<Diagnostic> run_entry_function(const CompiledProgram& compiled, co
     
     const GraphExecutionResult& result = std::get<GraphExecutionResult>(execution);
     if (result.outputs.empty()) {
-        const Graph* entry_graph = find_graph(*compiled.graph, options.entry);
-        if (entry_graph != nullptr && entry_graph->returnType.kind == FeTypeKind::None) {
+        if (entry_returns_none) {
             return std::nullopt;
         }
         return Diagnostic::error(DiagnosticCode::RuntimeError, "Entry function did not return a value");

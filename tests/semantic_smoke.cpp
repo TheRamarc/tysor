@@ -179,6 +179,43 @@ int main() {
             "  return\n",
             1
         ),
+        analyze_ok(
+            "loop-forms-valid",
+            "layer model(): int32:\n"
+            "  sum = 0\n"
+            "  loop i = 1 to 5:\n"
+            "    sum = sum + i\n"
+            "  loop 0 to 3:\n"
+            "    sum = sum + 1\n"
+            "  flag = true\n"
+            "  loop flag:\n"
+            "    flag = false\n"
+            "    break\n"
+            "  loop:\n"
+            "    break\n"
+            "  return sum\n",
+            0
+        ),
+        analyze_fails(
+            "break-outside-loop",
+            "layer model():\n"
+            "  break\n",
+            "'break' is only valid inside a loop"
+        ),
+        analyze_fails(
+            "loop-non-bool-condition",
+            "layer model():\n"
+            "  loop 1:\n"
+            "    break\n",
+            "Loop condition must have type bool"
+        ),
+        analyze_fails(
+            "loop-non-int-range",
+            "layer model():\n"
+            "  loop i = 1.5 to 10:\n"
+            "    print(i)\n",
+            "Loop range start must have type int"
+        ),
         analyze_fails(
             "non-none-missing-return",
             "layer model(): int32:\n"

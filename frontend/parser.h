@@ -386,6 +386,17 @@ struct IfStmt {
   StmtPtr elseStmt;
 };
 
+struct LoopStmt {
+  bool isRange = false;
+  std::optional<std::string> iterVar;
+  ExprPtr condition = nullptr;
+  ExprPtr rangeStart = nullptr;
+  ExprPtr rangeEnd = nullptr;
+  StmtPtr body;
+};
+
+struct BreakStmt {};
+
 struct ReturnStmt {
   ExprPtr value;
 };
@@ -394,8 +405,8 @@ struct ExprStmt {
   ExprPtr value;
 };
 
-using StmtKind =
-    std::variant<ReturnStmt, ExprStmt, VarDecl, AssignStmt, ScopeStmt, IfStmt>;
+using StmtKind = std::variant<ReturnStmt, ExprStmt, VarDecl, AssignStmt,
+                              ScopeStmt, IfStmt, LoopStmt, BreakStmt>;
 
 struct Stmt {
   std::uint32_t id = 0;

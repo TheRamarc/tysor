@@ -88,6 +88,12 @@ require_number_input(const RuntimeValueStore &values, std::size_t id,
                      std::string label);
 
 std::variant<RuntimeValue, Diagnostic>
+constant_to_runtime_value(const FeValue &value);
+
+std::variant<GraphRuntimeValue, Diagnostic>
+to_graph_value(const RuntimeValue &value);
+
+std::variant<RuntimeValue, Diagnostic>
 execute_primitive(const GraphNode &op, const RuntimeValueStore &values,
                   RuntimeTensorWorkspace &workspace);
 

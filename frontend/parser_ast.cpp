@@ -189,6 +189,22 @@ void append_stmt_summary(std::ostringstream &out, const Stmt &stmt,
             out << indent(level) << "else\n";
             append_stmt_summary(out, *value.elseStmt, level + 2);
           }
+        } else if constexpr (std::is_same_v<T, LoopStmt>) {
+          out << "loop ";
+          if (value.isRange) {
+            if (value.iterVar) {
+              out << *value.iterVar << " = ";
+            }
+            append_expr_summary(out, *value.rangeStart);
+            out << " to ";
+            append_expr_summary(out, *value.rangeEnd);
+          } else {
+            append_expr_summary(out, *value.condition);
+          }
+          out << '\n';
+          append_stmt_summary(out, *value.body, level + 2);
+        } else if constexpr (std::is_same_v<T, BreakStmt>) {
+          out << "break\n";
         }
       },
       stmt.kind);

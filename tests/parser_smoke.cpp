@@ -113,6 +113,19 @@ int main() {
             "  return\n",
             "-> None"
         ),
+        parse_ok(
+            "loop-forms-and-break",
+            "layer model():\n"
+            "  loop:\n"
+            "    break\n"
+            "  loop true:\n"
+            "    break\n"
+            "  loop 1 to 20:\n"
+            "    print(1)\n"
+            "  loop i = 1 to 20:\n"
+            "    print(i)\n",
+            "loop i = 1 to 20"
+        ),
         diagnostic_format_with_source(),
     };
 

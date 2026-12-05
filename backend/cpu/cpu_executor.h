@@ -35,6 +35,7 @@ using GraphExecutionResultVariant = std::variant<GraphExecutionResult, Diagnosti
 // Forward execution routines for the local CPU backend.
 GraphExecutionResultVariant execute_graph(const Graph& graph, const GraphExecutorOptions& options);
 GraphExecutionResultVariant execute_graph_module(const GraphModule& module, const std::string& entry, const GraphExecutorOptions& options);
+GraphExecutionResultVariant execute_frontend_module(const LoweredModule& module, const std::string& entry, const GraphExecutorOptions& options);
 void print_graph_runtime_value(const GraphRuntimeValue& value);
 
 struct BackwardResult {

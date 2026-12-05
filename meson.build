@@ -68,6 +68,7 @@ cpu_forward_lib = static_library(
   files(
     'backend/cpu/cpu_forward.cpp',
     'backend/cpu/cpu_forward_ops.cpp',
+    'backend/cpu/cpu_frontend_eval.cpp',
     'backend/cpu/cpu_kernels.cpp',
     'runtime/runtime_tensor.cpp',
   ),

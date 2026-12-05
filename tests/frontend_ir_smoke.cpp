@@ -152,6 +152,15 @@ int main() {
           "layer model(x: tensor[float16], flag: bool): tensor[float16]:\n"
           "  return x -> relu() if flag else x\n",
           "return if flag then relu(x) else x"),
+      contains_ir("loop-and-break-ir",
+                  "layer model(): int32:\n"
+                  "  total = 0\n"
+                  "  loop i = 1 to 5:\n"
+                  "    total = total + i\n"
+                  "    if i == 3:\n"
+                  "      break\n"
+                  "  return total\n",
+                  "loop i = 1 to 5"),
   };
 
   for (bool check : checks) {

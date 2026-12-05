@@ -292,6 +292,50 @@ Stmt Parser::parseStmt() {
                                         std::move(elseStmt),
                                     });
   }
+  case TokenType::Break: {
+    Token start = consume();
+    consumeTerminator();
+    return makeStmt(span_of(start), BreakStmt{});
+  }
+  case TokenType::Loop: {
+    Token start = consume();
+    if (peekKind(0) == TokenType::Colon) {
+      consume();
+      auto body = std::make_unique<Stmt>(parseScope());
+      return makeStmt(span_of(start),
+                      LoopStmt{false, std::nullopt,
+                               makeExpr(span_of(start), BoolLiteral{true}),
+                               nullptr, nullptr, std::move(body)});
+    }
+    if (peekKind(0) == TokenType::Ident && peekKind(1) == TokenType::Eq) {
+      std::string iter_var = consumeIdent("Expected loop variable name");
+      expect(TokenType::Eq, "Expected '=' after loop variable");
+      auto range_start = parseExpression();
+      expect(TokenType::To, "Expected 'to' in loop range");
+      auto range_end = parseExpression();
+      expect(TokenType::Colon, "Expected ':' after loop range");
+      auto body = std::make_unique<Stmt>(parseScope());
+      return makeStmt(span_of(start),
+                      LoopStmt{true, std::move(iter_var), nullptr,
+                               std::move(range_start), std::move(range_end),
+                               std::move(body)});
+    }
+    auto first = parseExpression();
+    if (peekKind(0) == TokenType::To) {
+      consume();
+      auto range_end = parseExpression();
+      expect(TokenType::Colon, "Expected ':' after loop range");
+      auto body = std::make_unique<Stmt>(parseScope());
+      return makeStmt(span_of(start),
+                      LoopStmt{true, std::nullopt, nullptr, std::move(first),
+                               std::move(range_end), std::move(body)});
+    }
+    expect(TokenType::Colon, "Expected ':' after loop condition");
+    auto body = std::make_unique<Stmt>(parseScope());
+    return makeStmt(span_of(start),
+                    LoopStmt{false, std::nullopt, std::move(first), nullptr,
+                             nullptr, std::move(body)});
+  }
   default:
     failToken("Unexpected token in statement", *token);
   }

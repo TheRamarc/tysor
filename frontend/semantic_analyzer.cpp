@@ -55,6 +55,7 @@ void SemanticAnalyzer::beginAnalysis() {
   lastExprType_ = Type::noneType();
   currentReturnType_.reset();
   currentCallableHasReturn_ = false;
+  loopDepth_ = 0;
   currentCallableKind_ = CallableKind::None;
   currentCallableName_.reset();
   semanticInfo_ = SemanticInfo{};
@@ -365,6 +366,88 @@ SemanticAnalyzer::analyzeIfStmt(const IfStmt &value,
 }
 
 std::optional<Diagnostic>
+SemanticAnalyzer::analyzeLoopStmt(const LoopStmt &value, const Stmt &parent,
+                                  const Program &program) {
+  if (value.isRange) {
+    auto start_result = analyzeExpr(*value.rangeStart, program);
+    if (const auto *diagnostic = std::get_if<Diagnostic>(&start_result)) {
+      return *diagnostic;
+    }
+    Type start_type = std::get<Type>(std::move(start_result));
+    if (!(start_type.base == TypeBase::Int ||
+          start_type.base == TypeBase::Unknown)) {
+      return error(value.rangeStart->span,
+                   "Loop range start must have type int, but got " +
+                       typeToString(start_type));
+    }
+    auto end_result = analyzeExpr(*value.rangeEnd, program);
+    if (const auto *diagnostic = std::get_if<Diagnostic>(&end_result)) {
+      return *diagnostic;
+    }
+    Type end_type = std::get<Type>(std::move(end_result));
+    if (!(end_type.base == TypeBase::Int ||
+          end_type.base == TypeBase::Unknown)) {
+      return error(value.rangeEnd->span,
+                   "Loop range end must have type int, but got " +
+                       typeToString(end_type));
+    }
+
+    pushScope();
+    if (value.iterVar) {
+      Type iter_type =
+          start_type.base == TypeBase::Int && start_type.scalarDtype
+              ? start_type
+              : Type::int32();
+      recordDeclaration(parent.id, parent.span, *value.iterVar,
+                        SemanticSymbolKind::Local, iter_type);
+      if (auto diagnostic = declareVar(*value.iterVar, std::move(iter_type),
+                                       SemanticSymbolKind::Local,
+                                       parent.span)) {
+        popScope();
+        return diagnostic;
+      }
+    }
+    ++loopDepth_;
+    std::optional<Diagnostic> body_diagnostic;
+    if (const auto *scope = std::get_if<ScopeStmt>(&value.body->kind)) {
+      for (const auto &inner : scope->statements) {
+        body_diagnostic = analyzeStmt(inner, program);
+        if (body_diagnostic) {
+          break;
+        }
+      }
+    } else {
+      body_diagnostic = analyzeStmt(*value.body, program);
+    }
+    --loopDepth_;
+    popScope();
+    return body_diagnostic;
+  }
+
+  auto condition = analyzeExpr(*value.condition, program);
+  if (const auto *diagnostic = std::get_if<Diagnostic>(&condition)) {
+    return *diagnostic;
+  }
+  if (auto diagnostic =
+          ensureConditionType(std::get<Type>(condition),
+                              value.condition->span, "Loop condition")) {
+    return diagnostic;
+  }
+  ++loopDepth_;
+  auto body_diagnostic = analyzeStmt(*value.body, program);
+  --loopDepth_;
+  return body_diagnostic;
+}
+
+std::optional<Diagnostic>
+SemanticAnalyzer::analyzeBreakStmt(const SourceSpan &span) {
+  if (loopDepth_ == 0) {
+    return error(span, "'break' is only valid inside a loop");
+  }
+  return std::nullopt;
+}
+
+std::optional<Diagnostic>
 SemanticAnalyzer::analyzeStmt(const Stmt &stmt, const Program &program) {
   return std::visit(
       [&](const auto &value) -> std::optional<Diagnostic> {
@@ -381,6 +464,10 @@ SemanticAnalyzer::analyzeStmt(const Stmt &stmt, const Program &program) {
           return analyzeScopeStmt(value, program);
         } else if constexpr (std::is_same_v<T, IfStmt>) {
           return analyzeIfStmt(value, program);
+        } else if constexpr (std::is_same_v<T, LoopStmt>) {
+          return analyzeLoopStmt(value, stmt, program);
+        } else if constexpr (std::is_same_v<T, BreakStmt>) {
+          return analyzeBreakStmt(stmt.span);
         }
         return std::nullopt;
       },
@@ -396,10 +483,12 @@ std::optional<Diagnostic> SemanticAnalyzer::visitCallable(
     const char *label, const Program &program) {
   const auto previous_return = currentReturnType_;
   const auto previous_has_return = currentCallableHasReturn_;
+  const auto previous_loop_depth = loopDepth_;
   const auto previous_kind = currentCallableKind_;
   const auto previous_name = currentCallableName_;
   currentReturnType_ = returnType;
   currentCallableHasReturn_ = false;
+  loopDepth_ = 0;
   currentCallableKind_ = kind;
   currentCallableName_ = name;
 
@@ -448,6 +537,7 @@ std::optional<Diagnostic> SemanticAnalyzer::visitCallable(
 
   currentReturnType_ = previous_return;
   currentCallableHasReturn_ = previous_has_return;
+  loopDepth_ = previous_loop_depth;
   currentCallableKind_ = previous_kind;
   currentCallableName_ = previous_name;
   return std::nullopt;

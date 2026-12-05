@@ -529,6 +529,7 @@ private:
    * encountering a valid `ReturnStmt`.
    */
   bool currentCallableHasReturn_ = false;
+  std::size_t loopDepth_ = 0;
 
   /**
    * @brief The kind of the callable currently being analyzed.
@@ -608,6 +609,10 @@ private:
                                              const Program &program);
   std::optional<Diagnostic> analyzeIfStmt(const IfStmt &value,
                                           const Program &program);
+  std::optional<Diagnostic> analyzeLoopStmt(const LoopStmt &value,
+                                            const Stmt &parent,
+                                            const Program &program);
+  std::optional<Diagnostic> analyzeBreakStmt(const SourceSpan &span);
   std::variant<Type, Diagnostic> analyzeExpr(const Expr &expr,
                                              const Program &program);
   std::variant<Type, Diagnostic> visitIdentifier(const Expr &expr,

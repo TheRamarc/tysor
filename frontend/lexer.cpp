@@ -88,7 +88,7 @@ std::string token_value_to_string(const TokenValue& value) {
  * @return An optional containing the mapped TokenType, or std::nullopt if it's not a keyword.
  */
 std::optional<TokenType> lookup_keyword(std::string_view text) {
-    static constexpr std::array<std::pair<std::string_view, TokenType>, 21> table = {{
+    static constexpr std::array<std::pair<std::string_view, TokenType>, 20> table = {{
         {"return", TokenType::Return},
         {"int", TokenType::Int},
         {"bool", TokenType::Bool},
@@ -104,8 +104,9 @@ std::optional<TokenType> lookup_keyword(std::string_view text) {
         {"if", TokenType::If},
         {"elif", TokenType::Elif},
         {"else", TokenType::Else},
-        {"while", TokenType::While},
-        {"for", TokenType::For},
+        {"loop", TokenType::Loop},
+        {"to", TokenType::To},
+        {"break", TokenType::Break},
         {"str", TokenType::Str},
         {"callable", TokenType::Callable},
     }};
@@ -155,10 +156,12 @@ const char* tokenTypeName(TokenType kind) {
             return "ELIF";
         case TokenType::Else:
             return "ELSE";
-        case TokenType::While:
-            return "WHILE";
-        case TokenType::For:
-            return "FOR";
+        case TokenType::Loop:
+            return "LOOP";
+        case TokenType::To:
+            return "TO";
+        case TokenType::Break:
+            return "BREAK";
         case TokenType::IntLit:
             return "INT_LIT";
         case TokenType::FloatLit:

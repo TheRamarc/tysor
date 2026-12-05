@@ -1,2 +1,5 @@
+# Basic print statement with implicit None return
+# Run: ./build/tysor examples/08_printing_statement.ty --run
+
 layer model():
   print("Hello from Tysor!")

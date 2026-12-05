@@ -53,7 +53,7 @@
       "patterns": [
         {
           "name": "keyword.control.tysor",
-          "match": "\\b(return|if|elif|else|while|for)\\b"
+          "match": "\\b(return|if|elif|else|loop|to|break)\\b"
         },
         {
           "name": "storage.type.tysor",
@@ -73,7 +73,7 @@
       "patterns": [
         {
           "name": "support.type.tysor",
-          "match": "\\b(tensor|tuple|list|callable|int|float|bool|str|float32|float16|bfloat16|int32|int64|uint8)\\b"
+          "match": "\\b(tensor|tuple|list|callable|int16|int32|int64|int|float16|float32|float64|float|bfloat16|bool|str|uint8)\\b"
         }
       ]
     },

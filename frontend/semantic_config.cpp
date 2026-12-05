@@ -96,6 +96,18 @@ void collect_stmt_symbols(const Stmt &stmt, std::set<std::string> &symbols) {
           if (value.elseStmt) {
             collect_stmt_symbols(*value.elseStmt, symbols);
           }
+        } else if constexpr (std::is_same_v<T, LoopStmt>) {
+          if (value.isRange) {
+            if (value.iterVar) {
+              symbols.insert(*value.iterVar);
+            }
+            collect_expr_identifiers(*value.rangeStart, symbols);
+            collect_expr_identifiers(*value.rangeEnd, symbols);
+          } else {
+            collect_expr_identifiers(*value.condition, symbols);
+          }
+          collect_stmt_symbols(*value.body, symbols);
+        } else if constexpr (std::is_same_v<T, BreakStmt>) {
         }
       },
       stmt.kind);

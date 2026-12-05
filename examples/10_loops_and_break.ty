@@ -1,0 +1,38 @@
+# Loop examples: range loops, condition loops, infinite loops, and break
+# Run: ./build/tysor examples/10_loops_and_break.ty --run
+
+layer model(): None:
+  # 1. Range loop with a loop variable (half-open: 1, 2, 3, 4, 5)
+  total = 0
+  loop i = 1 to 6:
+    total = total + i
+  print("sum 1..5 =", total)
+
+  # 2. Anonymous range loop (repeats 3 times: 0, 1, 2)
+  ticks = 0
+  loop 0 to 3:
+    ticks = ticks + 1
+  print("ticks =", ticks)
+
+  # 3. Condition loop (condition must be bool)
+  n = 3
+  loop n > 0:
+    print("countdown =", n)
+    n = n - 1
+
+  # 4. Infinite loop (`loop:` or `loop true:`) with `break`
+  step = 0
+  loop:
+    step = step + 1
+    if step == 3:
+      print("breaking at step", step)
+      break
+
+  # 5. Nested loop: `break` only exits the inner loop
+  outer_hits = 0
+  loop row = 0 to 2:
+    outer_hits = outer_hits + 1
+    loop col = 0 to 5:
+      if col == 1:
+        break
+  print("outer_hits =", outer_hits)

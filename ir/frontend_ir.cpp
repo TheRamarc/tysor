@@ -51,6 +51,10 @@ bool body_has_return(const std::vector<FeStmt>& body) {
                     return true;
                 }
             }
+        } else if (const auto* loop_stmt = std::get_if<FeLoopStmt>(&stmt.kind)) {
+            if (body_has_return(loop_stmt->body)) {
+                return true;
+            }
         }
     }
     return false;
@@ -462,6 +466,60 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerIfStmt(const Stmt& parent
     }};
 }
 
+std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerLoopStmt(const Stmt& parent, const LoopStmt& stmt) {
+    if (stmt.isRange) {
+        TYSOR_ASSIGN_OR_RETURN(FeExprPtr range_start, lowerExpr(*stmt.rangeStart));
+        TYSOR_ASSIGN_OR_RETURN(FeExprPtr range_end, lowerExpr(*stmt.rangeEnd));
+        auto saved = currentSymbols_;
+        FeType iter_type = FeType::int32();
+        if (stmt.iterVar) {
+            if (auto declaration = semanticDeclarationForStmt(parent, *stmt.iterVar)) {
+                iter_type = lowerType(declaration->finalType);
+            }
+            bindSymbol(*stmt.iterVar, iter_type);
+        }
+        std::vector<FeStmt> body;
+        if (const auto* scope = std::get_if<ScopeStmt>(&stmt.body->kind)) {
+            for (const auto& child : scope->statements) {
+                auto stmt_result = lowerStmt(child);
+                if (const auto* diagnostic = std::get_if<Diagnostic>(&stmt_result)) {
+                    currentSymbols_ = saved;
+                    return *diagnostic;
+                }
+                body.push_back(std::get<FeStmt>(std::move(stmt_result)));
+            }
+        } else {
+            auto lowered_body = lowerScope(*stmt.body);
+            if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered_body)) {
+                currentSymbols_ = saved;
+                return *diagnostic;
+            }
+            body = std::get<std::vector<FeStmt>>(std::move(lowered_body));
+        }
+        currentSymbols_ = saved;
+        return FeStmt{FeLoopStmt{
+            true,
+            stmt.iterVar,
+            std::move(iter_type),
+            nullptr,
+            std::move(range_start),
+            std::move(range_end),
+            std::move(body),
+        }};
+    }
+    TYSOR_ASSIGN_OR_RETURN(FeExprPtr condition, lowerExpr(*stmt.condition));
+    TYSOR_ASSIGN_OR_RETURN(std::vector<FeStmt> body, lowerScope(*stmt.body));
+    return FeStmt{FeLoopStmt{
+        false,
+        std::nullopt,
+        FeType::none(),
+        std::move(condition),
+        nullptr,
+        nullptr,
+        std::move(body),
+    }};
+}
+
 std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerStmt(const Stmt& stmt) {
     return std::visit(
         [&](const auto& value) -> std::variant<FeStmt, Diagnostic> {
@@ -478,6 +536,10 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerStmt(const Stmt& stmt) {
                 return errorSpan(stmt.span, "Nested standalone scope statements are not supported in FE lowering");
             } else if constexpr (std::is_same_v<T, IfStmt>) {
                 return lowerIfStmt(stmt, value);
+            } else if constexpr (std::is_same_v<T, LoopStmt>) {
+                return lowerLoopStmt(stmt, value);
+            } else if constexpr (std::is_same_v<T, BreakStmt>) {
+                return FeStmt{FeBreakStmt{}};
             }
         },
         stmt.kind
@@ -683,6 +745,13 @@ bool FrontendLowerer::resolveObjectiveStmt(
                     }
                 }
                 for (const auto& child : value.elseBody) {
+                    if (resolveObjectiveStmt(child, objectiveSymbol, run)) {
+                        return true;
+                    }
+                }
+                return false;
+            } else if constexpr (std::is_same_v<T, FeLoopStmt>) {
+                for (const auto& child : value.body) {
                     if (resolveObjectiveStmt(child, objectiveSymbol, run)) {
                         return true;
                     }

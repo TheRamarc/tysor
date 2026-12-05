@@ -1,7 +1,7 @@
-#include "graph_ir.h"
 #include "frontend_ir.h"
 #include "cpu_executor.h"
 #include "cpu_kernels.h"
+#include "graph_ir.h"
 #include "lexer.h"
 #include "parser.h"
 #include "runtime_utils.h"
@@ -354,6 +354,116 @@ bool none_return_and_implicit_none_execute() {
     return true;
 }
 
+bool loop_and_control_flow_execute() {
+    auto compile = [](const std::string& source) -> std::variant<LoweredModule, Diagnostic> {
+        TokenizeResult tokenized = tokenizeWithDiagnostic(source);
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&tokenized)) {
+            return *diagnostic;
+        }
+        Parser parser(std::get<std::vector<Token>>(std::move(tokenized)));
+        ParseResult parsed = parser.parseProgram();
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&parsed)) {
+            return *diagnostic;
+        }
+        SemanticAnalyzer analyzer;
+        SemanticResult semantic_result = analyzer.analyzeWithInfo(std::get<Program>(parsed));
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&semantic_result)) {
+            return *diagnostic;
+        }
+        FrontendLowerer lowerer(std::get<Program>(parsed), std::get<SemanticInfo>(semantic_result));
+        return lowerer.lower();
+    };
+
+    // Range loop 1 to 5 (half-open: 1 + 2 + 3 + 4 = 10) + anonymous range (3 iters = 30)
+    {
+        auto lowered = compile(
+            "layer model(): int32:\n"
+            "  total = 0\n"
+            "  loop i = 1 to 5:\n"
+            "    total = total + i\n"
+            "  loop 0 to 3:\n"
+            "    total = total + 10\n"
+            "  return total\n"
+        );
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
+            std::cerr << "executor-loop-range: compile failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
+            std::cerr << "executor-loop-range: run failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        const auto& outputs = std::get<GraphExecutionResult>(exec).outputs;
+        if (outputs.size() != 1 || std::get<std::int64_t>(outputs.begin()->second) != 40) {
+            std::cerr << "executor-loop-range: expected 40\n";
+            return false;
+        }
+    }
+
+    // Condition loop + infinite loop with break + nested inner break
+    {
+        auto lowered = compile(
+            "layer model(): int32:\n"
+            "  x = 0\n"
+            "  running = true\n"
+            "  loop running:\n"
+            "    x = x + 1\n"
+            "    if x == 3:\n"
+            "      running = false\n"
+            "  loop:\n"
+            "    x = x + 10\n"
+            "    if x >= 23:\n"
+            "      break\n"
+            "  loop i = 0 to 2:\n"
+            "    loop:\n"
+            "      x = x + 1\n"
+            "      break\n"
+            "  return x\n"
+        );
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
+            std::cerr << "executor-loop-cond-break: compile failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
+            std::cerr << "executor-loop-cond-break: run failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        const auto& outputs = std::get<GraphExecutionResult>(exec).outputs;
+        if (outputs.size() != 1 || std::get<std::int64_t>(outputs.begin()->second) != 25) {
+            std::cerr << "executor-loop-cond-break: expected 25\n";
+            return false;
+        }
+    }
+
+    // Tensor ops inside loop + None return
+    {
+        auto lowered = compile(
+            "layer model(): None:\n"
+            "  acc = zeros(2, 2)\n"
+            "  loop 0 to 3:\n"
+            "    acc = acc + ones(2, 2)\n"
+            "  print(acc)\n"
+        );
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
+            std::cerr << "executor-loop-tensor: compile failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
+            std::cerr << "executor-loop-tensor: run failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        if (!std::get<GraphExecutionResult>(exec).outputs.empty()) {
+            std::cerr << "executor-loop-tensor: expected empty outputs for None return\n";
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -366,6 +476,7 @@ int main() {
         skipped_and_unknown_entry_diagnostics(),
         print_builtin_executes(),
         none_return_and_implicit_none_execute(),
+        loop_and_control_flow_execute(),
     };
 
     for (bool check : checks) {

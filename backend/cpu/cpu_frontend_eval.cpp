@@ -1,0 +1,654 @@
+#include "cpu_forward_internal.h"
+#include "graph_internal.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace {
+
+using namespace cpu_forward_detail;
+
+enum class ControlFlowSignal {
+  None,
+  Break,
+  Return,
+};
+
+struct CallableView {
+  std::string name;
+  FeType return_type;
+  const std::vector<std::pair<std::string, FeType>> *params = nullptr;
+  const std::vector<FeStmt> *body = nullptr;
+};
+
+std::optional<CallableView> find_callable(const LoweredModule &module,
+                                          const std::string &name) {
+  for (const auto &layer : module.layers) {
+    if (layer.name == name) {
+      return CallableView{layer.name, layer.returnType, &layer.params,
+                          &layer.body};
+    }
+  }
+  for (const auto &fn : module.functions) {
+    if (fn.name == name) {
+      return CallableView{fn.name, fn.returnType, &fn.params, &fn.body};
+    }
+  }
+  return std::nullopt;
+}
+
+class FrontendInterpreter {
+public:
+  FrontendInterpreter(const LoweredModule &module,
+                      const GraphExecutorOptions &options,
+                      RuntimeTensorWorkspace &workspace)
+      : module_(module), options_(options), workspace_(workspace) {}
+
+  std::variant<GraphExecutionResult, Diagnostic>
+  run(const std::string &entry) {
+    scopes_.push_back({});
+    ControlFlowSignal flow = ControlFlowSignal::None;
+    std::optional<RuntimeValue> ret;
+    for (const auto &stmt : module_.globals) {
+      if (auto diagnostic = exec_stmt(stmt, flow, ret)) {
+        return *diagnostic;
+      }
+      if (flow != ControlFlowSignal::None) {
+        return runtime_error("Invalid control flow in global scope");
+      }
+    }
+
+    auto target = find_callable(module_, entry);
+    if (!target) {
+      return runtime_error("Entry function '" + entry +
+                           "' not found in lowered module");
+    }
+
+    std::vector<RuntimeValue> args;
+    args.reserve(target->params->size());
+    for (const auto &param : *target->params) {
+      if (param.second.kind != FeTypeKind::Tensor) {
+        return runtime_error(
+            "Runtime interpreter currently supports tensor entry parameters only");
+      }
+      GraphValue synthetic;
+      synthetic.name = param.first;
+      synthetic.type = param.second;
+      synthetic.isParameter = true;
+      synthetic.tensorType =
+          graph_detail::tensor_type_from_fe_type(param.second);
+      auto shape = resolve_tensor_argument_shape(synthetic, options_,
+                                                 DiagnosticCode::RuntimeError);
+      if (const auto *diagnostic = std::get_if<Diagnostic>(&shape)) {
+        return *diagnostic;
+      }
+      args.push_back(make_synthetic_tensor(
+          std::get<std::vector<std::int64_t>>(shape),
+          param.second.tensorDtype.value_or("float32"), &workspace_));
+    }
+
+    TYSOR_ASSIGN_OR_RETURN(RuntimeValue value,
+                           invoke_callable(*target, args));
+    GraphExecutionResult result;
+    if (target->return_type.kind != FeTypeKind::None) {
+      TYSOR_ASSIGN_OR_RETURN(GraphRuntimeValue public_value,
+                             to_graph_value(value));
+      result.outputs[0] = std::move(public_value);
+    }
+    return result;
+  }
+
+private:
+  const LoweredModule &module_;
+  const GraphExecutorOptions &options_;
+  RuntimeTensorWorkspace &workspace_;
+  std::vector<std::map<std::string, RuntimeValue>> scopes_;
+  std::set<std::string> active_calls_;
+
+  void bind_var(const std::string &name, RuntimeValue value) {
+    scopes_.back()[name] = std::move(value);
+  }
+
+  void assign_var(const std::string &name, RuntimeValue value) {
+    for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
+      auto found = scope->find(name);
+      if (found != scope->end()) {
+        found->second = std::move(value);
+        return;
+      }
+    }
+    scopes_.back()[name] = std::move(value);
+  }
+
+  std::optional<RuntimeValue> lookup_var(const std::string &name) const {
+    for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
+      auto found = scope->find(name);
+      if (found != scope->end()) {
+        return found->second;
+      }
+    }
+    return std::nullopt;
+  }
+
+  std::variant<RuntimeValue, Diagnostic>
+  invoke_callable(const CallableView &callable,
+                  const std::vector<RuntimeValue> &args) {
+    if (active_calls_.find(callable.name) != active_calls_.end()) {
+      return runtime_error(
+          "Recursive execution is not supported for function '" +
+          callable.name + "'");
+    }
+    if (args.size() != callable.params->size()) {
+      return runtime_error("Call to '" + callable.name + "' expected " +
+                           std::to_string(callable.params->size()) +
+                           " argument(s), got " + std::to_string(args.size()));
+    }
+    active_calls_.insert(callable.name);
+    scopes_.push_back({});
+    for (std::size_t index = 0; index < args.size(); ++index) {
+      bind_var((*callable.params)[index].first, args[index]);
+    }
+    ControlFlowSignal flow = ControlFlowSignal::None;
+    std::optional<RuntimeValue> ret;
+    std::optional<Diagnostic> failure;
+    for (const auto &stmt : *callable.body) {
+      failure = exec_stmt(stmt, flow, ret);
+      if (failure || flow != ControlFlowSignal::None) {
+        break;
+      }
+    }
+    scopes_.pop_back();
+    active_calls_.erase(callable.name);
+    if (failure) {
+      return *failure;
+    }
+    if (flow == ControlFlowSignal::Break) {
+      return runtime_error("'break' escaped loop boundary");
+    }
+    if (ret) {
+      return std::move(*ret);
+    }
+    if (callable.return_type.kind == FeTypeKind::None) {
+      return RuntimeValue{std::monostate{}};
+    }
+    return runtime_error("Function '" + callable.name +
+                         "' exited without returning a value");
+  }
+
+  std::optional<Diagnostic> exec_stmt(const FeStmt &stmt,
+                                      ControlFlowSignal &flow,
+                                      std::optional<RuntimeValue> &ret) {
+    if (const auto *decl = std::get_if<FeVarDeclStmt>(&stmt.kind)) {
+      if (decl->hasValue && decl->value) {
+        if (std::holds_alternative<FeListExpr>(decl->value->kind)) {
+          return std::nullopt;
+        }
+        TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(decl->value));
+        bind_var(decl->name, std::move(val));
+      } else {
+        bind_var(decl->name, RuntimeValue{std::monostate{}});
+      }
+      return std::nullopt;
+    }
+    if (const auto *assign = std::get_if<FeAssignStmt>(&stmt.kind)) {
+      if (std::holds_alternative<FeListExpr>(assign->value->kind)) {
+        return std::nullopt;
+      }
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(assign->value));
+      assign_var(assign->name, std::move(val));
+      return std::nullopt;
+    }
+    if (const auto *expr_stmt = std::get_if<FeExprStmt>(&stmt.kind)) {
+      if (std::holds_alternative<FeListExpr>(expr_stmt->value->kind)) {
+        return std::nullopt;
+      }
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(expr_stmt->value));
+      (void)val;
+      return std::nullopt;
+    }
+    if (const auto *ret_stmt = std::get_if<FeReturnStmt>(&stmt.kind)) {
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(ret_stmt->value));
+      ret = std::move(val);
+      flow = ControlFlowSignal::Return;
+      return std::nullopt;
+    }
+    if (std::holds_alternative<FeBreakStmt>(stmt.kind)) {
+      flow = ControlFlowSignal::Break;
+      return std::nullopt;
+    }
+    if (const auto *if_stmt = std::get_if<FeIfStmt>(&stmt.kind)) {
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue cond_val,
+                             eval_expr(if_stmt->condition));
+      TYSOR_ASSIGN_OR_RETURN(bool cond, require_bool(cond_val));
+      if (cond) {
+        return exec_block(if_stmt->thenBody, flow, ret);
+      }
+      for (const auto &branch : if_stmt->elifBodies) {
+        TYSOR_ASSIGN_OR_RETURN(RuntimeValue branch_val,
+                               eval_expr(branch.condition));
+        TYSOR_ASSIGN_OR_RETURN(bool branch_cond, require_bool(branch_val));
+        if (branch_cond) {
+          return exec_block(branch.body, flow, ret);
+        }
+      }
+      if (!if_stmt->elseBody.empty()) {
+        return exec_block(if_stmt->elseBody, flow, ret);
+      }
+      return std::nullopt;
+    }
+    if (const auto *loop_stmt = std::get_if<FeLoopStmt>(&stmt.kind)) {
+      return exec_loop(*loop_stmt, flow, ret);
+    }
+    return runtime_error("Unsupported statement in runtime interpreter");
+  }
+
+  std::optional<Diagnostic> exec_block(const std::vector<FeStmt> &body,
+                                       ControlFlowSignal &flow,
+                                       std::optional<RuntimeValue> &ret) {
+    scopes_.push_back({});
+    std::optional<Diagnostic> failure;
+    for (const auto &stmt : body) {
+      failure = exec_stmt(stmt, flow, ret);
+      if (failure || flow != ControlFlowSignal::None) {
+        break;
+      }
+    }
+    scopes_.pop_back();
+    return failure;
+  }
+
+  std::optional<Diagnostic> exec_loop(const FeLoopStmt &loop_stmt,
+                                      ControlFlowSignal &flow,
+                                      std::optional<RuntimeValue> &ret) {
+    if (loop_stmt.isRange) {
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue start_val,
+                             eval_expr(loop_stmt.rangeStart));
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue end_val,
+                             eval_expr(loop_stmt.rangeEnd));
+      TYSOR_ASSIGN_OR_RETURN(std::int64_t start, require_int(start_val));
+      TYSOR_ASSIGN_OR_RETURN(std::int64_t end, require_int(end_val));
+      for (std::int64_t i = start; i < end; ++i) {
+        scopes_.push_back({});
+        if (loop_stmt.iterVar) {
+          bind_var(*loop_stmt.iterVar, RuntimeValue{i});
+        }
+        std::optional<Diagnostic> failure;
+        for (const auto &stmt : loop_stmt.body) {
+          failure = exec_stmt(stmt, flow, ret);
+          if (failure || flow != ControlFlowSignal::None) {
+            break;
+          }
+        }
+        scopes_.pop_back();
+        if (failure) {
+          return failure;
+        }
+        if (flow == ControlFlowSignal::Break) {
+          flow = ControlFlowSignal::None;
+          break;
+        }
+        if (flow == ControlFlowSignal::Return) {
+          break;
+        }
+      }
+      return std::nullopt;
+    }
+
+    while (true) {
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue cond_val,
+                             eval_expr(loop_stmt.condition));
+      TYSOR_ASSIGN_OR_RETURN(bool cond, require_bool(cond_val));
+      if (!cond) {
+        break;
+      }
+      if (auto diagnostic = exec_block(loop_stmt.body, flow, ret)) {
+        return diagnostic;
+      }
+      if (flow == ControlFlowSignal::Break) {
+        flow = ControlFlowSignal::None;
+        break;
+      }
+      if (flow == ControlFlowSignal::Return) {
+        break;
+      }
+    }
+    return std::nullopt;
+  }
+
+  std::variant<RuntimeValue, Diagnostic> eval_expr(const FeExprPtr &expr) {
+    if (!expr) {
+      return runtime_error("Runtime interpreter expected expression");
+    }
+    if (const auto *constant = std::get_if<FeConstantExpr>(&expr->kind)) {
+      return constant_to_runtime_value(constant->value);
+    }
+    if (const auto *var = std::get_if<FeVarExpr>(&expr->kind)) {
+      auto found = lookup_var(var->symbol);
+      if (!found) {
+        return runtime_error("Undefined runtime variable '" + var->symbol +
+                             "'");
+      }
+      return *found;
+    }
+    if (const auto *binary = std::get_if<FeBinaryExpr>(&expr->kind)) {
+      return eval_binary(*binary);
+    }
+    if (const auto *ternary = std::get_if<FeIfThenElseExpr>(&expr->kind)) {
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue cond_val,
+                             eval_expr(ternary->condition));
+      TYSOR_ASSIGN_OR_RETURN(bool cond, require_bool(cond_val));
+      return eval_expr(cond ? ternary->thenExpr : ternary->elseExpr);
+    }
+    if (const auto *call = std::get_if<FeCallExpr>(&expr->kind)) {
+      return eval_call(*call, expr->type);
+    }
+    if (const auto *apply = std::get_if<FeApplyExpr>(&expr->kind)) {
+      return eval_apply(*apply, expr->type);
+    }
+    return runtime_error("Unsupported expression in runtime interpreter");
+  }
+
+  std::variant<RuntimeValue, Diagnostic>
+  eval_binary(const FeBinaryExpr &binary) {
+    if (binary.op == FeBinaryOp::Not) {
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue lhs, eval_expr(binary.lhs));
+      TYSOR_ASSIGN_OR_RETURN(bool value, require_bool(lhs));
+      return RuntimeValue{!value};
+    }
+    if (binary.op == FeBinaryOp::And || binary.op == FeBinaryOp::Or) {
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue lhs, eval_expr(binary.lhs));
+      TYSOR_ASSIGN_OR_RETURN(bool left, require_bool(lhs));
+      if (binary.op == FeBinaryOp::And && !left) {
+        return RuntimeValue{false};
+      }
+      if (binary.op == FeBinaryOp::Or && left) {
+        return RuntimeValue{true};
+      }
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue rhs, eval_expr(binary.rhs));
+      TYSOR_ASSIGN_OR_RETURN(bool right, require_bool(rhs));
+      return RuntimeValue{right};
+    }
+
+    TYSOR_ASSIGN_OR_RETURN(RuntimeValue lhs, eval_expr(binary.lhs));
+    TYSOR_ASSIGN_OR_RETURN(RuntimeValue rhs, eval_expr(binary.rhs));
+    if (std::holds_alternative<SimpleTensor>(lhs) ||
+        std::holds_alternative<SimpleTensor>(rhs)) {
+      RuntimeValueStore store(2);
+      store.set(0, std::move(lhs));
+      store.set(1, std::move(rhs));
+      GraphNode node{
+          GraphNodeKind::Binary, 2,         std::string{}, std::nullopt,
+          binary.op,             FeValue::none(), {0, 1},
+      };
+      return execute_binary(node, store, workspace_);
+    }
+
+    if (binary.op == FeBinaryOp::Eq || binary.op == FeBinaryOp::NotEq) {
+      bool equal = false;
+      if (std::holds_alternative<std::monostate>(lhs) ||
+          std::holds_alternative<std::monostate>(rhs)) {
+        equal = std::holds_alternative<std::monostate>(lhs) &&
+                std::holds_alternative<std::monostate>(rhs);
+      } else if (std::holds_alternative<bool>(lhs) &&
+                 std::holds_alternative<bool>(rhs)) {
+        equal = std::get<bool>(lhs) == std::get<bool>(rhs);
+      } else if (std::holds_alternative<std::string>(lhs) &&
+                 std::holds_alternative<std::string>(rhs)) {
+        equal = std::get<std::string>(lhs) == std::get<std::string>(rhs);
+      } else {
+        TYSOR_ASSIGN_OR_RETURN(double l, require_number(lhs));
+        TYSOR_ASSIGN_OR_RETURN(double r, require_number(rhs));
+        equal = std::abs(l - r) < 1e-12;
+      }
+      return RuntimeValue{binary.op == FeBinaryOp::Eq ? equal : !equal};
+    }
+
+    if (std::holds_alternative<std::int64_t>(lhs) &&
+        std::holds_alternative<std::int64_t>(rhs)) {
+      const auto l = std::get<std::int64_t>(lhs);
+      const auto r = std::get<std::int64_t>(rhs);
+      switch (binary.op) {
+      case FeBinaryOp::Add:
+        return RuntimeValue{l + r};
+      case FeBinaryOp::Sub:
+        return RuntimeValue{l - r};
+      case FeBinaryOp::Mul:
+        return RuntimeValue{l * r};
+      case FeBinaryOp::FloorDiv:
+        if (r == 0) {
+          return runtime_error("Division by zero");
+        }
+        return RuntimeValue{static_cast<std::int64_t>(
+            std::floor(static_cast<double>(l) / static_cast<double>(r)))};
+      case FeBinaryOp::Lt:
+        return RuntimeValue{l < r};
+      case FeBinaryOp::Gt:
+        return RuntimeValue{l > r};
+      case FeBinaryOp::LtEq:
+        return RuntimeValue{l <= r};
+      case FeBinaryOp::GtEq:
+        return RuntimeValue{l >= r};
+      default:
+        break;
+      }
+    }
+
+    TYSOR_ASSIGN_OR_RETURN(double l, require_number(lhs));
+    TYSOR_ASSIGN_OR_RETURN(double r, require_number(rhs));
+    switch (binary.op) {
+    case FeBinaryOp::Add:
+      return RuntimeValue{l + r};
+    case FeBinaryOp::Sub:
+      return RuntimeValue{l - r};
+    case FeBinaryOp::Mul:
+      return RuntimeValue{l * r};
+    case FeBinaryOp::Div:
+      return RuntimeValue{l / r};
+    case FeBinaryOp::FloorDiv:
+      return RuntimeValue{std::floor(l / r)};
+    case FeBinaryOp::Lt:
+      return RuntimeValue{l < r};
+    case FeBinaryOp::Gt:
+      return RuntimeValue{l > r};
+    case FeBinaryOp::LtEq:
+      return RuntimeValue{l <= r};
+    case FeBinaryOp::GtEq:
+      return RuntimeValue{l >= r};
+    default:
+      return runtime_error("Unsupported scalar binary operator");
+    }
+  }
+
+  std::optional<Diagnostic>
+  extract_tensor_list(const FeExprPtr &expr, std::vector<std::int64_t> &shape,
+                      std::vector<float> &flat_values) {
+    const auto *list = expr ? std::get_if<FeListExpr>(&expr->kind) : nullptr;
+    if (list == nullptr) {
+      return runtime_error("tensor() expects a list literal argument");
+    }
+    if (list->elements.empty()) {
+      return runtime_error("tensor() cannot be constructed from an empty list");
+    }
+    shape.push_back(static_cast<std::int64_t>(list->elements.size()));
+    const bool expect_nested =
+        std::holds_alternative<FeListExpr>(list->elements.front()->kind);
+    std::vector<std::int64_t> expected_subshape;
+    for (std::size_t idx = 0; idx < list->elements.size(); ++idx) {
+      const FeExprPtr &element = list->elements[idx];
+      if (expect_nested) {
+        if (!element || !std::holds_alternative<FeListExpr>(element->kind)) {
+          return runtime_error("tensor() nested lists must have uniform depth");
+        }
+        std::vector<std::int64_t> subshape;
+        if (auto diagnostic =
+                extract_tensor_list(element, subshape, flat_values)) {
+          return diagnostic;
+        }
+        if (idx == 0) {
+          expected_subshape = std::move(subshape);
+        } else if (subshape != expected_subshape) {
+          return runtime_error(
+              "tensor() nested lists must have rectangular shape");
+        }
+      } else {
+        if (element && std::holds_alternative<FeListExpr>(element->kind)) {
+          return runtime_error("tensor() nested lists must have uniform depth");
+        }
+        TYSOR_ASSIGN_OR_RETURN(RuntimeValue item, eval_expr(element));
+        TYSOR_ASSIGN_OR_RETURN(double number, require_number(item));
+        flat_values.push_back(static_cast<float>(number));
+      }
+    }
+    if (expect_nested) {
+      shape.insert(shape.end(), expected_subshape.begin(),
+                   expected_subshape.end());
+    }
+    return std::nullopt;
+  }
+
+  std::variant<RuntimeValue, Diagnostic> eval_call(const FeCallExpr &call,
+                                                   const FeType &result_type) {
+    if (identifiesOp(call.callee, OpId::Tensor)) {
+      if (call.args.size() != 1) {
+        return runtime_error("tensor() expects exactly 1 list argument");
+      }
+      std::vector<std::int64_t> shape;
+      std::vector<float> flat_values;
+      TYSOR_RETURN_IF_ERROR(
+          extract_tensor_list(call.args[0].value, shape, flat_values));
+      TensorData data = workspace_.acquire(flat_values.size());
+      auto &storage = data.writable_storage();
+      storage.insert(storage.end(), flat_values.begin(), flat_values.end());
+      return RuntimeValue{SimpleTensor{
+          std::move(shape), std::move(data),
+          result_type.tensorDtype.value_or("float32")}};
+    }
+
+    std::vector<RuntimeValue> evaluated_args;
+    evaluated_args.reserve(call.args.size());
+    for (const auto &arg : call.args) {
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(arg.value));
+      evaluated_args.push_back(std::move(val));
+    }
+
+    const std::optional<OpId> op_id = lookupOpId(call.callee);
+    if (!op_id) {
+      if (auto callee = find_callable(module_, call.callee)) {
+        return invoke_callable(*callee, evaluated_args);
+      }
+      return runtime_error("Undefined runtime callable '" + call.callee + "'");
+    }
+
+    RuntimeValueStore store(evaluated_args.size());
+    std::vector<std::size_t> input_ids;
+    input_ids.reserve(evaluated_args.size());
+    for (std::size_t index = 0; index < evaluated_args.size(); ++index) {
+      store.set(index, std::move(evaluated_args[index]));
+      input_ids.push_back(index);
+    }
+
+    const bool is_ctor = result_type.kind == FeTypeKind::Callable ||
+                         isCallableLibraryOp(call.callee);
+    const GraphNodeKind kind = is_ctor
+                                   ? GraphNodeKind::LibraryCtor
+                                   : (isPrimitiveTensorOp(call.callee)
+                                          ? GraphNodeKind::PrimitiveCall
+                                          : GraphNodeKind::LibraryCall);
+    GraphNode node{
+        kind,
+        evaluated_args.size(),
+        call.callee,
+        std::string(opIdName(*op_id)),
+        FeBinaryOp::Add,
+        FeValue::none(),
+        std::move(input_ids),
+        BackendKind::Host,
+        op_id,
+    };
+    GraphValue output{evaluated_args.size(), std::string{}, result_type};
+    if (kind == GraphNodeKind::PrimitiveCall) {
+      return execute_primitive(node, store, workspace_);
+    }
+    if (kind == GraphNodeKind::LibraryCtor) {
+      return execute_library_ctor(node, output, store);
+    }
+    return execute_library_call(node, output, store, workspace_);
+  }
+
+  std::variant<RuntimeValue, Diagnostic> eval_apply(const FeApplyExpr &apply,
+                                                    const FeType &result_type) {
+    if (apply.args.size() != 1) {
+      return runtime_error("Runtime apply expects a single tensor argument");
+    }
+    TYSOR_ASSIGN_OR_RETURN(RuntimeValue callee, eval_expr(apply.callee));
+    TYSOR_ASSIGN_OR_RETURN(RuntimeValue input_val,
+                           eval_expr(apply.args[0].value));
+    TYSOR_ASSIGN_OR_RETURN(const SimpleTensor *tensor,
+                           require_tensor_ref(input_val));
+
+    if (const auto *closure = std::get_if<LinearClosure>(&callee)) {
+      TYSOR_ASSIGN_OR_RETURN(SimpleTensor out,
+                             apply_linear(*closure, *tensor, &workspace_));
+      return RuntimeValue{std::move(out)};
+    }
+    if (const auto *closure = std::get_if<EmbeddingClosure>(&callee)) {
+      const std::string dtype =
+          result_type.tensorDtype.value_or(closure->dtype);
+      SimpleTensor weight =
+          make_embedding_weight(closure->num_embeddings, closure->embedding_dim,
+                                dtype, &workspace_);
+      auto result = apply_embedding_with_parameters(
+          *tensor, weight, closure->num_embeddings, closure->embedding_dim,
+          &workspace_);
+      workspace_.release(std::move(weight));
+      TYSOR_ASSIGN_OR_RETURN(SimpleTensor out, std::move(result));
+      return RuntimeValue{std::move(out)};
+    }
+    if (const auto *closure = std::get_if<ActivationClosure>(&callee)) {
+      switch (closure->op) {
+      case OpId::Silu:
+        return RuntimeValue{apply_silu(*tensor, &workspace_)};
+      case OpId::Gelu:
+        return RuntimeValue{apply_gelu(*tensor, &workspace_)};
+      case OpId::Tanh:
+        return RuntimeValue{apply_tanh(*tensor, &workspace_)};
+      case OpId::Sigmoid:
+        return RuntimeValue{apply_sigmoid(*tensor, &workspace_)};
+      case OpId::Softmax: {
+        TYSOR_ASSIGN_OR_RETURN(SimpleTensor out,
+                               apply_softmax(*tensor, &workspace_));
+        return RuntimeValue{std::move(out)};
+      }
+      case OpId::Dropout: {
+        TYSOR_ASSIGN_OR_RETURN(
+            SimpleTensor out,
+            apply_dropout(*tensor, closure->probability, &workspace_));
+        return RuntimeValue{std::move(out)};
+      }
+      default:
+        break;
+      }
+    }
+    return runtime_error("Unsupported apply callable in runtime interpreter");
+  }
+};
+
+} // namespace
+
+GraphExecutionResultVariant execute_frontend_module(
+    const LoweredModule &module, const std::string &entry,
+    const GraphExecutorOptions &options) {
+  RuntimeTensorWorkspace local_workspace;
+  RuntimeTensorWorkspace &workspace = options.tensor_workspace != nullptr
+                                          ? *options.tensor_workspace
+                                          : local_workspace;
+  FrontendInterpreter interpreter(module, options, workspace);
+  return interpreter.run(entry);
+}

@@ -364,7 +364,19 @@ struct FeIfStmt {
     std::vector<FeStmt> elseBody;
 };
 
-using FeStmtKind = std::variant<FeVarDeclStmt, FeAssignStmt, FeReturnStmt, FeExprStmt, FeIfStmt>;
+struct FeLoopStmt {
+    bool isRange = false;
+    std::optional<std::string> iterVar;
+    FeType iterType;
+    FeExprPtr condition = nullptr;
+    FeExprPtr rangeStart = nullptr;
+    FeExprPtr rangeEnd = nullptr;
+    std::vector<FeStmt> body;
+};
+
+struct FeBreakStmt {};
+
+using FeStmtKind = std::variant<FeVarDeclStmt, FeAssignStmt, FeReturnStmt, FeExprStmt, FeIfStmt, FeLoopStmt, FeBreakStmt>;
 
 // Lowered statement. AST ScopeStmt has already been expanded into vectors of
 // FeStmt inside functions, layers, and branches.
@@ -663,6 +675,7 @@ private:
     std::variant<FeStmt, Diagnostic> lowerVarDeclStmt(const Stmt& parent, const VarDecl& stmt);
     std::variant<FeStmt, Diagnostic> lowerAssignStmt(const Stmt& parent, const AssignStmt& stmt);
     std::variant<FeStmt, Diagnostic> lowerIfStmt(const Stmt& parent, const IfStmt& stmt);
+    std::variant<FeStmt, Diagnostic> lowerLoopStmt(const Stmt& parent, const LoopStmt& stmt);
     std::variant<FeFunction, Diagnostic> lowerFunction(const Function& function);
     std::variant<FeLayer, Diagnostic> lowerLayer(const Layer& layer);
     std::variant<FeConfig, Diagnostic> lowerConfig(const Config& config);

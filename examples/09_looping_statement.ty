@@ -1,0 +1,15 @@
+# Basic loop forms: infinite loop with break, condition loop, and range loop
+# Run: ./build/tysor examples/09_looping_statement.ty --run
+
+layer model():
+  loop:
+    print("infinite loop exited with break")
+    break
+
+  running = true
+  loop running:
+    print("condition loop runs while running is true")
+    running = false
+
+  loop i = 1 to 4:
+    print("range iteration:", i)

@@ -257,6 +257,24 @@ void append_stmt(std::ostringstream& out, const FeStmt& stmt, std::size_t indent
                         append_stmt(out, child, indent + 2);
                     }
                 }
+            } else if constexpr (std::is_same_v<T, FeLoopStmt>) {
+                out << "loop ";
+                if (value.isRange) {
+                    if (value.iterVar) {
+                        out << *value.iterVar << " = ";
+                    }
+                    append_expr(out, value.rangeStart);
+                    out << " to ";
+                    append_expr(out, value.rangeEnd);
+                } else {
+                    append_expr(out, value.condition);
+                }
+                out << '\n';
+                for (const auto& child : value.body) {
+                    append_stmt(out, child, indent + 2);
+                }
+            } else if constexpr (std::is_same_v<T, FeBreakStmt>) {
+                out << "break\n";
             }
         },
         stmt.kind

@@ -32,7 +32,7 @@ Run it with:
 
 ### Comments and Indentation
 - Comments start with `#` and run to the end of the line.
-- Blocks after `:` (inside `layer`, `fn`, `config`, `if`, `elif`, `else`) use **indentation**, just like Python. Keep indentation consistent within each block.
+- Blocks after `:` (inside `layer`, `fn`, `config`, `if`, `elif`, `else`, `loop`) use **indentation**, just like Python. Keep indentation consistent within each block.
 - Statements end with a newline or `;`.
 - Expressions inside `(...)` or `[...]` can span multiple lines without indentation rules, and lines starting with `->` automatically continue the previous pipeline:
 
@@ -96,7 +96,7 @@ layer model(): int32:
 ```
 
 - You cannot redeclare an already existing variable with `: Type` in the same block (`x: int32 = 1` followed by `x: int32 = 2` is an error; use `x = 2` instead).
-- Variables created inside an `if` / `elif` / `else` block live in that inner block's scope.
+- Variables created inside an `if` / `elif` / `else` or `loop` block live in that inner block's scope.
 
 ---
 
@@ -251,8 +251,9 @@ layer main():             # no return type and no `return` -> defaults to None
 
 ---
 
-## 9. Conditionals (`if` / `elif` / `else`)
+## 9. Conditionals & Loops (`if` / `elif` / `else`, `loop` / `to` / `break`)
 
+### Conditionals (`if` / `elif` / `else`)
 Tysor supports Python-style `if` / `elif` / `else` blocks with `bool` conditions:
 
 ```tysor
@@ -265,7 +266,40 @@ fn clamp_positive(x: int32): int32:
     return -x
 ```
 
-> **Current Limitation:** `if` / `elif` / `else` and ternary expressions are checked by the language frontend (`--semantics`, `--ir`), but `--run`, `--backward`, and `--train` currently only execute **straight-line** `layer` and `fn` bodies without branching.
+### Loops (`loop`, `to`, `break`)
+Tysor uses a single `loop` keyword for condition loops, infinite loops, and Python-style half-open ranges:
+
+```tysor
+layer model():
+  # 1. Range loop with a bound variable: runs i = 1, 2, ..., 19 (excludes 20)
+  total = 0
+  loop i = 1 to 20:
+    total = total + i
+
+  # 2. Anonymous range loop: repeats 5 times (0, 1, 2, 3, 4)
+  loop 0 to 5:
+    print("tick")
+
+  # 3. Condition loop (condition must be bool)
+  n = 3
+  loop n > 0:
+    n = n - 1
+
+  # 4. Infinite loop (`loop:` or `loop true:`) with `break`
+  count = 0
+  loop:
+    count = count + 1
+    if count == 3:
+      break
+```
+
+- **Half-open ranges (`start to end`)**: Just like Python's `range(start, end)`, `loop 1 to 20:` runs from `1` up to `19` (`start <= i < end`). Both `start` and `end` must be integers.
+- **Loop variable scope (`loop i = start to end:`)**: The bound variable `i` (integer) is scoped to the loop body and updated on each iteration.
+- **Condition loops (`loop cond:` / `loop:`)**: `cond` must have type `bool`. Writing `loop:` with no condition is shorthand for `loop true:`.
+- **`break`**: Exits only the innermost enclosing `loop`. Using `break` outside a loop is a semantic error.
+- **Examples**: See `examples/09_looping_statement.ty`, `examples/10_loops_and_break.ty`, and `examples/11_loop_tensor_accumulation.ty`.
+
+> **Backend Note:** Functions and layers containing `if`/`elif`/`else` or `loop` execute on the local CPU backend (`--run`). Differentiation (`--backward`), training (`--train`), and `--backend metal` currently require straight-line `layer` and `fn` bodies without control flow.
 
 ---
 

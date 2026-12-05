@@ -1,0 +1,13 @@
+# Accumulating and transforming tensors inside a loop
+# Run: ./build/tysor examples/11_loop_tensor_accumulation.ty --run
+
+layer model(): tensor[float32]:
+  acc = zeros(2, 2)
+  step_val = ones(2, 2)
+
+  loop i = 1 to 5:
+    acc = acc + step_val * 0.5
+    if i == 3:
+      print("after 3 steps:", acc)
+
+  return sum(acc)

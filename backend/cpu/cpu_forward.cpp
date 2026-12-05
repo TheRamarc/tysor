@@ -100,6 +100,56 @@ require_number_input(const RuntimeValueStore &values, std::size_t id,
 
 } // namespace cpu_forward_detail
 
+namespace cpu_forward_detail {
+
+std::variant<GraphRuntimeValue, Diagnostic>
+to_graph_value(const RuntimeValue &value) {
+  if (std::holds_alternative<std::monostate>(value)) {
+    return std::monostate{};
+  }
+  if (const auto *item = std::get_if<std::int64_t>(&value)) {
+    return *item;
+  }
+  if (const auto *item = std::get_if<double>(&value)) {
+    return *item;
+  }
+  if (const auto *item = std::get_if<bool>(&value)) {
+    return *item;
+  }
+  if (const auto *item = std::get_if<std::string>(&value)) {
+    return *item;
+  }
+  if (const auto *item = std::get_if<SimpleTensor>(&value)) {
+    return *item;
+  }
+  return runtime_error(
+      "Runtime interpreter cannot materialize callable values");
+}
+
+std::variant<RuntimeValue, Diagnostic>
+constant_to_runtime_value(const FeValue &value) {
+  return std::visit(
+      [](const auto &inner) -> std::variant<RuntimeValue, Diagnostic> {
+        using T = std::decay_t<decltype(inner)>;
+        if constexpr (std::is_same_v<T, std::monostate>) {
+          return RuntimeValue{std::monostate{}};
+        } else if constexpr (std::is_same_v<T, std::int64_t>) {
+          return RuntimeValue{inner};
+        } else if constexpr (std::is_same_v<T, double>) {
+          return RuntimeValue{inner};
+        } else if constexpr (std::is_same_v<T, bool>) {
+          return RuntimeValue{inner};
+        } else if constexpr (std::is_same_v<T, std::string>) {
+          return RuntimeValue{inner};
+        } else {
+          return runtime_error("Unsupported graph constant");
+        }
+      },
+      value.value);
+}
+
+} // namespace cpu_forward_detail
+
 namespace {
 
 using namespace cpu_forward_detail;
@@ -169,52 +219,6 @@ make_model_parameter_tensor(const GraphValue &value,
                                  workspace);
   }
   return runtime_error("Unsupported model parameter '" + parameter.name + "'");
-}
-
-std::variant<GraphRuntimeValue, Diagnostic>
-to_graph_value(const RuntimeValue &value) {
-  if (std::holds_alternative<std::monostate>(value)) {
-    return std::monostate{};
-  }
-  if (const auto *item = std::get_if<std::int64_t>(&value)) {
-    return *item;
-  }
-  if (const auto *item = std::get_if<double>(&value)) {
-    return *item;
-  }
-  if (const auto *item = std::get_if<bool>(&value)) {
-    return *item;
-  }
-  if (const auto *item = std::get_if<std::string>(&value)) {
-    return *item;
-  }
-  if (const auto *item = std::get_if<SimpleTensor>(&value)) {
-    return *item;
-  }
-  return runtime_error(
-      "Runtime interpreter cannot materialize callable values");
-}
-
-std::variant<RuntimeValue, Diagnostic>
-constant_to_runtime_value(const FeValue &value) {
-  return std::visit(
-      [](const auto &inner) -> std::variant<RuntimeValue, Diagnostic> {
-        using T = std::decay_t<decltype(inner)>;
-        if constexpr (std::is_same_v<T, std::monostate>) {
-          return RuntimeValue{std::monostate{}};
-        } else if constexpr (std::is_same_v<T, std::int64_t>) {
-          return RuntimeValue{inner};
-        } else if constexpr (std::is_same_v<T, double>) {
-          return RuntimeValue{inner};
-        } else if constexpr (std::is_same_v<T, bool>) {
-          return RuntimeValue{inner};
-        } else if constexpr (std::is_same_v<T, std::string>) {
-          return RuntimeValue{inner};
-        } else {
-          return runtime_error("Unsupported graph constant");
-        }
-      },
-      value.value);
 }
 
 std::vector<std::size_t> compute_runtime_use_counts(const Graph &plan) {

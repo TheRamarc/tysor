@@ -35,8 +35,9 @@ enum class TokenType {
     If,             // "if"
     Elif,           // "elif"
     Else,           // "else"
-    While,          // "while"
-    For,            // "for"
+    Loop,           // "loop"
+    To,             // "to"
+    Break,          // "break"
     
     // Literals and Identifiers
     IntLit,         // Integer literals, e.g., 42
