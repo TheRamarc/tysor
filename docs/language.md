@@ -1,6 +1,6 @@
 # Tysor Language Rules & User Guide
 
-This document describes the syntax, type system, compiler rules, built-in operations, and backend constraints of `cpptysor` as implemented in the current C++17 compiler and runtime.
+This document describes the syntax, type system, compiler rules, built-in operations, and backend constraints of `tysor` as implemented in the current C++17 compiler and runtime.
 
 A `.ty` program passes through the following compiler stages:
 
