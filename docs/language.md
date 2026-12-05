@@ -1,317 +1,380 @@
-# Tysor Language Rules & User Guide
+# Tysor Language Reference
 
-This document describes the syntax, type system, compiler rules, built-in operations, and backend constraints of `tysor` as implemented in the current C++17 compiler and runtime.
-
-A `.ty` program passes through the following compiler stages:
-
-```text
-lexer -> parser -> semantic_analyzer -> frontend_ir -> graph_ir -> execution_plan -> runtime/backend
-```
-
-- **`semantic_analyzer`** checks language-level correctness: scoping, types, arity, `layer` vs `fn` isolation, and `config` structure.
-- **`graph_ir`** checks tensor graph correctness: straight-line dataflow, static/symbolic shapes, dtypes, and trainable parameter materialization.
-- **`execution_plan`** assigns host/device placement, validates backend capabilities, and applies local optimizations (such as `matmul + relu` fusion).
+Tysor (`.ty`) is a Python-like tensor and neural-network programming language. This guide shows you how to write Tysor programs: variables, types, printing, functions, layers, pipelines, configs, and built-in operations.
 
 ---
 
-## 1. Quick Start
+## 1. Your First Program
 
-Every runnable program needs an entry `layer` or `fn` (named `model` by default, or selected via `--entry <name>`):
+Every runnable Tysor program defines an entry `layer` or `fn` named `model` (or another name passed with `--entry <name>`):
 
 ```tysor
-# Run: ./build/tysor program.ty --run
+layer model(): int32:
+  print("Hello from Tysor!")
+  return 0
+```
 
+Run it with:
+
+```bash
+./build/tysor hello.ty --run
+```
+
+---
+
+## 2. Syntax & Program Structure
+
+### Comments and Indentation
+- Comments start with `#` and run to the end of the line.
+- Blocks after `:` (inside `layer`, `fn`, `config`, `if`, `elif`, `else`) use **indentation**, just like Python. Keep indentation consistent within each block.
+- Statements end with a newline or `;`.
+- Expressions inside `(...)` or `[...]` can span multiple lines without indentation rules, and lines starting with `->` automatically continue the previous pipeline:
+
+```tysor
 layer model(): tensor[float32]:
-  x = tensor([[1.0, -2.0, 3.0], [4.0, 5.0, 6.0]])
-  target = tensor([[1.0, 0.0], [0.0, 1.0]])
-  proj = linear(3, 2, true)
-  logits = proj(x)
+  x = tensor([[1.0, 2.0], [3.0, 4.0]])
+  y = x -> linear(2, 2, true)
+        -> relu()
+  return y
+```
+
+### What Can Appear at the Top Level
+At the top level of a `.ty` file, you can write:
+1. `layer` definitions
+2. `fn` definitions
+3. `config` blocks
+4. Variable declarations and assignments (`x = 10`, `limit: int32 = 100`)
+
+> **Note:** Standalone expressions or function calls (such as `print("hi")`) cannot be placed directly at the top level of a file. Always put statements like `print(...)` inside a `layer` or `fn`.
+
+### Naming Rules (Identifiers)
+Variable, function, layer, and config names must start with a letter (`A-Z` or `a-z`) followed by letters, digits, or underscores (`_`). Names cannot start with `_`.
+
+---
+
+## 3. Variables
+
+### Creating Variables
+You can create a variable by assigning a value directly (its type is inferred automatically), or by writing an explicit type annotation:
+
+```tysor
+layer model(): int32:
+  # Type inferred automatically
+  count = 10            # int32
+  rate = 0.05           # float64
+  active = true         # bool
+  msg = "ready"         # str
+  w = ones(3, 2)        # tensor[float32]
+
+  # Explicit type annotation
+  steps: int64 = 100
+  lr: float32 = 0.01
+  x: tensor[float32, [2, 3]] = zeros(2, 3)
+
+  return 0
+```
+
+You can also declare a typed variable without an initial value (for example, `buf: tensor[float32]`) and assign to it later.
+
+### Updating (Reassigning) Variables
+Assign to an existing variable using `=`. The new value must match the variable's type:
+
+```tysor
+layer model(): int32:
+  x: int32 = 10
+  print("x =", x)
+
+  x = 42
+  print("updated x =", x)
+  return x
+```
+
+- You cannot redeclare an already existing variable with `: Type` in the same block (`x: int32 = 1` followed by `x: int32 = 2` is an error; use `x = 2` instead).
+- Variables created inside an `if` / `elif` / `else` block live in that inner block's scope.
+
+---
+
+## 4. Data Types
+
+### Numbers, Booleans, Strings, and `None`
+When writing a type annotation for numbers, **always specify the bit width** (`int32`, `float32`, etc.)—bare `int` or `float` are not valid type names.
+
+| Type | Description | Example |
+| --- | --- | --- |
+| `int16`, `int32`, `int64` | Signed integers (unannotated integer literals default to `int32`) | `n: int32 = 42` |
+| `float16`, `float32`, `float64` | Floating-point numbers (unannotated float literals default to `float64`) | `lr: float32 = 0.01` |
+| `bool` | Boolean (`true` or `false`) | `flag: bool = true` |
+| `str` | Double-quoted single-line string | `name: str = "sgd"` |
+| `None` | Empty / no-value literal | `x = None` |
+
+### Tensors
+Tensors can be annotated with no shape, with a dtype, or with both dtype and dimensions:
+
+```tysor
+a: tensor                              # any dtype, any shape
+b: tensor[float32]                     # float32, any shape
+c: tensor[float32, [2, 3]]             # concrete 2x3 float32 tensor
+d: tensor[float32, [batch, 3]]         # symbolic batch dimension
+e: tensor[float32, [?, 3]]             # unknown first dimension (? or _)
+```
+
+Supported tensor dtypes: `float16`, `float32`, `float64`, `bfloat16`, `int16`, `int32`, `int64`.
+*(In the current runtime, tensor values are stored as 32-bit floats while the dtype annotation is tracked for type checking.)*
+
+### Tuples, Lists, and Callables
+- **Tuple**: `(int32, float32)` or `tuple[int32, float32]`, created with commas: `pair = 1, 2.0` or `(1, 2.0)`
+- **List**: `[float32]` or `list[float32]`, created with brackets: `row = [1.0, 2.0, 3.0]`
+- **Callable**: `callable` — represents a layer/activation object such as `proj = linear(3, 2, true)`
+
+---
+
+## 5. Printing (`print`)
+
+Use `print(...)` inside any `layer` or `fn` to print up to 8 values separated by spaces. It accepts strings, integers, floats, booleans, and tensors:
+
+```tysor
+layer model(): int32:
+  x: int32 = 10
+  ok = true
+  t = ones(2, 2)
+
+  print("hello from Tysor")
+  print("x =", x, "ok =", ok)
+  print("tensor =", t)
+  print()
+  return 0
+```
+
+> **Note:** `print` works on the default CPU backend (`--run`) and is skipped safely during `--backward`. It is not yet supported on `--backend metal`.
+
+---
+
+## 6. Operators & Expressions
+
+### Arithmetic
+- Binary operators: `+`, `-`, `*`, `/`, `//` (floor division)
+- Unary negation: `-x` (works on integers, floats, and tensors)
+
+Arithmetic works on scalars, two tensors of the same shape, or a tensor and a scalar:
+
+```tysor
+a = ones(2, 3)
+b = ones(2, 3) * 2.0
+c = (a + b) / 2.0
+```
+
+**Broadcasting:** `+`, `-`, and `*` also broadcast a 1D vector `[N]` across the rows of a 2D matrix `[M, N]` (commonly used for adding bias vectors):
+
+```tysor
+proj = matmul(x, w) + b   # [2, 4] + [4] -> [2, 4]
+```
+
+### Comparisons and Logic
+- Comparisons: `==`, `!=`, `<`, `>`, `<=`, `>=` (return `bool`; ordered comparisons `<`, `>`, `<=`, `>=` work on numbers)
+- Logical operators: `&&` (and), `||` (or), `!` (not) — operands must be `bool`
+- Inline conditional (ternary): `value_if_true if condition else value_if_false`
+
+```tysor
+rate = 0.01 if use_small_lr else 0.1
+```
+
+---
+
+## 7. Pipelines (`->`) and Repetition (`[n]`)
+
+The pipeline operator `->` passes the value on the left as the first input to the call on the right:
+
+```tysor
+# These two lines mean the same thing:
+out = relu(matmul(a, w) + b)
+out = (matmul(a, w) + b) -> relu()
+```
+
+You can chain multiple stages, including activation constructors (`Tanh()`, `SiLU()`, `Softmax()`, etc.) and layer variables (`proj()`):
+
+```tysor
+fc1 = linear(2, 8, true)
+fc2 = linear(8, 2, true)
+logits = x -> fc1() -> Tanh() -> fc2()
+```
+
+**Rules for `->`:**
+- Each stage after `->` must contain **exactly one** call.
+- To run a stage multiple times in a row, attach `[n]` to a call inside `->` (where `n` is a constant integer):
+
+```tysor
+y = x -> relu()[2]
+```
+
+`[n]` repetition only works inside `->` pipeline stages.
+
+---
+
+## 8. Functions (`fn`) and Layers (`layer`)
+
+Tysor distinguishes between **layers** (which track neural-network parameters) and **functions** (which are pure helpers):
+
+```tysor
+fn normalize_scale(x: tensor[float32], factor: float32 = 0.5): tensor[float32]:
+  return scale(sqrt(x), factor)
+
+layer block(x: tensor[float32]): tensor[float32]:
+  proj = linear(4, 4, true)
+  h = proj(x) -> relu()
+  return normalize_scale(h)
+```
+
+### Rules for `fn` and `layer`
+- **Parameters**: Write `name: Type`, `name: Type = default`, or just `name` (if unannotated).
+- **Return types**: Write `: ReturnType:` after the parameter list, or just `:` to let it be inferred. Every `layer` or `fn` with a non-empty return requires a `return` statement.
+- **Calling rules**:
+  - A `layer` can call other `layer`s, `fn`s, and neural-network constructors (`linear`, `Embedding`, `Tanh`, etc.).
+  - A `fn` **cannot** call a `layer`, cannot instantiate or apply `linear`/`Embedding`/activation constructors, and cannot use layer values in `->` stages.
+- **Running from CLI**: `--run` and function calls currently expect a single returned value (for example, `return loss`).
+
+---
+
+## 9. Conditionals (`if` / `elif` / `else`)
+
+Tysor supports Python-style `if` / `elif` / `else` blocks with `bool` conditions:
+
+```tysor
+fn clamp_positive(x: int32): int32:
+  if x > 0:
+    return x
+  elif x == 0:
+    return 0
+  else:
+    return -x
+```
+
+> **Current Limitation:** `if` / `elif` / `else` and ternary expressions are checked by the language frontend (`--semantics`, `--ir`), but `--run`, `--backward`, and `--train` currently only execute **straight-line** `layer` and `fn` bodies without branching.
+
+---
+
+## 10. Configuration (`config`) and Training
+
+### Constant Configs
+Use `config` to group hyperparameters and compile-time constants, then read them anywhere with `configName.field`:
+
+```tysor
+config hparams:
+  in_dim: int32 = 3
+  out_dim: int32 = 2
+  scale_by: float32 = 0.5
+
+layer model(x: tensor[float32, [2, 3]]): tensor[float32]:
+  proj = linear(hparams.in_dim, hparams.out_dim, true)
+  return proj(x) -> scale(hparams.scale_by)
+```
+
+Only `configName.field` access is supported with `.`.
+
+### Training Configs (`config model:`)
+To train `layer model` with `--train`, add a `config model:` block using untyped training fields:
+
+```tysor
+layer model(): tensor[float32]:
+  x = tensor([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])
+  target = tensor([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0]])
+
+  fc1 = linear(2, 8, true)
+  fc2 = linear(8, 2, true)
+  logits = x -> fc1() -> Tanh() -> fc2()
   loss = cross_entropy(logits, target)
   return loss
 
 config model:
-  optimizer = "sgd"
+  optimizer = "adamw"
   lr = 0.05
-  iteration = 20
+  beta1 = 0.9
+  beta2 = 0.999
+  eps = 1e-8
+  weight_decay = 0.01
+  iteration = 40
   objective = loss
 ```
 
-Inspect or execute with the CLI:
+Training config fields:
+- `optimizer`: `"sgd"` (default), `"adam"`, or `"adamw"`
+- `lr` (or `learningRate`): learning rate (default `0.01`)
+- `iteration`: number of steps (default `1`)
+- `objective`: **variable name** (not a string) of the loss tensor in `model` (defaults to `model`'s return value)
+- `beta1` (default `0.9`), `beta2` (default `0.999`), `eps` (default `1e-8`), `weight_decay` (default `0.01` for `"adamw"`, `0.0` otherwise)
+- `backend` / `target` / `device`: optional metadata (`--train` currently runs on the local CPU backend)
+
+---
+
+## 11. Built-in Functions & Layers
+
+### Creating Tensors
+| Function | Example | Description |
+| --- | --- | --- |
+| `tensor(list)` | `tensor([[1.0, 2.0], [3.0, 4.0]])` | Creates a `float32` tensor from a rectangular numeric list literal |
+| `zeros(d1, ...)` | `zeros(2, 3)` | Creates a zero-filled tensor (1 to 8 positive integer dimensions) |
+| `ones(d1, ...)` | `ones(4, 8)` | Creates a one-filled tensor (1 to 8 positive integer dimensions) |
+| `randn(d1, ...)` | `randn(2, 3)` | Creates a standard-normal random tensor (1 to 8 positive integer dimensions) |
+
+### Trainable Layers (Use Inside `layer`)
+Create a layer object and call it on an input tensor (`layer_var(x)` or `x -> layer_var()`):
+
+| Constructor | Example | Description |
+| --- | --- | --- |
+| `linear(...)` | `proj = linear(3, 2, true)` | Linear projection for 2D inputs `[B, in] -> [B, out]`. Forms: `linear(out)`, `linear(out, with_bias)`, `linear(in, out, with_bias)`. Bias defaults to `true`. |
+| `Embedding(vocab, dim)` | `tok = Embedding(16, 8)` | Lookup table mapping token indices `[...]` to `[..., dim]`. |
+
+### Activations & Regularization (Use Inside `layer`)
+| Constructor | Example | Description |
+| --- | --- | --- |
+| `SiLU()` | `x -> SiLU()` | SiLU / Swish activation |
+| `GELU()` | `x -> GELU()` | GELU activation |
+| `Tanh()` | `x -> Tanh()` | Hyperbolic tangent |
+| `Sigmoid()` | `x -> Sigmoid()` | Logistic sigmoid |
+| `Softmax()` | `x -> Softmax()` | Softmax along the last dimension |
+| `Dropout(p)` | `x -> Dropout(0.1)` | Scales by `1 - p` (`p` in `[0, 1)`) |
+
+### Math, Shape, and Transformer Operations
+| Function | Example | Description |
+| --- | --- | --- |
+| `matmul(a, b)` | `matmul(a, w)` | 2D matrix multiply `[M, K] @ [K, N] -> [M, N]` |
+| `relu(x)` | `relu(x)` | ReLU activation ($\max(x, 0)$) |
+| `scale(x, factor)` | `scale(x, 0.5)` | Multiplies tensor by scalar float `factor` |
+| `sqrt(x)` / `rsqrt(x)` | `rsqrt(v)` | Elementwise $\sqrt{x}$ and $1/\sqrt{x}$ |
+| `reshape(x, d1, ...)` | `reshape(x, 3, 2, 4)` | Reshapes tensor to 1–7 constant integer dimensions (same element count) |
+| `transpose(x)` | `transpose(x)` | Swaps axes of a 2D tensor `[M, N] -> [N, M]` |
+| `sum(x [, axis])` | `sum(x)` or `sum(x, 1)` | Sums all elements to `[1]`, or reduces a 2D tensor along axis `0` or `1` |
+| `mean(x [, axis])` | `mean(x)` or `mean(x, 0)` | Averages all elements to `[1]`, or reduces a 2D tensor along axis `0` or `1` |
+| `rms_norm(x, hidden)` | `rms_norm(x, 8)` | RMS normalization along the last dimension (must equal `hidden`) |
+| `cross_entropy(logits, target)` | `cross_entropy(logits, target)` | Softmax cross-entropy loss over the last dimension |
+| `rope(x, head_dim, theta)` | `rope(x, 4, 10000.0)` | Rotary positional embeddings (`head_dim` must be even and match last dim) |
+| `causal_mask(x)` | `causal_mask(x)` | Applies causal upper-triangular mask (`-1e4`) on last two dims |
+| `flatten_heads(x)` | `flatten_heads(x)` | Merges the last two dimensions `[..., H, D] -> [..., H*D]` |
+| `repeat_kv(x, repeats)` | `repeat_kv(x, 2)` | Repeats head dimension (dim 1) `repeats` times |
+| `print(...)` | `print("loss =", loss)` | Prints 0–8 strings, scalars, or tensors (CPU backend only) |
+
+---
+
+## 12. Running & Inspecting Programs
 
 ```bash
-./build/tysor program.ty --tokens --ast --semantics --ir --graph --plan
+# Run forward pass (local CPU by default)
 ./build/tysor program.ty --run
+
+# Run on Apple Metal GPU
+./build/tysor program.ty --run --backend metal
+
+# Compute gradients
 ./build/tysor program.ty --backward
+
+# Run training loop (requires config model)
 ./build/tysor program.ty --train
+
+# Supply shapes for unannotated or symbolic model parameters
+./build/tysor program.ty --run --shape x=2x3 --shape target=2x2
+
+# Select a different entry layer/fn
+./build/tysor program.ty --run --entry helper
+
+# Inspect compiler stages
+./build/tysor program.ty --tokens --ast --semantics --ir --graph --plan
 ```
-
----
-
-## 2. Lexical Rules
-
-### Comments
-Line comments begin with `#` and run to the end of the line.
-
-### Significant Whitespace & Indentation
-- Blocks are delimited by indentation (like Python), emitting `INDENT` and `DEDENT` tokens.
-- Spaces count as 1 column; tabs advance to the next 8-space boundary. Consistent indentation within a block is required (`Indentation error` on misaligned dedents).
-- Statements are terminated by newlines or `;`.
-- **Line continuation**:
-  - Newlines and indentation changes are ignored inside `(...)` and `[...]`.
-  - A line whose first non-whitespace characters are `->` continues the previous expression without ending the statement.
-
-### Identifiers & Keywords
-- Identifiers must start with an ASCII letter (`A-Z`, `a-z`) followed by letters, digits, or underscores (`[A-Za-z][A-Za-z0-9_]*`). Leading underscores are not valid identifier starts.
-- Reserved keywords:
-  - Declarations & control flow: `layer`, `fn`, `config`, `return`, `if`, `elif`, `else`, `while`, `for` *(note: `while` and `for` are reserved by the lexer but do not have parser rules yet)*
-  - Types & literals: `int`, `float`, `bool`, `str`, `tensor`, `tuple`, `list`, `callable`, `true`, `false`
-  - Special identifier: `None` (evaluates to type `none`)
-
-### Literals
-- **Integer**: `[0-9]+` (parsed as 64-bit signed integer).
-- **Float**: digits with decimal point `.` and/or scientific notation (`e`/`E` with optional `+`/`-`, e.g., `1e-8`, `10000.0`).
-- **Boolean**: `true`, `false`.
-- **String**: `"..."` on a single line (newlines inside string literals are rejected).
-
----
-
-## 3. Program Structure (Top-Level Rules)
-
-At the top level of a `.ty` file, the parser allows **only**:
-1. `layer` definitions
-2. `fn` definitions
-3. `config` blocks
-4. Variable declarations or assignments (`x: int32 = 10` or `x = 10`)
-
-> **Important:** Bare call/expression statements such as top-level `print("hi")` are **not** allowed at top level and fail with `Parser Error [P0001]: Unexpected token at top level`. Put executable statements inside a `layer` or `fn`.
-
----
-
-## 4. `layer`, `fn`, and Calling Rules
-
-### `layer` vs `fn`
-| Feature | `layer` | `fn` |
-| --- | --- | --- |
-| Parameter tracking | Tracked (`nn.Module`-like); materializes trainable parameters in Graph IR | Untracked (pure computation) |
-| Can call `fn` | Yes | Yes |
-| Can call `layer` | Yes | **No** (semantic error) |
-| Can use layer/activation constructors (`linear`, `Embedding`, `Tanh`, ...) in `->` stages or as callables | Yes | **No** (semantic error) |
-
-### Signatures & Returns
-```tysor
-fn helper(x: tensor[float32]): tensor[float32]:
-  return sqrt(x)
-
-layer block(x: tensor[float32], scale_factor: float32 = 1.0): tensor[float32]:
-  return scale(x, scale_factor)
-```
-
-- Parameters may include a type (`arg: Type`) and/or a default value (`arg = expr`), or omit the type (`idx, targets=true`).
-- Return type syntax is `: ReturnType:` after `(...)`, or just `:` to leave the return type inferred/unannotated (`Unknown`).
-- Any `layer` or `fn` whose return type is not `none` must contain at least one `return` statement.
-- **Runtime entry rules**:
-  - Default entry point is `model` (override with `--entry <name>`).
-  - `--run` and function calls in the local graph interpreter currently support a **single return value** (`outputs.size() == 1`).
-  - Entry parameters without supplied runtime arguments must be tensor parameters whose shapes are either statically known or provided via `--shape`.
-
----
-
-## 5. Type System
-
-### Scalar Types
-Explicit bit-width names are required in type annotations:
-- **Integers**: `int16`, `int32`, `int64` *(writing bare `int` in an annotation is rejected)*
-- **Floats**: `float16`, `float32`, `float64` *(writing bare `float` in an annotation is rejected)*
-- **Other scalars**: `bool`, `str`, `callable`
-
-Unannotated integer literals default to `int32` on variable declaration; unannotated float literals default to `float64`.
-
-### Tensor Types
-Tensor annotations have three forms:
-- `tensor` — unannotated dtype and shape
-- `tensor[<dtype>]` — dtype only (e.g., `tensor[float32]`)
-- `tensor[<dtype>, [<dim0>, <dim1>, ...]]` — dtype and shape/symbolic dimensions
-
-Supported tensor dtypes in semantic analysis:
-`float16`, `float32`, `float64`, `bfloat16`, `int16`, `int32`, `int64`.
-
-Dimension entries inside `[...]` can be:
-- Concrete positive integers: `tensor[float32, [2, 3]]`
-- Symbolic dimension names: `tensor[float32, [batch, 3]]`
-- Unknown placeholders: `?` or `_`
-
-> **Runtime dtype note:** Runtime tensor storage (`SimpleTensor`) currently stores `float` (`float32`) data; tensor `dtype` acts primarily as compiler/runtime metadata.
-
-### Composite Types
-- **Tuple**: `tuple[T1, T2]` or `(T1, T2)`
-- **List**: `list[T]` or `[T]` (takes exactly one element type)
-
----
-
-## 6. Variables, Scoping, and Assignments
-
-- **Typed declaration**: `x: int32 = 10` or `x: tensor[float32]`
-  - Declares a new variable in the current scope. Redeclaring an existing name in the same scope is a semantic error.
-- **Assignment / implicit declaration**: `x = expr`
-  - If `x` is not yet declared in scope, implicitly declares `x` with the expression's inferred type.
-  - If `x` already exists in scope, reassigns it and checks that the new value's type is compatible with the existing variable's type.
-- *(Note: `let` and `let mut` syntax is not enabled in the current parser.)*
-- `if` / `elif` / `else` blocks introduce nested lexical scopes.
-
----
-
-## 7. Expressions, Operators, and Pipelines
-
-### Operator Precedence (lowest to highest)
-1. Tuple construction: `a, b`
-2. Ternary conditional: `then_expr if cond else else_expr` (`cond` must have type `bool`)
-3. Pipeline: `lhs -> stage1() -> stage2()`
-4. Logical OR: `||` (`bool` operands)
-5. Logical AND: `&&` (`bool` operands)
-6. Comparisons: `==`, `!=`, `<`, `>`, `<=`, `>=` (`<`, `>`, `<=`, `>=` require `int` or `float`)
-7. Addition / subtraction: `+`, `-`
-8. Multiplication / division: `*`, `/`, `//`
-9. Unary: `!` (`bool`), `-` (`int`, `float`, or `tensor`)
-10. Config member access: `configName.field`
-11. Primary expressions & calls: literals, identifiers, `callee(args...)`, `(expr)`, list literals `[a, b]`, and repeat suffix `call()[n]`
-
-### Tensor Arithmetic & Broadcasting
-- Elementwise `+`, `-`, `*`, `/`, `//` work on same-shape tensors and tensor-scalar / scalar-tensor pairs (`//` is supported in forward execution, not backward).
-- **Trailing 1D vector broadcast**: Binary `+`, `-`, `*` also support broadcasting a 1D tensor `[N]` over the last dimension of a 2D tensor `[M, N]` (with corresponding reduction in backward).
-
-### Pipeline Operator (`->`) & Stage Repetition (`[n]`)
-- `x -> f(a, b)` passes `x` as the first argument to `f`, equivalent to `f(x, a, b)`.
-- For callable constructors or local callable variables:
-  - `x -> Tanh()` constructs and applies `Tanh` to `x`.
-  - `x -> proj()` applies the local callable `proj` to `x`.
-- **Stage rule**: The right-hand side of `->` must contain **exactly one** callable stage site.
-- **Repetition**: `stage()[n]` repeats a stage `n` times in a pipeline, e.g.:
-  ```tysor
-  y = x -> relu()[2]
-  ```
-  - `[n]` is **only valid inside a `->` pipeline stage**.
-  - `n` must have type `int` and evaluate to a compile-time constant integer.
-
----
-
-## 8. Control Flow & Straight-Line Graph IR Rule
-
-The parser and semantic analyzer accept `if` / `elif` / `else` blocks and ternary expressions (`a if cond else b`), and lower them to Frontend IR (`--ir`).
-
-However, **Graph IR and execution currently support straight-line functions/layers only**:
-- Any `layer` or `fn` containing `if` / `elif` / `else`, ternary expressions, or non-tensor list expressions is skipped during Graph IR lowering (`skipped` count increases).
-- Attempting `--run`, `--backward`, or `--train` on a skipped entry reports a diagnostic explaining why it could not be lowered to Graph IR.
-
----
-
-## 9. `config` Blocks & Training Rules
-
-### Constant Configuration Blocks
-`config` blocks define compile-time constants accessible via `configName.field`:
-
-```tysor
-config modelconfig:
-  hidden_dim : int32 = 128
-  dropout    : float32 = 0.1
-  double_dim : int32 = modelconfig.hidden_dim * 2
-```
-
-- Fields are evaluated at compile time during Frontend IR lowering.
-- Supports constant arithmetic, comparisons, boolean logic, ternaries, lists/tuples, and references to other config fields (with cycle detection).
-- Only `configName.field` member access is supported for `.`; arbitrary object field access is rejected.
-
-### Training Configuration (`config model:`)
-A `config` block is treated as a **training configuration** when it contains untyped fields using any of the training keys:
-`backend`, `target`, `device`, `optimizer`, `lr`, `learningRate`, `objective`, `iteration`.
-
-*(Legacy `subtrain` fields are rejected; use tuple-valued fields for parameter sweeps instead.)*
-
-When both `layer model` and `config model` are present, Frontend IR builds an execution plan (`FeExecutionPlan`). Supported training fields for `--train`:
-
-| Field | Accepted Values / Default | Notes |
-| --- | --- | --- |
-| `optimizer` | `"sgd"` (default), `"adam"`, `"adamw"` | String literal |
-| `lr` / `learningRate` | Number (default `0.01`) | Scalar float or int |
-| `iteration` | Integer (default `1`) | Number of training steps |
-| `objective` | Identifier (defaults to `model` return value if omitted) | Must name a tensor variable/parameter/output in `model` (not a string or expression) |
-| `beta1` | Number (default `0.9`) | Used by `adam` / `adamw` |
-| `beta2` | Number (default `0.999`) | Used by `adam` / `adamw` |
-| `eps` | Number (default `1e-8`) | Used by `adam` / `adamw` |
-| `weight_decay` | Number (default `0.01` for `adamw`, `0.0` otherwise) | Decoupled for `adamw`, L2 for `sgd`/`adam` |
-| `backend` / `target` / `device` | Config metadata | `--train` currently executes on the local CPU backend only |
-
-- **Tuple sweeps**: Core training fields (`optimizer`, `lr`, `learningRate`, `iteration`, `objective`, `backend`, `target`, `device`) accept equal-length non-empty tuples (scalars broadcast across variants). Extra fields (`beta1`, `beta2`, `eps`, `weight_decay`) must be scalar.
-
----
-
-## 10. Built-in Operations Reference
-
-### Tensor Literals & Generators
-| Op | Signature | Output Type | Rules & Backend Support |
-| --- | --- | --- | --- |
-| `tensor` | `tensor(nested_list)` | `tensor[float32, [...]]` | 1 arg: non-empty rectangular numeric list literal (e.g. `[[1.0, 2.0], [3.0, 4.0]]`). CPU forward/backward, Metal. |
-| `zeros` | `zeros(d1, ...)` | `tensor[float32, [d1, ...]]` | 1–8 positive integer dims. Zero-filled tensor. CPU forward/backward, Metal. |
-| `ones` | `ones(d1, ...)` | `tensor[float32, [d1, ...]]` | 1–8 positive integer dims. One-filled tensor. CPU forward/backward, Metal. |
-| `randn` | `randn(d1, ...)` | `tensor[float32, [d1, ...]]` | 1–8 positive integer dims. Standard normal PRNG tensor. CPU forward/backward, Metal. |
-
-### Trainable Layer Constructors (use inside `layer`)
-Construct a callable stored in a variable (e.g. `proj = linear(3, 2, true)`) and invoke as `proj(x)` or `x -> proj()`:
-
-| Op | Signature | Shape & Semantics | Backend Support |
-| --- | --- | --- | --- |
-| `linear` | `linear(out)` / `linear(out, bias)` / `linear(in, out, bias)` | 1–3 args (`int`, `int`, `bool`; `bias` defaults to `true`). Requires compile-time constant `out_features` (and `in_features` if given) and rank-2 input `[B, in]` -> `[B, out]`. Materializes `weight` (`[in, out]`, normal `1/sqrt(in)`) and optional `bias` (`[out]`, zeros). | CPU forward, backward, train; Metal |
-| `Embedding` | `Embedding(num_embeddings, embedding_dim)` | 2 positive compile-time `int` args. Maps integer-valued index tensor `[...]` to `[..., embedding_dim]`. | CPU forward, backward, train; Metal |
-
-### Activation & Regularization Callables (use inside `layer`)
-Construct with `()` and apply via `act(x)` or `x -> Act()`:
-
-| Op | Signature | Semantics | Backend Support |
-| --- | --- | --- | --- |
-| `SiLU` | `SiLU()` | Elementwise $x \cdot \sigma(x)$, shape-preserving | CPU forward, backward; Metal |
-| `GELU` | `GELU()` | Elementwise tanh-approx GELU, shape-preserving | CPU forward, backward; Metal |
-| `Tanh` | `Tanh()` | Elementwise $\tanh(x)$, shape-preserving | CPU forward, backward; Metal |
-| `Sigmoid` | `Sigmoid()` | Elementwise $\sigma(x)$, shape-preserving | CPU forward, backward; Metal |
-| `Softmax` | `Softmax()` | Softmax along last dimension, shape-preserving | CPU forward, backward; Metal |
-| `Dropout` | `Dropout(p)` | 1 float arg $p \in [0, 1)$; scales elements by $1 - p$ | CPU forward, backward; Metal |
-| `RMSNorm` | `RMSNorm()` | Registered in frontend, **unsupported in execution plans** (`planSupported = false`); use `rms_norm(x, hidden_size)` instead | Not runnable |
-
-### Primitive & Library Tensor Operations
-| Op | Signature | Shape & Semantics | Backend Support |
-| --- | --- | --- | --- |
-| `matmul` | `matmul(a, b)` | Rank-2 `[M, K]` and `[K, N]` -> `[M, N]`. Fuses with immediate single-use `relu` on Host when intermediate preservation is off. | CPU forward, backward; Metal |
-| `relu` | `relu(x)` | Elementwise $\max(x, 0)$, shape-preserving | CPU forward, backward; Metal |
-| `scale` | `scale(x, factor)` | Multiplies tensor `x` by float `factor`, shape-preserving | CPU forward, backward; Metal |
-| `rms_norm` | `rms_norm(x, hidden_size)` | Normalizes along last dim (`hidden_size` must match last dim; $\epsilon = 10^{-5}$), shape-preserving | CPU forward, backward; Metal |
-| `cross_entropy` | `cross_entropy(logits, target)` | Identical-shape `logits` and `target`; softmax + cross-entropy over last dim -> `[rows, 1]` | CPU forward, backward; Metal |
-| `rope` | `rope(x, head_dim, theta)` | Applies rotary embeddings; `head_dim` must be even and match last dim | CPU forward, backward; Metal |
-| `reshape` | `reshape(x, d1, ...)` | 1–7 compile-time `int` dims; total element count must match | CPU forward, backward; Metal |
-| `transpose` | `transpose(x)` | Rank-2 `[M, N]` -> `[N, M]` | CPU forward, backward; Metal |
-| `sum` | `sum(x [, axis])` | No axis: reduces all elements to `[1]`. With compile-time int `axis` (`0` or `1`): reduces rank-2 `[M, N]` along that axis | CPU forward, backward; Metal |
-| `mean` | `mean(x [, axis])` | Same shape rules as `sum`, dividing by reduced element count | CPU forward, backward; Metal |
-| `sqrt` | `sqrt(x)` | Elementwise $\sqrt{x}$, shape-preserving | CPU forward, backward; Metal |
-| `rsqrt` | `rsqrt(x)` | Elementwise $1/\sqrt{x}$, shape-preserving | CPU forward, backward; Metal |
-| `causal_mask` | `causal_mask(x)` | Rank $\ge 2$; sets upper triangular entries ($col > row$) in last two dims to `-1e4` | CPU forward, backward; Metal |
-| `flatten_heads` | `flatten_heads(x)` | For rank $\ge 3$, merges last two dims `[..., H, D]` -> `[..., H*D]` | CPU forward, backward; Metal |
-| `repeat_kv` | `repeat_kv(x, repeats)` | Rank $\ge 2$, positive compile-time int `repeats`; repeats dim 1 `repeats` times | CPU forward, backward; Metal |
-
-### Utility Operations
-| Op | Signature | Semantics & Support |
-| --- | --- | --- |
-| `print` | `print(arg0, ...)` | 0–8 arguments (`tensor`, `int`, `float`, `bool`, `str`), returns `none` (runtime `0`). Supported inside `layer`/`fn` on the **local CPU backend** (and tolerated by `--backward`). **Not** valid at top level; **not** yet supported on Metal. |
-
----
-
-## 11. Runtime Shape Resolution & CLI Rules
-
-### Resolving Entry Parameter Shapes
-When running `--run`, `--backward`, or `--train`:
-- Parameters with concrete types (`tensor[float32, [2, 3]]`) resolve automatically without `--shape`.
-- Parameters without shapes (`tensor`, `tensor[float32]`) or with symbolic dimensions (`tensor[float32, [batch, 3]]`) require `--shape <param>=<dim0>x<dim1>...` (positive integers separated by `x`).
-- Supplying a `--shape` whose rank or fixed dimensions disagree with the parameter's static annotation produces a diagnostic error.
-- Unsupplied tensor arguments are synthesized with deterministic runtime values during standalone `--run` / `--backward`.
-
-### CLI Options
-- Inspection dumps: `--tokens`, `--ast`, `--semantics`, `--ir`, `--graph`, `--plan`, `--print-pipeline`
-- Execution modes: `--run`, `--backward`, `--train`
-- Entry & shapes: `--entry <name>` (default `model`), `--shape <name=d0xd1>` (repeatable)
-- Backends: `--backend <Host|metal|pytorch|cuda|rocm>` (defaults to `Host`, i.e. local CPU; `--metal-device` probes Metal hardware on macOS). Currently local CPU (`Host`) supports `--run`, `--backward`, and `--train`; Metal supports `--run` for supported ops; CUDA, ROCm, PyTorch, and `--emit-*` flags are planning/stubbed only.
