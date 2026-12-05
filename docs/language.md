@@ -110,7 +110,7 @@ When writing a type annotation for numbers, **always specify the bit width** (`i
 | `int16`, `int32`, `int64` | Signed integers (unannotated integer literals default to `int32`) | `n: int32 = 42` |
 | `float16`, `float32`, `float64` | Floating-point numbers (unannotated float literals default to `float64`) | `lr: float32 = 0.01` |
 | `bool` | Boolean (`true` or `false`) | `flag: bool = true` |
-| `str` | Double-quoted single-line string | `name: str = "sgd"` |
+| `str` | Double-quoted single-line string (`'...'` is not supported) | `name: str = "sgd"` |
 | `None` | Empty / no-value type and literal (also used for functions/layers that return nothing) | `x = None`, `fn log(): None:` |
 
 ### Tensors
@@ -223,18 +223,27 @@ Tysor distinguishes between **layers** (which track neural-network parameters) a
 fn normalize_scale(x: tensor[float32], factor: float32 = 0.5): tensor[float32]:
   return scale(sqrt(x), factor)
 
+fn log_banner(): None:
+  print("running block")
+  return                  # optional; `return` or `return None` exits early
+
 layer block(x: tensor[float32]): tensor[float32]:
+  log_banner()
   proj = linear(4, 4, true)
   h = proj(x) -> relu()
   return normalize_scale(h)
+
+layer main():             # no return type and no `return` -> defaults to None
+  print("done")
 ```
 
 ### Rules for `fn` and `layer`
 - **Parameters**: Write `name: Type`, `name: Type = default`, or just `name` (if unannotated).
 - **Return types & returning nothing (`None`)**:
-  - Write `: ReturnType:` after the parameter list (for example `: tensor[float32]:` or `: None:`), or write `:` to omit it.
-  - If a `layer` or `fn` has return type `None`—or omits its return type and has no `return` statement—it defaults to returning `None` and does not need a `return` statement (you may also write `return` or `return None`).
-  - If you declare an explicit non-`None` return type (such as `: int32:` or `: tensor[float32]:`), a `return` statement is required.
+  - Write `: ReturnType:` after the parameter list (for example `: tensor[float32]:` or `: None:`), or write `:` to omit the return type.
+  - **Explicit `: None:`**: Does not require a `return` statement. You can still write bare `return` or `return None` to exit early, and returning a non-`None` value (such as `return 1`) is a type error.
+  - **Omitted return type (`layer model():` / `fn f():`)**: If there is no `return` statement, it automatically defaults to `None`. If there is a `return expr`, its return type is inferred from `expr`.
+  - **Explicit non-`None` return type** (such as `: int32:` or `: tensor[float32]:`): A `return` statement is required.
 - **Calling rules**:
   - A `layer` can call other `layer`s, `fn`s, and neural-network constructors (`linear`, `Embedding`, `Tanh`, etc.).
   - A `fn` **cannot** call a `layer`, cannot instantiate or apply `linear`/`Embedding`/activation constructors, and cannot use layer values in `->` stages.
