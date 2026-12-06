@@ -1,0 +1,60 @@
+# Practical example: tracking a linear classifier's weights and run state
+# using enums, nested tensor structs, helper functions, and loops.
+# Run: ./build/tysor examples/15_struct_enum_ml_state.ty
+
+enum Split:
+  Train
+  Eval
+
+enum Optimizer:
+  Sgd
+  ScaledSgd
+
+struct LinearParams:
+  w: tensor[float32]
+  b: tensor[float32]
+
+struct TrainState:
+  step: int32 = 0
+  split: Split = Split.Train
+  opt: Optimizer = Optimizer.Sgd
+  lr: float32 = 0.2
+  params: LinearParams
+
+layer sgd_step(state: TrainState, x: tensor[float32], target: tensor[float32]): TrainState:
+  logits = matmul(x, state.params.w) + state.params.b
+  probs = logits -> Softmax()
+  dlogits = probs - target
+  dw = matmul(transpose(x), dlogits)
+  db = sum(dlogits, 0)
+
+  effective_lr = state.lr * 0.5 if state.opt == Optimizer.ScaledSgd else state.lr
+  state.params.w = state.params.w - scale(dw, effective_lr)
+  state.params.b = state.params.b - scale(db, effective_lr)
+  state.step = state.step + 1
+  return state
+
+fn eval_loss(params: LinearParams, x: tensor[float32], target: tensor[float32]): tensor[float32]:
+  logits = matmul(x, params.w) + params.b
+  return mean(cross_entropy(logits, target))
+
+layer model(): None:
+  x = tensor([[1.0, 0.0], [0.0, 1.0], [0.9, 0.1], [0.1, 0.9]])
+  target = tensor([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.0, 1.0]])
+
+  init_params = LinearParams(
+    w: tensor([[0.1, -0.1], [-0.1, 0.1]]),
+    b: zeros(2)
+  )
+  state = TrainState(opt: Optimizer.Sgd, lr: 0.4, params: init_params)
+
+  loop 0 to 40:
+    state = sgd_step(state, x, target)
+    if state.step == 1 || state.step == 20 || state.step == 40:
+      loss = eval_loss(state.params, x, target)
+      print("step", state.step, "split =", state.split, "loss =", loss)
+
+  eval_state = state
+  eval_state.split = Split.Eval
+  print("final train split =", state.split, "eval split =", eval_state.split)
+  print("final eval loss =", eval_loss(eval_state.params, x, target))

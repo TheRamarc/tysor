@@ -53,7 +53,14 @@ enum class OpId {
   Tensor,
   Zeros,
   Ones,
-  Randn
+  Randn,
+  Len,
+  CharAt,
+  Substr,
+  IntToStr,
+  ListGet,
+  ListAppend,
+  ListPop
 };
 
 /**

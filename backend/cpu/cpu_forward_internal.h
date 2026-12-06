@@ -20,6 +20,7 @@
 namespace cpu_forward_detail {
 
 struct RuntimeStructStorage;
+struct RuntimeListStorage;
 
 struct RuntimeEnum {
   std::string type_name;
@@ -32,16 +33,24 @@ struct RuntimeStruct {
   std::shared_ptr<RuntimeStructStorage> storage;
 };
 
+struct RuntimeList {
+  std::shared_ptr<RuntimeListStorage> storage;
+};
+
 // RuntimeValue includes callable closures because graph lowering represents
 // layer constructors and later application as separate graph operations.
 using RuntimeValue =
     std::variant<std::monostate, std::int64_t, double, bool, std::string,
                  SimpleTensor, LinearClosure, EmbeddingClosure,
-                 ActivationClosure, RuntimeEnum, RuntimeStruct>;
+                 ActivationClosure, RuntimeEnum, RuntimeStruct, RuntimeList>;
 
 struct RuntimeStructStorage {
   std::vector<std::string> field_order;
   std::map<std::string, RuntimeValue> fields;
+};
+
+struct RuntimeListStorage {
+  std::vector<RuntimeValue> elements;
 };
 
 struct RuntimeValueStore {

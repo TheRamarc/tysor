@@ -65,6 +65,17 @@ void print_runtime_value_inline(const RuntimeValue &val) {
       }
     }
     std::cout << ')';
+  } else if (const auto *lst = std::get_if<RuntimeList>(&val)) {
+    std::cout << '[';
+    if (lst->storage) {
+      for (std::size_t i = 0; i < lst->storage->elements.size(); ++i) {
+        if (i > 0) {
+          std::cout << ", ";
+        }
+        print_runtime_value_inline(lst->storage->elements[i]);
+      }
+    }
+    std::cout << ']';
   } else {
     std::cout << "<value>";
   }
@@ -169,6 +180,30 @@ execute_binary(const GraphNode &op, const RuntimeValueStore &values,
     const auto &re = std::get<RuntimeEnum>(rhs);
     const bool eq = le.type_name == re.type_name && le.ordinal == re.ordinal;
     return RuntimeValue{op.binaryOp == FeBinaryOp::Eq ? eq : !eq};
+  }
+
+  if (std::holds_alternative<std::string>(lhs) &&
+      std::holds_alternative<std::string>(rhs)) {
+    const auto &l = std::get<std::string>(lhs);
+    const auto &r = std::get<std::string>(rhs);
+    switch (op.binaryOp) {
+    case FeBinaryOp::Add:
+      return RuntimeValue{l + r};
+    case FeBinaryOp::Eq:
+      return RuntimeValue{l == r};
+    case FeBinaryOp::NotEq:
+      return RuntimeValue{l != r};
+    case FeBinaryOp::Lt:
+      return RuntimeValue{l < r};
+    case FeBinaryOp::Gt:
+      return RuntimeValue{l > r};
+    case FeBinaryOp::LtEq:
+      return RuntimeValue{l <= r};
+    case FeBinaryOp::GtEq:
+      return RuntimeValue{l >= r};
+    default:
+      break;
+    }
   }
 
   TYSOR_ASSIGN_OR_RETURN(double lhs_number, require_number(lhs));

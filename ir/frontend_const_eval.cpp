@@ -168,6 +168,23 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalBinary(TokenType op, cons
     auto lhs_num = [&]() -> std::variant<double, Diagnostic> { return frontend_detail::as_double(lhs, span); };
     auto rhs_num = [&]() -> std::variant<double, Diagnostic> { return frontend_detail::as_double(rhs, span); };
     const bool both_int = std::holds_alternative<std::int64_t>(lhs.value) && std::holds_alternative<std::int64_t>(rhs.value);
+    if (op == TokenType::Plus && std::holds_alternative<std::string>(lhs.value) &&
+        std::holds_alternative<std::string>(rhs.value)) {
+        return FeValue::stringValue(std::get<std::string>(lhs.value) +
+                                    std::get<std::string>(rhs.value));
+    }
+    if (op == TokenType::Lt || op == TokenType::Gt || op == TokenType::LtEq ||
+        op == TokenType::GtEq) {
+        if (std::holds_alternative<std::string>(lhs.value) &&
+            std::holds_alternative<std::string>(rhs.value)) {
+            const auto& l = std::get<std::string>(lhs.value);
+            const auto& r = std::get<std::string>(rhs.value);
+            if (op == TokenType::Lt) return FeValue::boolValue(l < r);
+            if (op == TokenType::Gt) return FeValue::boolValue(l > r);
+            if (op == TokenType::LtEq) return FeValue::boolValue(l <= r);
+            return FeValue::boolValue(l >= r);
+        }
+    }
     if (op == TokenType::Plus || op == TokenType::Minus || op == TokenType::Star || op == TokenType::DoubleSlash) {
         if (both_int) {
             const auto left = std::get<std::int64_t>(lhs.value);
@@ -218,6 +235,9 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalBinary(TokenType op, cons
         }
         if (std::holds_alternative<bool>(lhs.value) && std::holds_alternative<bool>(rhs.value)) {
             return FeValue::boolValue(std::get<bool>(lhs.value) == std::get<bool>(rhs.value));
+        }
+        if (std::holds_alternative<std::string>(lhs.value) && std::holds_alternative<std::string>(rhs.value)) {
+            return FeValue::boolValue(std::get<std::string>(lhs.value) == std::get<std::string>(rhs.value));
         }
         if (std::holds_alternative<FeEnumValue>(lhs.value) && std::holds_alternative<FeEnumValue>(rhs.value)) {
             const auto& l = std::get<FeEnumValue>(lhs.value);

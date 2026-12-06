@@ -177,10 +177,28 @@ SemanticAnalyzer::visitCall(const Expr &expr, const std::string &callee,
     TYSOR_RETURN_IF_ERROR(
         validateSignatureArity(function->second, args.size(), span));
     std::vector<Type> argTypes;
+    const auto op_id = lookupOpId(callee);
     for (std::size_t index = 0; index < args.size(); ++index) {
       TYSOR_ASSIGN_OR_RETURN(Type actual,
                              analyzeExpr(*args[index].value, program));
       argTypes.push_back(actual);
+      if (op_id == OpId::Len && index == 0) {
+        if (!(actual.base == TypeBase::Str || actual.base == TypeBase::List ||
+              actual.base == TypeBase::Unknown)) {
+          return error(span, "Argument 1 to 'len' must have type str or list, got " +
+                                 typeToString(actual));
+        }
+        continue;
+      }
+      if (op_id == OpId::ListAppend && index == 1 &&
+          argTypes[0].base == TypeBase::List && !argTypes[0].elements.empty()) {
+        if (!isCompatible(argTypes[0].elements[0], actual)) {
+          return error(span, "Argument 2 to 'list_append' has incompatible type. Expected " +
+                                 typeToString(argTypes[0].elements[0]) +
+                                 ", got " + typeToString(actual));
+        }
+        continue;
+      }
       if (index < function->second.argTypes.size() &&
           !isCompatible(function->second.argTypes[index], actual)) {
         return error(span, "Argument " + std::to_string(index + 1) + " to '" +
@@ -403,6 +421,10 @@ SemanticAnalyzer::visitBinary(const Expr &expr, const Expr &lhs, const Expr &rhs
         rhs_type.base == TypeBase::Unknown) {
       return Type::unknown();
     }
+    if (op == TokenType::Plus && lhs_type.base == TypeBase::Str &&
+        rhs_type.base == TypeBase::Str) {
+      return Type::strType();
+    }
     if (lhs_type.base == TypeBase::Float || rhs_type.base == TypeBase::Float) {
       return semantic_detail::merge_scalar_float_types(lhs_type, rhs_type);
     }
@@ -419,6 +441,9 @@ SemanticAnalyzer::visitBinary(const Expr &expr, const Expr &lhs, const Expr &rhs
   }
   if (op == TokenType::Lt || op == TokenType::Gt || op == TokenType::LtEq ||
       op == TokenType::GtEq) {
+    if (lhs_type.base == TypeBase::Str && rhs_type.base == TypeBase::Str) {
+      return Type::boolType();
+    }
     if (!((lhs_type.base == TypeBase::Int || lhs_type.base == TypeBase::Float ||
            lhs_type.base == TypeBase::Unknown) &&
           (rhs_type.base == TypeBase::Int || rhs_type.base == TypeBase::Float ||

@@ -224,6 +224,30 @@ private:
       }
       return true;
     }
+    if (std::holds_alternative<RuntimeList>(lhs) &&
+        std::holds_alternative<RuntimeList>(rhs)) {
+      const auto &ll = std::get<RuntimeList>(lhs);
+      const auto &rl = std::get<RuntimeList>(rhs);
+      if (ll.storage == rl.storage) {
+        return true;
+      }
+      if (!ll.storage || !rl.storage) {
+        return !ll.storage && !rl.storage;
+      }
+      if (ll.storage->elements.size() != rl.storage->elements.size()) {
+        return false;
+      }
+      for (std::size_t i = 0; i < ll.storage->elements.size(); ++i) {
+        TYSOR_ASSIGN_OR_RETURN(
+            bool eq,
+            runtime_values_equal(ll.storage->elements[i],
+                                 rl.storage->elements[i]));
+        if (!eq) {
+          return false;
+        }
+      }
+      return true;
+    }
     if (std::holds_alternative<SimpleTensor>(lhs) &&
         std::holds_alternative<SimpleTensor>(rhs)) {
       const auto &lt = std::get<SimpleTensor>(lhs);
@@ -294,9 +318,6 @@ private:
                                       std::optional<RuntimeValue> &ret) {
     if (const auto *decl = std::get_if<FeVarDeclStmt>(&stmt.kind)) {
       if (decl->hasValue && decl->value) {
-        if (std::holds_alternative<FeListExpr>(decl->value->kind)) {
-          return std::nullopt;
-        }
         TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(decl->value));
         bind_var(decl->name, std::move(val));
       } else {
@@ -305,9 +326,6 @@ private:
       return std::nullopt;
     }
     if (const auto *assign = std::get_if<FeAssignStmt>(&stmt.kind)) {
-      if (std::holds_alternative<FeListExpr>(assign->value->kind)) {
-        return std::nullopt;
-      }
       TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(assign->value));
       assign_var(assign->name, std::move(val));
       return std::nullopt;
@@ -323,9 +341,6 @@ private:
                                   std::move(val));
     }
     if (const auto *expr_stmt = std::get_if<FeExprStmt>(&stmt.kind)) {
-      if (std::holds_alternative<FeListExpr>(expr_stmt->value->kind)) {
-        return std::nullopt;
-      }
       TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(expr_stmt->value));
       (void)val;
       return std::nullopt;
@@ -495,6 +510,16 @@ private:
       }
       return it->second;
     }
+    if (const auto *list = std::get_if<FeListExpr>(&expr->kind)) {
+      RuntimeList out;
+      out.storage = std::make_shared<RuntimeListStorage>();
+      out.storage->elements.reserve(list->elements.size());
+      for (const auto &element : list->elements) {
+        TYSOR_ASSIGN_OR_RETURN(RuntimeValue item, eval_expr(element));
+        out.storage->elements.push_back(std::move(item));
+      }
+      return RuntimeValue{std::move(out)};
+    }
     return runtime_error("Unsupported expression in runtime interpreter");
   }
 
@@ -536,6 +561,26 @@ private:
     if (binary.op == FeBinaryOp::Eq || binary.op == FeBinaryOp::NotEq) {
       TYSOR_ASSIGN_OR_RETURN(bool equal, runtime_values_equal(lhs, rhs));
       return RuntimeValue{binary.op == FeBinaryOp::Eq ? equal : !equal};
+    }
+
+    if (std::holds_alternative<std::string>(lhs) &&
+        std::holds_alternative<std::string>(rhs)) {
+      const auto &l = std::get<std::string>(lhs);
+      const auto &r = std::get<std::string>(rhs);
+      switch (binary.op) {
+      case FeBinaryOp::Add:
+        return RuntimeValue{l + r};
+      case FeBinaryOp::Lt:
+        return RuntimeValue{l < r};
+      case FeBinaryOp::Gt:
+        return RuntimeValue{l > r};
+      case FeBinaryOp::LtEq:
+        return RuntimeValue{l <= r};
+      case FeBinaryOp::GtEq:
+        return RuntimeValue{l >= r};
+      default:
+        return runtime_error("Unsupported binary operator for strings");
+      }
     }
 
     if (std::holds_alternative<std::int64_t>(lhs) &&
@@ -672,6 +717,82 @@ private:
         return invoke_callable(*callee, evaluated_args);
       }
       return runtime_error("Undefined runtime callable '" + call.callee + "'");
+    }
+
+    if (*op_id == OpId::Len) {
+      if (const auto *s = std::get_if<std::string>(&evaluated_args[0])) {
+        return RuntimeValue{static_cast<std::int64_t>(s->size())};
+      }
+      if (const auto *lst = std::get_if<RuntimeList>(&evaluated_args[0])) {
+        return RuntimeValue{static_cast<std::int64_t>(
+            lst->storage ? lst->storage->elements.size() : 0)};
+      }
+      return runtime_error("len() expects a str or list argument");
+    }
+    if (*op_id == OpId::CharAt) {
+      const auto *s = std::get_if<std::string>(&evaluated_args[0]);
+      if (s == nullptr) {
+        return runtime_error("char_at() expects a str first argument");
+      }
+      TYSOR_ASSIGN_OR_RETURN(std::int64_t idx, require_int(evaluated_args[1]));
+      if (idx < 0 || static_cast<std::size_t>(idx) >= s->size()) {
+        return runtime_error("char_at() index out of bounds");
+      }
+      return RuntimeValue{std::string(1, (*s)[static_cast<std::size_t>(idx)])};
+    }
+    if (*op_id == OpId::Substr) {
+      const auto *s = std::get_if<std::string>(&evaluated_args[0]);
+      if (s == nullptr) {
+        return runtime_error("substr() expects a str first argument");
+      }
+      TYSOR_ASSIGN_OR_RETURN(std::int64_t start,
+                             require_int(evaluated_args[1]));
+      TYSOR_ASSIGN_OR_RETURN(std::int64_t count,
+                             require_int(evaluated_args[2]));
+      if (start < 0 || count < 0 ||
+          static_cast<std::size_t>(start) > s->size()) {
+        return runtime_error("substr() range out of bounds");
+      }
+      return RuntimeValue{s->substr(static_cast<std::size_t>(start),
+                                    static_cast<std::size_t>(count))};
+    }
+    if (*op_id == OpId::IntToStr) {
+      TYSOR_ASSIGN_OR_RETURN(std::int64_t n, require_int(evaluated_args[0]));
+      return RuntimeValue{std::to_string(n)};
+    }
+    if (*op_id == OpId::ListGet) {
+      const auto *lst = std::get_if<RuntimeList>(&evaluated_args[0]);
+      if (lst == nullptr || !lst->storage) {
+        return runtime_error("list_get() expects a list first argument");
+      }
+      TYSOR_ASSIGN_OR_RETURN(std::int64_t idx, require_int(evaluated_args[1]));
+      if (idx < 0 ||
+          static_cast<std::size_t>(idx) >= lst->storage->elements.size()) {
+        return runtime_error("list_get() index out of bounds");
+      }
+      return lst->storage->elements[static_cast<std::size_t>(idx)];
+    }
+    if (*op_id == OpId::ListAppend) {
+      auto *lst = std::get_if<RuntimeList>(&evaluated_args[0]);
+      if (lst == nullptr || !lst->storage) {
+        return runtime_error("list_append() expects a list first argument");
+      }
+      if (lst->storage.use_count() > 1) {
+        lst->storage = std::make_shared<RuntimeListStorage>(*lst->storage);
+      }
+      lst->storage->elements.push_back(std::move(evaluated_args[1]));
+      return RuntimeValue{std::move(*lst)};
+    }
+    if (*op_id == OpId::ListPop) {
+      auto *lst = std::get_if<RuntimeList>(&evaluated_args[0]);
+      if (lst == nullptr || !lst->storage || lst->storage->elements.empty()) {
+        return runtime_error("list_pop() expects a non-empty list");
+      }
+      if (lst->storage.use_count() > 1) {
+        lst->storage = std::make_shared<RuntimeListStorage>(*lst->storage);
+      }
+      lst->storage->elements.pop_back();
+      return RuntimeValue{std::move(*lst)};
     }
 
     RuntimeValueStore store(evaluated_args.size());

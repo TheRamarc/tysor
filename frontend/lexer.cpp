@@ -369,6 +369,23 @@ TokenizeResult tokenizeWithDiagnostic(std::string_view source) {
                 if (source[index] == '\n') {
                     return lexer_error("Unterminated string literal", line, column);
                 }
+                if (source[index] == '\\') {
+                    if (index + 1 >= source.size() || source[index + 1] == '\n') {
+                        return lexer_error("Unterminated escape sequence in string literal", line, column);
+                    }
+                    const char esc = source[index + 1];
+                    switch (esc) {
+                        case 'n': text.push_back('\n'); break;
+                        case 't': text.push_back('\t'); break;
+                        case 'r': text.push_back('\r'); break;
+                        case '\\': text.push_back('\\'); break;
+                        case '"': text.push_back('"'); break;
+                        default: text.push_back(esc); break;
+                    }
+                    index += 2;
+                    column += 2;
+                    continue;
+                }
                 text.push_back(source[index]);
                 index += 1;
                 column += 1;

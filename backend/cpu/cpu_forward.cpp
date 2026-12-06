@@ -140,6 +140,19 @@ to_graph_value(const RuntimeValue &value) {
     }
     return GraphRuntimeValue{std::move(out)};
   }
+  if (const auto *item = std::get_if<RuntimeList>(&value)) {
+    GraphRuntimeList out;
+    out.storage = std::make_shared<GraphRuntimeListStorage>();
+    if (item->storage) {
+      out.storage->elements.reserve(item->storage->elements.size());
+      for (const auto &elem : item->storage->elements) {
+        TYSOR_ASSIGN_OR_RETURN(GraphRuntimeValue converted,
+                               to_graph_value(elem));
+        out.storage->elements.push_back(std::move(converted));
+      }
+    }
+    return GraphRuntimeValue{std::move(out)};
+  }
   return runtime_error(
       "Runtime interpreter cannot materialize callable values");
 }
@@ -615,6 +628,17 @@ static void print_graph_value_inline(const GraphRuntimeValue &value,
       }
     }
     os << ')';
+  } else if (const auto *lst = std::get_if<GraphRuntimeList>(&value)) {
+    os << '[';
+    if (lst->storage) {
+      for (std::size_t i = 0; i < lst->storage->elements.size(); ++i) {
+        if (i > 0) {
+          os << ", ";
+        }
+        print_graph_value_inline(lst->storage->elements[i], os);
+      }
+    }
+    os << ']';
   }
 }
 
@@ -637,6 +661,10 @@ void print_graph_runtime_value(const GraphRuntimeValue &value) {
   } else if (const auto *item = std::get_if<GraphRuntimeEnum>(&value)) {
     std::cout << "value=" << item->type_name << '.' << item->variant_name << '\n';
   } else if (const auto *item = std::get_if<GraphRuntimeStruct>(&value)) {
+    std::cout << "value=";
+    print_graph_value_inline(*item, std::cout);
+    std::cout << '\n';
+  } else if (const auto *item = std::get_if<GraphRuntimeList>(&value)) {
     std::cout << "value=";
     print_graph_value_inline(*item, std::cout);
     std::cout << '\n';

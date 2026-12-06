@@ -175,6 +175,31 @@ std::vector<OpDefinition> make_ops() {
       op(OpId::Print, OpCategory::Utility,
          signature("print", Type::noneType(), {}, 0, 8), true, false, false,
          false, false, true),
+      op(OpId::Len, OpCategory::Utility,
+         signature("len", Type::int32(), {Type::unknown()}, 1, 1), false, false,
+         false, false, false, false),
+      op(OpId::CharAt, OpCategory::Utility,
+         signature("char_at", Type::strType(), {Type::strType(), Type::intType()},
+                   2, 2),
+         false, false, false, false, false, false),
+      op(OpId::Substr, OpCategory::Utility,
+         signature("substr", Type::strType(),
+                   {Type::strType(), Type::intType(), Type::intType()}, 3, 3),
+         false, false, false, false, false, false),
+      op(OpId::IntToStr, OpCategory::Utility,
+         signature("int_to_str", Type::strType(), {Type::intType()}, 1, 1),
+         false, false, false, false, false, false),
+      op(OpId::ListGet, OpCategory::Utility,
+         signature("list_get", Type::unknown(),
+                   {Type::list({}), Type::intType()}, 2, 2),
+         false, false, false, false, false, false),
+      op(OpId::ListAppend, OpCategory::Utility,
+         signature("list_append", Type::list({}),
+                   {Type::list({}), Type::unknown()}, 2, 2),
+         false, false, false, false, false, false),
+      op(OpId::ListPop, OpCategory::Utility,
+         signature("list_pop", Type::list({}), {Type::list({})}, 1, 1), false,
+         false, false, false, false, false),
   };
 }
 
@@ -236,6 +261,22 @@ Type OpRegistry::inferResultType(OpId id, const Type &declared_type,
   }
   if (id == OpId::Tensor) {
     return declared_type;
+  }
+  if (id == OpId::ListGet && !argTypes.empty() &&
+      argTypes[0].base == TypeBase::List && !argTypes[0].elements.empty()) {
+    return argTypes[0].elements[0];
+  }
+  if (id == OpId::ListAppend && !argTypes.empty()) {
+    if (argTypes[0].base == TypeBase::List && !argTypes[0].elements.empty()) {
+      return argTypes[0];
+    }
+    if (argTypes.size() > 1) {
+      return Type::list({argTypes[1]});
+    }
+    return declared_type;
+  }
+  if (id == OpId::ListPop && !argTypes.empty()) {
+    return argTypes[0];
   }
 
   if (declared_type.base != TypeBase::Tensor || argTypes.empty() ||
@@ -351,6 +392,20 @@ const char *opIdName(OpId id) {
     return "RepeatKv";
   case OpId::Print:
     return "Print";
+  case OpId::Len:
+    return "Len";
+  case OpId::CharAt:
+    return "CharAt";
+  case OpId::Substr:
+    return "Substr";
+  case OpId::IntToStr:
+    return "IntToStr";
+  case OpId::ListGet:
+    return "ListGet";
+  case OpId::ListAppend:
+    return "ListAppend";
+  case OpId::ListPop:
+    return "ListPop";
   }
   return "Unknown";
 }

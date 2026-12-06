@@ -1,0 +1,575 @@
+# Experimental Tysor Lexer written in Tysor itself!
+# Demonstrates structs, enums, lists, string indexing/slicing, loops, and control flow
+# to implement a complete indentation-aware Tysor tokenizer.
+# Run: ./build/tysor examples/16_tysor_lexer.ty
+
+enum TokKind:
+  KwReturn
+  KwInt
+  KwFloat
+  KwStr
+  KwBool
+  KwTensor
+  KwTuple
+  KwList
+  KwTrue
+  KwFalse
+  KwCallable
+  KwLayer
+  KwFn
+  KwConfig
+  KwStruct
+  KwEnum
+  KwIf
+  KwElif
+  KwElse
+  KwLoop
+  KwTo
+  KwBreak
+  IntLit
+  FloatLit
+  StringLit
+  Ident
+  Plus
+  Minus
+  Star
+  Slash
+  DoubleSlash
+  EqEq
+  Neq
+  Lt
+  Gt
+  LtEq
+  GtEq
+  Amp
+  AmpAmp
+  PipePipe
+  Bang
+  Eq
+  Semi
+  Colon
+  Comma
+  Dot
+  DotDot
+  Pipe
+  Arrow
+  StarEq
+  OpenParen
+  CloseParen
+  OpenBracket
+  CloseBracket
+  Indent
+  Dedent
+  Newline
+  Eof
+
+struct LexToken:
+  kind: TokKind
+  lexeme: str
+  has_value: bool
+  line: int32
+  col: int32
+
+struct LexResult:
+  ok: bool
+  error_msg: str
+  error_line: int32
+  error_col: int32
+  tokens: [LexToken]
+
+fn is_digit(ch: str): bool:
+  return ch >= "0" && ch <= "9"
+
+fn is_alpha(ch: str): bool:
+  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")
+
+fn is_ident_start(ch: str): bool:
+  return is_alpha(ch)
+
+fn is_ident_continue(ch: str): bool:
+  return is_alpha(ch) || is_digit(ch) || ch == "_"
+
+fn is_space_char(ch: str): bool:
+  return ch == " " || ch == "\t" || ch == "\r"
+
+fn lookup_keyword(text: str): TokKind:
+  if text == "return":
+    return TokKind.KwReturn
+  elif text == "int":
+    return TokKind.KwInt
+  elif text == "float":
+    return TokKind.KwFloat
+  elif text == "str":
+    return TokKind.KwStr
+  elif text == "bool":
+    return TokKind.KwBool
+  elif text == "tensor":
+    return TokKind.KwTensor
+  elif text == "tuple":
+    return TokKind.KwTuple
+  elif text == "list":
+    return TokKind.KwList
+  elif text == "true":
+    return TokKind.KwTrue
+  elif text == "false":
+    return TokKind.KwFalse
+  elif text == "callable":
+    return TokKind.KwCallable
+  elif text == "layer":
+    return TokKind.KwLayer
+  elif text == "fn":
+    return TokKind.KwFn
+  elif text == "config":
+    return TokKind.KwConfig
+  elif text == "struct":
+    return TokKind.KwStruct
+  elif text == "enum":
+    return TokKind.KwEnum
+  elif text == "if":
+    return TokKind.KwIf
+  elif text == "elif":
+    return TokKind.KwElif
+  elif text == "else":
+    return TokKind.KwElse
+  elif text == "loop":
+    return TokKind.KwLoop
+  elif text == "to":
+    return TokKind.KwTo
+  elif text == "break":
+    return TokKind.KwBreak
+  return TokKind.Ident
+
+fn token_kind_name(kind: TokKind): str:
+  if kind == TokKind.KwReturn:
+    return "RETURN"
+  elif kind == TokKind.KwInt:
+    return "INT"
+  elif kind == TokKind.KwFloat:
+    return "FLOAT"
+  elif kind == TokKind.KwStr:
+    return "STR"
+  elif kind == TokKind.KwBool:
+    return "BOOL"
+  elif kind == TokKind.KwTensor:
+    return "TENSOR"
+  elif kind == TokKind.KwTuple:
+    return "TUPLE"
+  elif kind == TokKind.KwList:
+    return "LIST"
+  elif kind == TokKind.KwTrue:
+    return "TRUE"
+  elif kind == TokKind.KwFalse:
+    return "FALSE"
+  elif kind == TokKind.KwCallable:
+    return "CALLABLE"
+  elif kind == TokKind.KwLayer:
+    return "LAYER"
+  elif kind == TokKind.KwFn:
+    return "FN"
+  elif kind == TokKind.KwConfig:
+    return "CONFIG"
+  elif kind == TokKind.KwStruct:
+    return "STRUCT"
+  elif kind == TokKind.KwEnum:
+    return "ENUM"
+  elif kind == TokKind.KwIf:
+    return "IF"
+  elif kind == TokKind.KwElif:
+    return "ELIF"
+  elif kind == TokKind.KwElse:
+    return "ELSE"
+  elif kind == TokKind.KwLoop:
+    return "LOOP"
+  elif kind == TokKind.KwTo:
+    return "TO"
+  elif kind == TokKind.KwBreak:
+    return "BREAK"
+  elif kind == TokKind.IntLit:
+    return "INT_LIT"
+  elif kind == TokKind.FloatLit:
+    return "FLOAT_LIT"
+  elif kind == TokKind.StringLit:
+    return "STRING_LIT"
+  elif kind == TokKind.Ident:
+    return "IDENT"
+  elif kind == TokKind.Plus:
+    return "PLUS"
+  elif kind == TokKind.Minus:
+    return "MINUS"
+  elif kind == TokKind.Star:
+    return "STAR"
+  elif kind == TokKind.Slash:
+    return "SLASH"
+  elif kind == TokKind.DoubleSlash:
+    return "DOUBLE_SLASH"
+  elif kind == TokKind.EqEq:
+    return "EQ_EQ"
+  elif kind == TokKind.Neq:
+    return "NEQ"
+  elif kind == TokKind.Lt:
+    return "LT"
+  elif kind == TokKind.Gt:
+    return "GT"
+  elif kind == TokKind.LtEq:
+    return "LT_EQ"
+  elif kind == TokKind.GtEq:
+    return "GT_EQ"
+  elif kind == TokKind.Amp:
+    return "AMP"
+  elif kind == TokKind.AmpAmp:
+    return "AMP_AMP"
+  elif kind == TokKind.PipePipe:
+    return "PIPE_PIPE"
+  elif kind == TokKind.Bang:
+    return "BANG"
+  elif kind == TokKind.Eq:
+    return "EQUALS"
+  elif kind == TokKind.Semi:
+    return "SEMI"
+  elif kind == TokKind.Colon:
+    return "COLON"
+  elif kind == TokKind.Comma:
+    return "COMMA"
+  elif kind == TokKind.Dot:
+    return "DOT"
+  elif kind == TokKind.DotDot:
+    return "DOT_DOT"
+  elif kind == TokKind.Pipe:
+    return "PIPE"
+  elif kind == TokKind.Arrow:
+    return "ARROW"
+  elif kind == TokKind.StarEq:
+    return "STAR_EQ"
+  elif kind == TokKind.OpenParen:
+    return "OPEN_PAREN"
+  elif kind == TokKind.CloseParen:
+    return "CLOSE_PAREN"
+  elif kind == TokKind.OpenBracket:
+    return "OPEN_BRACKET"
+  elif kind == TokKind.CloseBracket:
+    return "CLOSE_BRACKET"
+  elif kind == TokKind.Indent:
+    return "INDENT"
+  elif kind == TokKind.Dedent:
+    return "DEDENT"
+  elif kind == TokKind.Newline:
+    return "NEWLINE"
+  return "EOF"
+
+fn format_token(tok: LexToken): str:
+  base = token_kind_name(tok.kind)
+  if tok.has_value:
+    base = base + "(" + tok.lexeme + ")"
+  return base + " (" + int_to_str(tok.line) + ":" + int_to_str(tok.col) + ")"
+
+fn make_error(msg: str, line: int32, col: int32): LexResult:
+  empty: [LexToken] = []
+  return LexResult(ok: false, error_msg: msg, error_line: line, error_col: col, tokens: empty)
+
+fn make_tok(kind: TokKind, lexeme: str, has_value: bool, line: int32, col: int32): LexToken:
+  return LexToken(kind: kind, lexeme: lexeme, has_value: has_value, line: line, col: col)
+
+fn tokenize_tysor(source: str): LexResult:
+  tokens: [LexToken] = []
+  n = len(source)
+  line = 1
+  column = 1
+  indent_stack: [int32] = [0]
+  start_of_line = true
+  paren_level = 0
+  index = 0
+
+  loop index < n:
+    if start_of_line:
+      current_indent = 0
+      loop index < n && (char_at(source, index) == " " || char_at(source, index) == "\t"):
+        if char_at(source, index) == " ":
+          current_indent = current_indent + 1
+        else:
+          current_indent = (current_indent // 8 + 1) * 8
+        index = index + 1
+
+      if index < n && char_at(source, index) != "\n" && char_at(source, index) != "#":
+        is_continuation = char_at(source, index) == "-" && index + 1 < n && char_at(source, index + 1) == ">"
+        if paren_level == 0 && !is_continuation:
+          top = list_get(indent_stack, len(indent_stack) - 1)
+          if current_indent > top:
+            indent_stack = list_append(indent_stack, current_indent)
+            tokens = list_append(tokens, make_tok(TokKind.Indent, "", false, line, current_indent + 1))
+          else:
+            loop len(indent_stack) > 1 && current_indent < list_get(indent_stack, len(indent_stack) - 1):
+              indent_stack = list_pop(indent_stack)
+              tokens = list_append(tokens, make_tok(TokKind.Dedent, "", false, line, current_indent + 1))
+            if current_indent != list_get(indent_stack, len(indent_stack) - 1):
+              return make_error("Indentation error", line, current_indent + 1)
+
+      column = current_indent + 1
+      start_of_line = false
+
+    if index < n:
+      ch = char_at(source, index)
+      start_col = column
+
+      if is_ident_start(ch):
+        start_idx = index
+        loop index + 1 < n && is_ident_continue(char_at(source, index + 1)):
+          index = index + 1
+          column = column + 1
+        text = substr(source, start_idx, index - start_idx + 1)
+        kw = lookup_keyword(text)
+        has_val = kw == TokKind.Ident
+        tokens = list_append(tokens, make_tok(kw, text, has_val, line, start_col))
+        index = index + 1
+        column = column + 1
+
+      elif ch == "\"":
+        str_val = ""
+        index = index + 1
+        column = column + 1
+        closed = false
+        loop index < n:
+          cur = char_at(source, index)
+          if cur == "\"":
+            closed = true
+            break
+          elif cur == "\n":
+            return make_error("Unterminated string literal", line, column)
+          elif cur == "\\":
+            if index + 1 >= n || char_at(source, index + 1) == "\n":
+              return make_error("Unterminated escape sequence in string literal", line, column)
+            esc = char_at(source, index + 1)
+            if esc == "n":
+              str_val = str_val + "\n"
+            elif esc == "t":
+              str_val = str_val + "\t"
+            elif esc == "r":
+              str_val = str_val + "\r"
+            elif esc == "\\":
+              str_val = str_val + "\\"
+            elif esc == "\"":
+              str_val = str_val + "\""
+            else:
+              str_val = str_val + esc
+            index = index + 2
+            column = column + 2
+          else:
+            str_val = str_val + cur
+            index = index + 1
+            column = column + 1
+        if !closed:
+          return make_error("Unterminated string literal", line, column)
+        tokens = list_append(tokens, make_tok(TokKind.StringLit, str_val, true, line, start_col))
+        index = index + 1
+        column = column + 1
+
+      elif is_digit(ch):
+        start_idx = index
+        loop index + 1 < n && is_digit(char_at(source, index + 1)):
+          index = index + 1
+          column = column + 1
+
+        is_float = false
+        if index + 1 < n && char_at(source, index + 1) == ".":
+          is_float = true
+          index = index + 1
+          column = column + 1
+          loop index + 1 < n && is_digit(char_at(source, index + 1)):
+            index = index + 1
+            column = column + 1
+
+        if index + 1 < n && (char_at(source, index + 1) == "e" || char_at(source, index + 1) == "E"):
+          is_float = true
+          index = index + 1
+          column = column + 1
+          if index + 1 < n && (char_at(source, index + 1) == "+" || char_at(source, index + 1) == "-"):
+            index = index + 1
+            column = column + 1
+          loop index + 1 < n && is_digit(char_at(source, index + 1)):
+            index = index + 1
+            column = column + 1
+
+        num_text = substr(source, start_idx, index - start_idx + 1)
+        num_kind = TokKind.FloatLit if is_float else TokKind.IntLit
+        tokens = list_append(tokens, make_tok(num_kind, num_text, true, line, start_col))
+        index = index + 1
+        column = column + 1
+
+      elif ch == ";":
+        tokens = list_append(tokens, make_tok(TokKind.Semi, "", false, line, column))
+        index = index + 1
+        column = column + 1
+      elif ch == ":":
+        tokens = list_append(tokens, make_tok(TokKind.Colon, "", false, line, column))
+        index = index + 1
+        column = column + 1
+      elif ch == ",":
+        tokens = list_append(tokens, make_tok(TokKind.Comma, "", false, line, column))
+        index = index + 1
+        column = column + 1
+      elif ch == "+":
+        tokens = list_append(tokens, make_tok(TokKind.Plus, "", false, line, column))
+        index = index + 1
+        column = column + 1
+      elif ch == "(":
+        paren_level = paren_level + 1
+        tokens = list_append(tokens, make_tok(TokKind.OpenParen, "", false, line, column))
+        index = index + 1
+        column = column + 1
+      elif ch == ")":
+        if paren_level > 0:
+          paren_level = paren_level - 1
+        tokens = list_append(tokens, make_tok(TokKind.CloseParen, "", false, line, column))
+        index = index + 1
+        column = column + 1
+      elif ch == "[":
+        paren_level = paren_level + 1
+        tokens = list_append(tokens, make_tok(TokKind.OpenBracket, "", false, line, column))
+        index = index + 1
+        column = column + 1
+      elif ch == "]":
+        if paren_level > 0:
+          paren_level = paren_level - 1
+        tokens = list_append(tokens, make_tok(TokKind.CloseBracket, "", false, line, column))
+        index = index + 1
+        column = column + 1
+      elif ch == ".":
+        if index + 1 < n && char_at(source, index + 1) == ".":
+          tokens = list_append(tokens, make_tok(TokKind.DotDot, "", false, line, column))
+          index = index + 2
+          column = column + 2
+        else:
+          tokens = list_append(tokens, make_tok(TokKind.Dot, "", false, line, column))
+          index = index + 1
+          column = column + 1
+      elif ch == "=":
+        if index + 1 < n && char_at(source, index + 1) == "=":
+          tokens = list_append(tokens, make_tok(TokKind.EqEq, "", false, line, column))
+          index = index + 2
+          column = column + 2
+        else:
+          tokens = list_append(tokens, make_tok(TokKind.Eq, "", false, line, column))
+          index = index + 1
+          column = column + 1
+      elif ch == "!":
+        if index + 1 < n && char_at(source, index + 1) == "=":
+          tokens = list_append(tokens, make_tok(TokKind.Neq, "", false, line, column))
+          index = index + 2
+          column = column + 2
+        else:
+          tokens = list_append(tokens, make_tok(TokKind.Bang, "", false, line, column))
+          index = index + 1
+          column = column + 1
+      elif ch == "&":
+        if index + 1 < n && char_at(source, index + 1) == "&":
+          tokens = list_append(tokens, make_tok(TokKind.AmpAmp, "", false, line, column))
+          index = index + 2
+          column = column + 2
+        else:
+          tokens = list_append(tokens, make_tok(TokKind.Amp, "", false, line, column))
+          index = index + 1
+          column = column + 1
+      elif ch == "|":
+        if index + 1 < n && char_at(source, index + 1) == "|":
+          tokens = list_append(tokens, make_tok(TokKind.PipePipe, "", false, line, column))
+          index = index + 2
+          column = column + 2
+        else:
+          tokens = list_append(tokens, make_tok(TokKind.Pipe, "", false, line, column))
+          index = index + 1
+          column = column + 1
+      elif ch == "<":
+        if index + 1 < n && char_at(source, index + 1) == "=":
+          tokens = list_append(tokens, make_tok(TokKind.LtEq, "", false, line, column))
+          index = index + 2
+          column = column + 2
+        else:
+          tokens = list_append(tokens, make_tok(TokKind.Lt, "", false, line, column))
+          index = index + 1
+          column = column + 1
+      elif ch == ">":
+        if index + 1 < n && char_at(source, index + 1) == "=":
+          tokens = list_append(tokens, make_tok(TokKind.GtEq, "", false, line, column))
+          index = index + 2
+          column = column + 2
+        else:
+          tokens = list_append(tokens, make_tok(TokKind.Gt, "", false, line, column))
+          index = index + 1
+          column = column + 1
+      elif ch == "-":
+        if index + 1 < n && char_at(source, index + 1) == ">":
+          tokens = list_append(tokens, make_tok(TokKind.Arrow, "", false, line, column))
+          index = index + 2
+          column = column + 2
+        else:
+          tokens = list_append(tokens, make_tok(TokKind.Minus, "", false, line, column))
+          index = index + 1
+          column = column + 1
+      elif ch == "*":
+        if index + 1 < n && char_at(source, index + 1) == "=":
+          tokens = list_append(tokens, make_tok(TokKind.StarEq, "", false, line, column))
+          index = index + 2
+          column = column + 2
+        else:
+          tokens = list_append(tokens, make_tok(TokKind.Star, "", false, line, column))
+          index = index + 1
+          column = column + 1
+      elif ch == "/":
+        if index + 1 < n && char_at(source, index + 1) == "/":
+          tokens = list_append(tokens, make_tok(TokKind.DoubleSlash, "", false, line, column))
+          index = index + 2
+          column = column + 2
+        else:
+          tokens = list_append(tokens, make_tok(TokKind.Slash, "", false, line, column))
+          index = index + 1
+          column = column + 1
+      elif ch == "#":
+        loop index < n && char_at(source, index) != "\n":
+          index = index + 1
+          column = column + 1
+      elif ch == "\n":
+        if paren_level == 0:
+          next_pos = index + 1
+          loop next_pos < n && (char_at(source, next_pos) == " " || char_at(source, next_pos) == "\t"):
+            next_pos = next_pos + 1
+          next_is_cont = next_pos + 1 < n && char_at(source, next_pos) == "-" && char_at(source, next_pos + 1) == ">"
+          if !next_is_cont:
+            tokens = list_append(tokens, make_tok(TokKind.Newline, "", false, line, column))
+        line = line + 1
+        column = 1
+        start_of_line = true
+        index = index + 1
+      elif is_space_char(ch):
+        column = column + 1
+        index = index + 1
+      else:
+        return make_error("Unknown character '" + ch + "'", line, column)
+
+  loop len(indent_stack) > 1:
+    indent_stack = list_pop(indent_stack)
+    tokens = list_append(tokens, make_tok(TokKind.Dedent, "", false, line, column))
+  tokens = list_append(tokens, make_tok(TokKind.Eof, "", false, line, column))
+  return LexResult(ok: true, error_msg: "", error_line: 0, error_col: 0, tokens: tokens)
+
+layer model(): None:
+  sample = "# sample program\nenum Mode:\n  Train\n\nstruct Point:\n  x: float64\n\nlayer entry(x: tensor[float32]): tensor[float32]:\n  lr = 1e-4\n  y = x -> relu()\n        -> scale(0.5)\n  if lr <= 1.0 && true:\n    print(\"ok\", y)\n  return y\n"
+
+  res = tokenize_tysor(sample)
+  if !res.ok:
+    print("LEXER FAILED:", res.error_msg, "at", res.error_line, res.error_col)
+    return
+
+  count = len(res.tokens)
+  print("Tokenized sample into", count, "tokens:")
+  loop i = 0 to count:
+    tok = list_get(res.tokens, i)
+    print(" ", format_token(tok))
+
+  # Verify error cases too
+  bad_str = tokenize_tysor("x = \"unterminated\n")
+  print("bad_str ok?", bad_str.ok, "msg:", bad_str.error_msg, "at", bad_str.error_line, bad_str.error_col)
+
+  bad_indent = tokenize_tysor("layer f():\n    x = 1\n  y = 2\n")
+  print("bad_indent ok?", bad_indent.ok, "msg:", bad_indent.error_msg, "at", bad_indent.error_line, bad_indent.error_col)
+
+  bad_char = tokenize_tysor("x = @\n")
+  print("bad_char ok?", bad_char.ok, "msg:", bad_char.error_msg, "at", bad_char.error_line, bad_char.error_col)
