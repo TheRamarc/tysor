@@ -258,6 +258,12 @@ metal_executor_smoke = executable(
   link_with: [metal_lib, cpu_forward_lib, frontend_lib],
 )
 
+e2e_cli_examples = executable(
+  'cpptysor_e2e_cli_examples',
+  files('tests/e2e_cli_examples.cpp'),
+  cpp_args: cpp_args,
+)
+
 test('lexer_smoke', lexer_smoke)
 test('cli_smoke', cli_smoke)
 test('parser_smoke', parser_smoke)
@@ -270,3 +276,12 @@ test('graph_executor_smoke', graph_executor_smoke)
 test('backward_smoke', backward_smoke)
 test('train_smoke', train_smoke)
 test('metal_executor_smoke', metal_executor_smoke)
+test(
+  'e2e_cli_examples',
+  e2e_cli_examples,
+  args: [
+    tysor.full_path(),
+    meson.current_source_dir() / 'examples',
+  ],
+  depends: tysor,
+)
