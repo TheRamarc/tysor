@@ -347,6 +347,9 @@ inline std::variant<LinearClosure, Diagnostic> build_linear_closure(
     }
     if (op.inputs.size() == 1) {
         TYSOR_ASSIGN_OR_RETURN(std::int64_t out_features, require_int_fn(op.inputs[0], "out_features"));
+        if (out_features <= 0) {
+            return Diagnostic::error(error_code, "Linear out_features must be positive");
+        }
         closure.out_features = out_features;
         return closure;
     }
@@ -357,6 +360,9 @@ inline std::variant<LinearClosure, Diagnostic> build_linear_closure(
         auto maybe_bool = require_bool_fn(op.inputs[1], "linear with_bias");
         if (const auto* with_bias = std::get_if<bool>(&maybe_bool)) {
             TYSOR_ASSIGN_OR_RETURN(std::int64_t out_features, require_int_fn(op.inputs[0], "out_features"));
+            if (out_features <= 0) {
+                return Diagnostic::error(error_code, "Linear out_features must be positive");
+            }
             closure.out_features = out_features;
             closure.with_bias = *with_bias;
             return closure;
@@ -364,6 +370,13 @@ inline std::variant<LinearClosure, Diagnostic> build_linear_closure(
     }
     TYSOR_ASSIGN_OR_RETURN(std::int64_t in_features, require_int_fn(op.inputs[0], "in_features"));
     TYSOR_ASSIGN_OR_RETURN(std::int64_t out_features, require_int_fn(op.inputs[1], "out_features"));
+    if (in_features <= 0 || out_features <= 0) {
+        return Diagnostic::error(error_code, "Linear dimensions must be positive");
+    }
+    const std::vector<std::int64_t> weight_shape{in_features, out_features};
+    if (!checked_num_elements(weight_shape)) {
+        return Diagnostic::error(error_code, "Linear weight shape overflows element limit");
+    }
     closure.in_features = in_features;
     closure.out_features = out_features;
     if (op.inputs.size() == 3) {
@@ -387,6 +400,10 @@ inline std::variant<EmbeddingClosure, Diagnostic> build_embedding_closure(
     TYSOR_ASSIGN_OR_RETURN(std::int64_t embedding_dim, require_int_fn(op.inputs[1], "embedding_dim"));
     if (num_embeddings <= 0 || embedding_dim <= 0) {
         return Diagnostic::error(error_code, "Embedding dimensions must be positive");
+    }
+    const std::vector<std::int64_t> weight_shape{num_embeddings, embedding_dim};
+    if (!checked_num_elements(weight_shape)) {
+        return Diagnostic::error(error_code, "Embedding weight shape overflows element limit");
     }
     EmbeddingClosure closure;
     closure.num_embeddings = num_embeddings;

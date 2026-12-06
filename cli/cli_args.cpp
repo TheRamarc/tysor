@@ -1,7 +1,9 @@
 #include "cli_args.h"
 #include "diagnostic.h"
 
+#include <cerrno>
 #include <cstdlib>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -43,6 +45,8 @@ parse_shape_spec(const std::string &spec) {
   std::string name = spec.substr(0, equals);
   std::vector<std::int64_t> dims;
   std::size_t start = equals + 1;
+  std::size_t total_elements = 1;
+  constexpr std::size_t max_floats = std::numeric_limits<std::size_t>::max() / sizeof(float);
 
   // Parse dimensions separated by 'x'
   while (start <= spec.size()) {
@@ -55,11 +59,18 @@ parse_shape_spec(const std::string &spec) {
 
     // Convert the dimension string to an integer
     char *parsed_end = nullptr;
+    errno = 0;
     const long long value = std::strtoll(part.c_str(), &parsed_end, 10);
-    if (parsed_end == part.c_str() || *parsed_end != '\0' || value <= 0) {
+    if (errno == ERANGE || parsed_end == part.c_str() || *parsed_end != '\0' ||
+        value <= 0) {
       return cli_error("invalid dimension '" + part + "' in shape '" + spec +
                        "'");
     }
+    const auto uval = static_cast<std::size_t>(value);
+    if (uval > max_floats / total_elements) {
+      return cli_error("shape '" + spec + "' exceeds maximum tensor size");
+    }
+    total_elements *= uval;
     dims.push_back(static_cast<std::int64_t>(value));
 
     if (end == std::string::npos) {

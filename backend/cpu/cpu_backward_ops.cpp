@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <utility>
 #include <vector>
@@ -35,6 +36,16 @@ backward_repeat_kv_input(const SimpleTensor &grad, const SimpleTensor &input,
   if (input.shape.size() < 2 || grad.shape.size() != input.shape.size()) {
     return backward_error("repeat_kv backward expects matching ranks >= 2");
   }
+  const std::optional<std::size_t> in_elements = checked_num_elements(input.shape);
+  const std::optional<std::size_t> grad_elements = checked_num_elements(grad.shape);
+  if (!in_elements || !grad_elements ||
+      input.data.size() != *in_elements || grad.data.size() != *grad_elements) {
+    return backward_error("repeat_kv backward tensor shape/data mismatch");
+  }
+  if (input.shape[1] > std::numeric_limits<std::int64_t>::max() / repeats ||
+      grad.shape[1] != input.shape[1] * repeats) {
+    return backward_error("repeat_kv backward shape mismatch");
+  }
   const auto inner = static_cast<std::size_t>(
       std::accumulate(input.shape.begin() + 2, input.shape.end(),
                       std::int64_t{1}, std::multiplies<>()));
@@ -66,6 +77,10 @@ backward_causal_mask_input(const SimpleTensor &grad) {
   if (grad.shape.size() < 2) {
     return backward_error("causal_mask backward expects rank >= 2");
   }
+  const std::optional<std::size_t> grad_elements = checked_num_elements(grad.shape);
+  if (!grad_elements || grad.data.size() != *grad_elements) {
+    return backward_error("causal_mask backward tensor shape/data mismatch");
+  }
   SimpleTensor result = grad;
   const auto q = static_cast<std::size_t>(grad.shape[grad.shape.size() - 2]);
   const auto k = static_cast<std::size_t>(grad.shape.back());
@@ -86,16 +101,22 @@ backward_causal_mask_input(const SimpleTensor &grad) {
 std::variant<SimpleTensor, Diagnostic>
 backward_rope_input(const SimpleTensor &grad, std::int64_t head_dim,
                     double theta) {
+  if (head_dim <= 0) {
+    return backward_error("rope backward requires positive head_dim");
+  }
   if (grad.shape.empty() || grad.shape.back() != head_dim) {
     return backward_error("rope backward head_dim mismatch");
   }
   if (head_dim % 2 != 0) {
     return backward_error("rope backward requires even head_dim");
   }
+  const std::optional<std::size_t> grad_elements = checked_num_elements(grad.shape);
+  if (!grad_elements || grad.data.size() != *grad_elements) {
+    return backward_error("rope backward tensor shape/data mismatch");
+  }
   const auto half = static_cast<std::size_t>(head_dim / 2);
   const auto seq_len = static_cast<std::size_t>(
-      grad.shape.size() >= 2 ? grad.shape[grad.shape.size() - 2]
-                             : grad.shape[0]);
+      grad.shape.size() >= 2 ? grad.shape[grad.shape.size() - 2] : 1);
   const std::size_t outer =
       grad.data.size() / (seq_len * static_cast<std::size_t>(head_dim));
   SimpleTensor result = zeros_like(grad);
@@ -129,24 +150,38 @@ std::variant<SimpleTensor, Diagnostic>
 backward_embedding_weight(const SimpleTensor &grad, const SimpleTensor &indices,
                           std::int64_t num_embeddings,
                           std::int64_t embedding_dim) {
+  if (num_embeddings <= 0 || embedding_dim <= 0) {
+    return backward_error("embedding backward requires positive dimensions");
+  }
+  const std::vector<std::int64_t> weight_shape{num_embeddings, embedding_dim};
+  const std::optional<std::size_t> weight_elements = checked_num_elements(weight_shape);
+  if (!weight_elements) {
+    return backward_error("embedding backward weight shape overflows element limit");
+  }
+  const auto u_emb_dim = static_cast<std::size_t>(embedding_dim);
+  if (indices.data.size() > std::numeric_limits<std::size_t>::max() / u_emb_dim ||
+      grad.data.size() < indices.data.size() * u_emb_dim) {
+    return backward_error("embedding backward gradient length mismatch");
+  }
   TensorData weight_grad_data;
-  weight_grad_data.assign(
-      static_cast<std::size_t>(num_embeddings * embedding_dim), 0.0F);
+  weight_grad_data.assign(*weight_elements, 0.0F);
   SimpleTensor weight_grad{
       {num_embeddings, embedding_dim},
       std::move(weight_grad_data),
       grad.dtype};
   for (std::size_t index = 0; index < indices.data.size(); ++index) {
-    const auto embedding_index = static_cast<std::int64_t>(indices.data[index]);
+    const float raw_index = indices.data[index];
+    if (!std::isfinite(raw_index) || raw_index < 0.0F ||
+        raw_index >= static_cast<float>(std::numeric_limits<std::int64_t>::max() / 2)) {
+      continue;
+    }
+    const auto embedding_index = static_cast<std::int64_t>(raw_index);
     if (embedding_index < 0 || embedding_index >= num_embeddings) {
       continue;
     }
-    for (std::size_t dim = 0; dim < static_cast<std::size_t>(embedding_dim);
-         ++dim) {
-      weight_grad.data[static_cast<std::size_t>(embedding_index) *
-                           static_cast<std::size_t>(embedding_dim) +
-                       dim] +=
-          grad.data[index * static_cast<std::size_t>(embedding_dim) + dim];
+    for (std::size_t dim = 0; dim < u_emb_dim; ++dim) {
+      weight_grad.data[static_cast<std::size_t>(embedding_index) * u_emb_dim + dim] +=
+          grad.data[index * u_emb_dim + dim];
     }
   }
   return weight_grad;
@@ -239,6 +274,10 @@ backward_sum_axis_input(const SimpleTensor &grad, const SimpleTensor &input,
                         std::int64_t axis) {
   if (input.shape.size() != 2) {
     return backward_error("backward_sum_axis_input expects rank-2 input");
+  }
+  const std::optional<std::size_t> in_elements = checked_num_elements(input.shape);
+  if (!in_elements || input.data.size() != *in_elements) {
+    return backward_error("backward_sum_axis_input tensor shape/data mismatch");
   }
   const auto rows = static_cast<std::size_t>(input.shape[0]);
   const auto cols = static_cast<std::size_t>(input.shape[1]);

@@ -15,6 +15,20 @@ Diagnostic runtime_error(std::string message) {
     return Diagnostic::error(DiagnosticCode::RuntimeError, std::move(message));
 }
 
+std::variant<std::size_t, Diagnostic> checked_tensor_elements(
+    const SimpleTensor& tensor,
+    const std::string& label
+) {
+    const std::optional<std::size_t> expected = checked_num_elements(tensor.shape);
+    if (!expected) {
+        return runtime_error(label + " has invalid or overflowing tensor shape");
+    }
+    if (*expected != tensor.data.size()) {
+        return runtime_error(label + " data length does not match tensor shape");
+    }
+    return *expected;
+}
+
 std::vector<std::int64_t> copy_shape(ShapeView shape) {
     std::vector<std::int64_t> copied;
     copied.reserve(shape.size());
@@ -114,6 +128,14 @@ std::variant<SimpleTensor, Diagnostic> matmul_impl(
     if (lhs.shape.size() != 2 || rhs.shape.size() != 2) {
         return runtime_error("matmul currently requires rank-2 tensors");
     }
+    if (auto checked = checked_tensor_elements(lhs, "matmul lhs");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
+    }
+    if (auto checked = checked_tensor_elements(rhs, "matmul rhs");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
+    }
     const auto m = static_cast<std::size_t>(lhs.shape[0]);
     const auto k = static_cast<std::size_t>(lhs.shape[1]);
     const auto rhs_k = static_cast<std::size_t>(rhs.shape[0]);
@@ -121,7 +143,12 @@ std::variant<SimpleTensor, Diagnostic> matmul_impl(
     if (k != rhs_k) {
         return runtime_error("matmul inner dimension mismatch");
     }
-    TensorData output = zeroed_data(m * n, workspace);
+    const std::vector<std::int64_t> out_shape{lhs.shape[0], rhs.shape[1]};
+    const std::optional<std::size_t> out_elements = checked_num_elements(out_shape);
+    if (!out_elements) {
+        return runtime_error("matmul output shape overflows element limit");
+    }
+    TensorData output = zeroed_data(*out_elements, workspace);
     const float* lhs_data = lhs.data.data();
     const float* rhs_data = rhs.data.data();
     float* output_data = output.data();
@@ -239,6 +266,10 @@ std::variant<SimpleTensor, Diagnostic> transpose_2d(const SimpleTensor& tensor, 
     if (tensor.shape.size() != 2) {
         return runtime_error("transpose_2d currently requires rank-2 tensors");
     }
+    if (auto checked = checked_tensor_elements(tensor, "transpose_2d");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
+    }
     const auto rows = static_cast<std::size_t>(tensor.shape[0]);
     const auto cols = static_cast<std::size_t>(tensor.shape[1]);
     TensorData output = zeroed_data(tensor.data.size(), workspace);
@@ -336,6 +367,13 @@ std::variant<SimpleTensor, Diagnostic> apply_linear(
     if (inferred_in_features != in_features) {
         return runtime_error("linear input feature size mismatch");
     }
+    if (in_features <= 0 || closure.out_features <= 0) {
+        return runtime_error("linear dimensions must be positive");
+    }
+    const std::vector<std::int64_t> weight_shape{in_features, closure.out_features};
+    if (!checked_num_elements(weight_shape)) {
+        return runtime_error("linear weight shape overflows element limit");
+    }
     SimpleTensor weight = make_linear_weight(in_features, closure.out_features, closure.dtype, workspace);
     if (!closure.with_bias) {
         auto result = matmul(input, weight, workspace);
@@ -360,20 +398,41 @@ std::variant<SimpleTensor, Diagnostic> apply_embedding_with_parameters(
     std::int64_t embedding_dim,
     RuntimeTensorWorkspace* workspace
 ) {
+    if (num_embeddings <= 0 || embedding_dim <= 0) {
+        return runtime_error("embedding dimensions must be positive");
+    }
     if (weight.shape != std::vector<std::int64_t>{num_embeddings, embedding_dim}) {
         return runtime_error("embedding weight shape mismatch");
     }
+    if (auto checked = checked_tensor_elements(weight, "embedding weight");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
+    }
+    if (auto checked = checked_tensor_elements(indices, "embedding indices");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
+    }
     std::vector<std::int64_t> shape = indices.shape;
     shape.push_back(embedding_dim);
-    TensorData data = zeroed_data(indices.data.size() * static_cast<std::size_t>(embedding_dim), workspace);
+    const std::optional<std::size_t> out_elements = checked_num_elements(shape);
+    if (!out_elements) {
+        return runtime_error("embedding output shape overflows element limit");
+    }
+    TensorData data = zeroed_data(*out_elements, workspace);
+    const auto u_emb_dim = static_cast<std::size_t>(embedding_dim);
     for (std::size_t index = 0; index < indices.data.size(); ++index) {
-        const auto embedding_index = static_cast<std::int64_t>(indices.data[index]);
+        const float raw_index = indices.data[index];
+        if (!std::isfinite(raw_index) || raw_index < 0.0F ||
+            raw_index >= static_cast<float>(std::numeric_limits<std::int64_t>::max() / 2)) {
+            return runtime_error("Embedding index out of range");
+        }
+        const auto embedding_index = static_cast<std::int64_t>(raw_index);
         if (embedding_index < 0 || embedding_index >= num_embeddings) {
             return runtime_error("Embedding index out of range");
         }
-        for (std::size_t dim = 0; dim < static_cast<std::size_t>(embedding_dim); ++dim) {
-            data[index * static_cast<std::size_t>(embedding_dim) + dim] =
-                weight.data[static_cast<std::size_t>(embedding_index) * static_cast<std::size_t>(embedding_dim) + dim];
+        for (std::size_t dim = 0; dim < u_emb_dim; ++dim) {
+            data[index * u_emb_dim + dim] =
+                weight.data[static_cast<std::size_t>(embedding_index) * u_emb_dim + dim];
         }
     }
     return SimpleTensor{std::move(shape), std::move(data), weight.dtype};
@@ -401,8 +460,9 @@ std::variant<SimpleTensor, Diagnostic> apply_reshape(
     RuntimeTensorWorkspace* workspace
 ) {
     (void)workspace;
-    if (input.data.size() != numElements(shape)) {
-        return runtime_error("reshape requires matching element counts");
+    const std::optional<std::size_t> expected = checked_num_elements(shape);
+    if (!expected || input.data.size() != *expected) {
+        return runtime_error("reshape requires valid shape with matching element counts");
     }
     return SimpleTensor{copy_shape(shape), TensorData::shared_view(input.data), input.dtype};
 }
@@ -424,6 +484,10 @@ std::variant<SimpleTensor, Diagnostic> apply_sum_axis(
 ) {
     if (input.shape.size() != 2) {
         return runtime_error("sum axis currently requires rank-2 tensors");
+    }
+    if (auto checked = checked_tensor_elements(input, "sum_axis");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
     }
     const auto rows = static_cast<std::size_t>(input.shape[0]);
     const auto cols = static_cast<std::size_t>(input.shape[1]);
@@ -501,14 +565,25 @@ std::variant<SimpleTensor, Diagnostic> apply_repeat_kv(
     if (input.shape.size() < 2) {
         return runtime_error("repeat_kv expects rank >= 2");
     }
+    if (auto checked = checked_tensor_elements(input, "repeat_kv input");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
+    }
+    if (repeats > std::numeric_limits<std::int64_t>::max() / input.shape[1]) {
+        return runtime_error("repeat_kv output shape overflows element limit");
+    }
     std::vector<std::int64_t> output_shape = input.shape;
     output_shape[1] *= repeats;
+    const std::optional<std::size_t> out_elements = checked_num_elements(output_shape);
+    if (!out_elements) {
+        return runtime_error("repeat_kv output shape overflows element limit");
+    }
     const auto inner = static_cast<std::size_t>(
         std::accumulate(input.shape.begin() + 2, input.shape.end(), std::int64_t{1}, std::multiplies<>())
     );
     const auto outer = static_cast<std::size_t>(input.shape[0]);
     const auto heads = static_cast<std::size_t>(input.shape[1]);
-    TensorData data = zeroed_data(numElements(output_shape), workspace);
+    TensorData data = zeroed_data(*out_elements, workspace);
     for (std::size_t outer_index = 0; outer_index < outer; ++outer_index) {
         for (std::size_t head = 0; head < heads; ++head) {
             const std::size_t src_base = (outer_index * heads + head) * inner;
@@ -538,6 +613,10 @@ std::variant<SimpleTensor, Diagnostic> apply_causal_mask(const SimpleTensor& inp
     if (input.shape.size() < 2) {
         return runtime_error("causal_mask expects rank >= 2");
     }
+    if (auto checked = checked_tensor_elements(input, "causal_mask input");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
+    }
     SimpleTensor output = copy_tensor(input, workspace);
     const auto q = static_cast<std::size_t>(input.shape[input.shape.size() - 2]);
     const auto k = static_cast<std::size_t>(input.shape[input.shape.size() - 1]);
@@ -560,14 +639,22 @@ std::variant<SimpleTensor, Diagnostic> apply_rope(
     double theta,
     RuntimeTensorWorkspace* workspace
 ) {
+    if (head_dim <= 0) {
+        return runtime_error("rope head_dim must be positive");
+    }
     if (input.shape.empty() || input.shape.back() != head_dim) {
         return runtime_error("rope head_dim mismatch");
     }
     if (head_dim % 2 != 0) {
         return runtime_error("rope requires an even head_dim");
     }
+    if (auto checked = checked_tensor_elements(input, "rope input");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
+    }
     const auto half = static_cast<std::size_t>(head_dim / 2);
-    const auto seq_len = static_cast<std::size_t>(input.shape.size() >= 2 ? input.shape[input.shape.size() - 2] : input.shape[0]);
+    const std::int64_t seq_dim = input.shape.size() >= 2 ? input.shape[input.shape.size() - 2] : 1;
+    const auto seq_len = static_cast<std::size_t>(seq_dim);
     const std::size_t width = static_cast<std::size_t>(head_dim);
     const std::size_t outer = input.data.size() / (seq_len * width);
     SimpleTensor output = copy_tensor(input, workspace);
@@ -598,8 +685,12 @@ std::variant<SimpleTensor, Diagnostic> apply_rms_norm(
     std::int64_t hidden_size,
     RuntimeTensorWorkspace* workspace
 ) {
-    if (input.shape.empty() || input.shape.back() != hidden_size) {
+    if (hidden_size <= 0 || input.shape.empty() || input.shape.back() != hidden_size) {
         return runtime_error("rms_norm hidden size mismatch");
+    }
+    if (auto checked = checked_tensor_elements(input, "rms_norm input");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
     }
     const auto width = static_cast<std::size_t>(hidden_size);
     const std::size_t rows = input.data.size() / width;
@@ -626,6 +717,17 @@ std::variant<SimpleTensor, Diagnostic> apply_cross_entropy(
 ) {
     if (logits.shape != target.shape) {
         return runtime_error("cross_entropy requires logits and target to have identical shapes");
+    }
+    if (auto checked = checked_tensor_elements(logits, "cross_entropy logits");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
+    }
+    if (auto checked = checked_tensor_elements(target, "cross_entropy target");
+        std::holds_alternative<Diagnostic>(checked)) {
+        return std::get<Diagnostic>(checked);
+    }
+    if (logits.data.size() != target.data.size()) {
+        return runtime_error("cross_entropy requires logits and target to have identical data lengths");
     }
     auto probabilities_result = apply_softmax(logits, workspace);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&probabilities_result)) {

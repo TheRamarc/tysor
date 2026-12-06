@@ -27,6 +27,13 @@ std::string last_metal_error() {
 // Allocates a Metal buffer and copies the host tensor data to the device
 std::variant<DeviceTensor, Diagnostic> upload_tensor(void *context,
                                                      SimpleTensor tensor) {
+  const std::optional<std::size_t> expected = checked_num_elements(tensor.shape);
+  if (!expected) {
+    return metal_error("Metal upload rejected invalid or overflowing tensor shape");
+  }
+  if (*expected != tensor.data.size()) {
+    return metal_error("Metal upload rejected tensor with mismatched data length");
+  }
   void *buffer = tysor_metal_buffer_new_with_data(context, tensor.data.data(),
                                                   tensor.data.size());
   if (buffer == nullptr) {
@@ -39,7 +46,11 @@ std::variant<DeviceTensor, Diagnostic> upload_tensor(void *context,
 std::variant<DeviceTensor, Diagnostic>
 allocate_device_tensor(void *context, std::vector<std::int64_t> shape,
                        std::string dtype) {
-  void *buffer = tysor_metal_buffer_new_zeroed(context, numElements(shape));
+  const std::optional<std::size_t> element_count = checked_num_elements(shape);
+  if (!element_count) {
+    return metal_error("Metal tensor shape is invalid or overflows element limit");
+  }
+  void *buffer = tysor_metal_buffer_new_zeroed(context, *element_count);
   if (buffer == nullptr) {
     return metal_error("Metal allocation failed: " + last_metal_error());
   }
@@ -198,8 +209,10 @@ std::variant<std::vector<std::int64_t>, Diagnostic> infer_reshape_shape(
         TYSOR_ASSIGN_OR_RETURN(std::int64_t dim, require_host_int(values, op.inputs[index], "reshape dim"));
         shape.push_back(dim);
     }
-    if (numElements(shape) != numElements(input.tensor.shape)) {
-        return metal_error("Metal reshape requires matching element counts");
+    const std::optional<std::size_t> expected_new = checked_num_elements(shape);
+    const std::optional<std::size_t> expected_old = checked_num_elements(input.tensor.shape);
+    if (!expected_new || !expected_old || *expected_new != *expected_old) {
+        return metal_error("Metal reshape requires valid shape with matching element counts");
     }
     return shape;
 }
@@ -400,6 +413,9 @@ std::variant<DeviceTensor, Diagnostic> dispatch_node(
                     }
                     shape.push_back(dim);
                 }
+                if (!checked_num_elements(shape)) {
+                    return metal_error(op.op + " shape overflows element limit");
+                }
                 const std::string dtype = plan.values[op.output].type.tensorDtype.value_or("float32");
                 SimpleTensor host_tensor = *op_id == OpId::Zeros
                     ? make_filled_tensor(shape, 0.0F, dtype)
@@ -530,7 +546,11 @@ std::variant<GraphExecutionResult, Diagnostic> execute_graph_native(
                     return metal_error("Metal download requires a device tensor value");
                 }
                 SimpleTensor host = device->tensor;
-                host.data.assign(numElements(host.shape), 0.0F);
+                const std::optional<std::size_t> expected = checked_num_elements(host.shape);
+                if (!expected) {
+                    return metal_error("Metal download encountered invalid or overflowing tensor shape");
+                }
+                host.data.assign(*expected, 0.0F);
                 if (!tysor_metal_buffer_read(device->buffer.get(), host.data.data(), host.data.size())) {
                     return metal_error("Metal readback failed: " + last_metal_error());
                 }

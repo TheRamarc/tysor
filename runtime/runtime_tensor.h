@@ -349,6 +349,7 @@ private:
     std::size_t size_ = 0;
 };
 
+std::optional<std::size_t> checked_num_elements(ShapeView shape);
 std::size_t numElements(ShapeView shape);
 bool is_aligned_to(const void* pointer, std::size_t alignment);
 bool tensor_data_is_aligned(const SimpleTensor& tensor);

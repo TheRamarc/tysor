@@ -137,6 +137,68 @@ bool linear_plan_passes_preflight() {
     return true;
 }
 
+bool embedding_oob_rejects_safely() {
+    GraphModule module;
+    module.backend = BackendKind::Metal;
+    module.scheduled = true;
+
+    Graph plan;
+    plan.backend = BackendKind::Metal;
+    plan.name = "model";
+    plan.values.push_back(GraphValue{0, "idx", FeType::tensor("float32", std::nullopt, 2), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{1, "", FeType::intType(), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{2, "", FeType::intType(), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{3, "emb", FeType::callable(FeType::tensor("float32", std::nullopt, 3)), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{4, "", FeType::tensor("float32", std::nullopt, 3), false, false, false, std::nullopt, Placement::Device});
+    plan.values[0].tensorType = GraphTensorType{"float32", {GraphDim::known(1), GraphDim::known(1)}, true};
+    plan.outputs = {4};
+
+    // Constant index tensor [[99.0]] via tensor() op, out of bounds for Embedding(4, 2)
+    plan.nodes.push_back(GraphNode{
+        GraphNodeKind::LibraryCall,
+        0,
+        "tensor",
+        std::string("Tensor"),
+        FeBinaryOp::Add,
+        FeValue::listValue({FeValue::floatValue(99.0)}),
+        {},
+        BackendKind::Metal,
+    });
+    plan.nodes.push_back(GraphNode{GraphNodeKind::Constant, 1, "", std::nullopt, FeBinaryOp::Add, FeValue::intValue(4), {}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::Constant, 2, "", std::nullopt, FeBinaryOp::Add, FeValue::intValue(2), {}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::LibraryCtor, 3, "Embedding", std::string("Embedding"), FeBinaryOp::Add, FeValue::none(), {1, 2}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::Apply, 4, "", std::nullopt, FeBinaryOp::Add, FeValue::none(), {3, 0}, BackendKind::Metal});
+
+    plan.steps.push_back(GraphStep{GraphStepKind::DispatchDeviceOp, 0, 0});
+    plan.steps.push_back(GraphStep{GraphStepKind::DispatchDeviceOp, 1, 1});
+    plan.steps.push_back(GraphStep{GraphStepKind::DispatchDeviceOp, 2, 2});
+    plan.steps.push_back(GraphStep{GraphStepKind::DispatchDeviceOp, 3, 3});
+    plan.steps.push_back(GraphStep{GraphStepKind::DispatchDeviceOp, 4, 4});
+    plan.steps.push_back(GraphStep{GraphStepKind::DownloadToHost, 4, std::nullopt});
+    plan.steps.push_back(GraphStep{GraphStepKind::MaterializeOutput, 4, std::nullopt});
+    module.layers.push_back(std::move(plan));
+
+    const bool has_metal_device = std::holds_alternative<std::string>(probe_native_metal_device());
+    auto result = execute_metal_graph_module(module, "model", GraphExecutorOptions{});
+    const auto* diagnostic = std::get_if<Diagnostic>(&result);
+    if (diagnostic == nullptr) {
+        std::cerr << "metal-executor: expected embedding OOB diagnostic\n";
+        return false;
+    }
+    if (has_metal_device) {
+        if (diagnostic->message.find("Embedding index out of range") == std::string::npos) {
+            std::cerr << "metal-executor: expected 'Embedding index out of range', got: "
+                      << diagnostic->toString() << '\n';
+            return false;
+        }
+    } else if (diagnostic->message.find("Metal") == std::string::npos) {
+        std::cerr << "metal-executor: unexpected diagnostic for embedding OOB: "
+                  << diagnostic->toString() << '\n';
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -145,6 +207,7 @@ int main() {
         unsupported_plan_rejects_before_native_context(),
         linear_plan_passes_preflight(),
         activation_plan_passes_preflight(),
+        embedding_oob_rejects_safely(),
     };
     for (bool check : checks) {
         if (!check) {

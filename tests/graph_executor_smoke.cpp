@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <utility>
 #include <variant>
@@ -752,6 +753,60 @@ bool edge_cases_and_runtime_errors() {
     return true;
 }
 
+bool tensor_safety_bounds_and_overflow_checks() {
+    if (checked_num_elements(std::vector<std::int64_t>{-1, 4}).has_value() ||
+        checked_num_elements(std::vector<std::int64_t>{0, 4}).has_value() ||
+        checked_num_elements(std::vector<std::int64_t>{10000000000LL, 10000000000LL}).has_value() ||
+        numElements(std::vector<std::int64_t>{-2, 3}) != 0 ||
+        numElements(std::vector<std::int64_t>{0, 3}) != 0) {
+        std::cerr << "safety: invalid/overflowing shapes should be rejected\n";
+        return false;
+    }
+
+    if (!make_linear_weight(-2, 3, "float32").data.empty() ||
+        !make_embedding_weight(-2, 3, "float32").data.empty()) {
+        std::cerr << "safety: negative weight dims should yield empty tensor\n";
+        return false;
+    }
+
+    SimpleTensor x{{1, 2}, {1.0F, 2.0F}, "float32"};
+    if (!std::holds_alternative<Diagnostic>(apply_rms_norm(x, 0)) ||
+        !std::holds_alternative<Diagnostic>(apply_rms_norm(x, -2))) {
+        std::cerr << "safety: rms_norm should reject non-positive hidden_size\n";
+        return false;
+    }
+
+    if (!std::holds_alternative<Diagnostic>(apply_rope(x, 0, 10000.0)) ||
+        !std::holds_alternative<Diagnostic>(apply_rope(x, -2, 10000.0))) {
+        std::cerr << "safety: rope should reject non-positive head_dim\n";
+        return false;
+    }
+
+    SimpleTensor truncated_target{{1, 2}, {1.0F}, "float32"};
+    if (!std::holds_alternative<Diagnostic>(apply_cross_entropy(x, truncated_target))) {
+        std::cerr << "safety: cross_entropy should reject mismatched target data length\n";
+        return false;
+    }
+
+    SimpleTensor weight{{2, 2}, {0.1F, 0.2F, 0.3F, 0.4F}, "float32"};
+    SimpleTensor nan_idx{{1}, {std::numeric_limits<float>::quiet_NaN()}, "float32"};
+    SimpleTensor oob_idx{{1}, {2.0F}, "float32"};
+    if (!std::holds_alternative<Diagnostic>(apply_embedding_with_parameters(nan_idx, weight, 2, 2)) ||
+        !std::holds_alternative<Diagnostic>(apply_embedding_with_parameters(oob_idx, weight, 2, 2))) {
+        std::cerr << "safety: embedding should reject NaN and out-of-range indices\n";
+        return false;
+    }
+
+    SimpleTensor bad_lhs{{-2, 2}, {1.0F, 2.0F}, "float32"};
+    SimpleTensor rhs{{2, 1}, {1.0F, 2.0F}, "float32"};
+    if (!std::holds_alternative<Diagnostic>(matmul(bad_lhs, rhs))) {
+        std::cerr << "safety: matmul should reject invalid tensor shape/data\n";
+        return false;
+    }
+
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -769,6 +824,7 @@ int main() {
         enums_execute_with_structs_and_equality(),
         strings_and_lists_execute(),
         edge_cases_and_runtime_errors(),
+        tensor_safety_bounds_and_overflow_checks(),
     };
 
     for (bool check : checks) {

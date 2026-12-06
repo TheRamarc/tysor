@@ -262,6 +262,9 @@ execute_library_call(const GraphNode &op, const GraphValue &output,
       }
       shape.push_back(dim);
     }
+    if (!checked_num_elements(shape)) {
+      return runtime_error(op.op + " shape overflows element limit");
+    }
     const std::string dtype = output.type.tensorDtype.value_or("float32");
     if (*opId == OpId::Zeros) {
       return RuntimeValue{make_filled_tensor(shape, 0.0F, dtype, &workspace)};
@@ -432,6 +435,14 @@ execute_apply(const GraphNode &op, const Graph &plan, const GraphValue &output,
     return RuntimeValue{std::move(out)};
   }
   if (const auto *closure = std::get_if<EmbeddingClosure>(&callee)) {
+    if (closure->num_embeddings <= 0 || closure->embedding_dim <= 0) {
+      return runtime_error("Embedding dimensions must be positive");
+    }
+    const std::vector<std::int64_t> weight_shape{closure->num_embeddings,
+                                                 closure->embedding_dim};
+    if (!checked_num_elements(weight_shape)) {
+      return runtime_error("Embedding weight shape overflows element limit");
+    }
     const std::string output_dtype =
         output.type.tensorDtype.value_or(closure->dtype);
     if (options.persistent_parameters != nullptr) {

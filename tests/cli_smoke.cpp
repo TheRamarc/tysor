@@ -126,7 +126,13 @@ bool cli_error_cases() {
          parse_fails("bad-shape-zero", {"a.ty", "--shape", "x=0x3"},
                      "invalid dimension") &&
          parse_fails("bad-shape-trailing-x", {"a.ty", "--shape", "x=2x"},
-                     "invalid dimension");
+                     "invalid dimension") &&
+         parse_fails("bad-shape-erange",
+                     {"a.ty", "--shape", "x=99999999999999999999999999"},
+                     "invalid dimension") &&
+         parse_fails("bad-shape-overflow",
+                     {"a.ty", "--shape", "x=10000000000x10000000000"},
+                     "exceeds maximum tensor size");
 }
 
 bool compile_pipeline_smoke() {

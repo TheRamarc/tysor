@@ -848,6 +848,14 @@ private:
       return RuntimeValue{std::move(out)};
     }
     if (const auto *closure = std::get_if<EmbeddingClosure>(&callee)) {
+      if (closure->num_embeddings <= 0 || closure->embedding_dim <= 0) {
+        return runtime_error("Embedding dimensions must be positive");
+      }
+      const std::vector<std::int64_t> weight_shape{closure->num_embeddings,
+                                                   closure->embedding_dim};
+      if (!checked_num_elements(weight_shape)) {
+        return runtime_error("Embedding weight shape overflows element limit");
+      }
       const std::string dtype =
           result_type.tensorDtype.value_or(closure->dtype);
       SimpleTensor weight =
