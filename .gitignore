@@ -1,5 +1,7 @@
 # Build directories
 build/
+build_release/
+build-release/
 out/
 
 # Meson/Ninja generated files

@@ -6,8 +6,8 @@
 lexer -> parser -> semantic_analyzer -> frontend_ir -> graph_ir -> execution_plan -> runtime/backend
 ```
 
-- **Frontend & IR** (`frontend/`, `ir/`): parses `.ty` files, type-checks variables/layers/functions, lowers straight-line tensor graphs, and plans execution.
-- **CPU & Metal Backends** (`backend/cpu/`, `backend/metal/`, `runtime/`): runs forward passes, reverse-mode autodiff (`--backward`), SGD/Adam/AdamW training (`--train`), and Apple Metal GPU execution (`--backend metal`).
+- **Frontend & IR** (`frontend/`, `ir/`): parses `.ty` files (including `struct`, `enum`, `if`/`loop`), type-checks variables/layers/functions, lowers straight-line tensor graphs, and plans execution.
+- **CPU & Metal Backends** (`backend/cpu/`, `backend/metal/`, `runtime/`): runs forward passes (graph executor + host Frontend IR interpreter), reverse-mode autodiff (`--backward`), SGD/Adam/AdamW training (`--train`), and Apple Metal GPU execution (`--backend metal`).
 
 For full language syntax and built-in ops, see **[docs/language.md](docs/language.md)**.
 
@@ -23,11 +23,12 @@ meson compile -C build
 meson test -C build
 ```
 
-For an optimized standalone binary, build with `--buildtype=release` (`build-release/tysor`):
+For an optimized build (`build_release/tysor`), build with `--buildtype=release`:
 
 ```bash
-meson setup build-release --buildtype=release
-meson compile -C build-release
+meson setup build_release --buildtype=release
+meson compile -C build_release
+meson test -C build_release
 ```
 
 ---
@@ -85,6 +86,10 @@ Common flags (`tysor --help` for full list):
 - [examples/10_loops_and_break.ty](examples/10_loops_and_break.ty) — range loops, condition loops, nested loops, and `break` (`--run`)
 - [examples/11_loop_tensor_accumulation.ty](examples/11_loop_tensor_accumulation.ty) — tensor accumulation in a loop (`--run`)
 - [examples/12_xor_manual_backprop.ty](examples/12_xor_manual_backprop.ty) — 2-layer XOR MLP with manual backprop written in pure Tysor (`--run`)
+- [examples/13_structs.ty](examples/13_structs.ty) — data `struct`s with named/default fields, nested mutation, and copy semantics (`--run`)
+- [examples/14_enums.ty](examples/14_enums.ty) — simple named-variant `enum`s with structs and `if`/`elif` (`--run`)
+- [examples/15_struct_enum_ml_state.ty](examples/15_struct_enum_ml_state.ty) — ML training loop tracking weights and split/optimizer enums in structs (`--run`)
+- [examples/16_tysor_lexer.ty](examples/16_tysor_lexer.ty) — experimental indentation-aware Tysor lexer written in Tysor itself (`--run`)
 
 ---
 
@@ -109,9 +114,9 @@ runtime/       tensor storage, runtime utils, training loop
 backend/cpu/   CPU forward/backward kernels and control-flow evaluator
 backend/metal/ Metal executor and kernel dispatch
 cli/           CLI driver and pipeline runner
-tests/         smoke test suite (meson test -C build)
+tests/         13 unit, smoke, and end-to-end CLI/examples test suites (meson test -C build)
 bench/         runtime microbenchmarks (./build/cpptysor_runtime_bench)
-examples/      runnable .ty programs (01..12) + llama_sketch.ty
+examples/      runnable .ty programs (01..16) + llama_sketch.ty
 docs/          language reference (docs/language.md)
 editors/       VS Code / Antigravity / Cursor syntax extension
 ```
@@ -122,6 +127,7 @@ editors/       VS Code / Antigravity / Cursor syntax extension
 
 - Codebase uses **C++17** (no C++20-only APIs).
 - Runtime tensors are backed by `float32` storage; dtype annotations act primarily as metadata.
-- Control flow (`if`/`elif`/`else` and `loop`/`break`) runs on the local CPU (`--run`), while `--backward`, `--train`, and Metal require straight-line tensor functions.
+- Control flow (`if`/`elif`/`else`, `loop`/`break`), `struct`, `enum`, lists, and string utilities run on the host CPU (`--run`), while `--backward`, `--train`, and Metal require straight-line tensor functions.
+- Recursive function calls, module `import`s, and subscript indexing (`x[i]`) are not yet supported (strings/lists currently use `len`, `char_at`, `substr`, `int_to_str`, `list_get`, `list_append`, `list_pop`).
 - Training runs locally on CPU without external dataset loaders or checkpoint saving yet.
 - PyTorch, CUDA, and ROCm backends are planned/stubbed in capability enums only.

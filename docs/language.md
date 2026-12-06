@@ -131,7 +131,7 @@ Supported tensor dtypes: `float16`, `float32`, `float64`, `bfloat16`, `int16`, `
 
 ### Tuples, Lists, and Callables
 - **Tuple**: `(int32, float32)` or `tuple[int32, float32]`, created with commas: `pair = 1, 2.0` or `(1, 2.0)`
-- **List**: `[float32]` or `list[float32]`, created with brackets: `row = [1.0, 2.0, 3.0]`
+- **List**: `[float32]` or `list[float32]`, created with brackets (`row = [1.0, 2.0, 3.0]`, or typed empty lists `tokens: [LexToken] = []`). Runtime lists support `==`/`!=`, `len`, `list_get`, `list_append`, `list_pop`, and `print` on the host CPU backend (`--run`).
 - **Callable**: `callable` — represents a layer/activation object such as `proj = linear(3, 2, true)`
 
 ### Structs and Enums
@@ -253,6 +253,7 @@ layer main():             # no return type and no `return` -> defaults to None
   - A `layer` can call other `layer`s, `fn`s, and neural-network constructors (`linear`, `Embedding`, `Tanh`, etc.).
   - A `fn` **cannot** call a `layer`, cannot instantiate or apply `linear`/`Embedding`/activation constructors, and cannot use layer values in `->` stages.
 - **Running from CLI**: `--run` and function calls support either `None` (no output) or a single returned value (for example, `return loss`).
+- **Recursion**: Recursive function/layer calls are not yet supported at runtime.
 
 ---
 
@@ -301,7 +302,7 @@ layer model():
 - **Half-open ranges (`start to end`)**: Just like Python's `range(start, end)`, `loop 1 to 20:` runs from `1` up to `19` (`start <= i < end`). Both `start` and `end` must be integers.
 - **Loop variable scope (`loop i = start to end:`)**: The bound variable `i` (integer) is scoped to the loop body and updated on each iteration.
 - **Condition loops (`loop cond:` / `loop:`)**: `cond` must have type `bool`. Writing `loop:` with no condition is shorthand for `loop true:`.
-- **`break`**: Exits only the innermost enclosing `loop`. Using `break` outside a loop is a semantic error.
+- **`break`**: Exits only the innermost enclosing `loop`. Using `break` outside a loop is a semantic error. (`continue` is not yet supported; use `if`/`elif`/`else` inside the loop body.)
 - **Examples**: See `examples/09_looping_statement.ty`, `examples/10_loops_and_break.ty`, and `examples/11_loop_tensor_accumulation.ty`.
 
 > **Backend Note:** Functions and layers containing `if`/`elif`/`else` or `loop` execute on the host CPU backend (`--run`). Differentiation (`--backward`), training (`--train`), and `--backend metal` currently require straight-line `layer` and `fn` bodies without control flow.
@@ -473,13 +474,15 @@ Create a layer object and call it on an input tensor (`layer_var(x)` or `x -> la
 ### Strings & Lists Utilities (CPU Backend)
 | Function | Example | Description |
 | --- | --- | --- |
-| `len(x)` | `len(s)` or `len(xs)` | Returns the integer length of a `str` or `list` |
-| `char_at(s, i)` | `char_at("abc", 1)` | Returns the 1-character string at index `i` |
-| `substr(s, start, count)` | `substr("hello", 1, 3)` | Returns substring starting at `start` of length `count` |
+| `len(x)` | `len(s)` or `len(xs)` | Returns the `int32` length of a `str` or `list` |
+| `char_at(s, i)` | `char_at("abc", 1)` | Returns the 1-character string at index `i` (bounds-checked) |
+| `substr(s, start, count)` | `substr("hello", 1, 3)` | Returns substring starting at `start` of length `count` (bounds-checked) |
 | `int_to_str(n)` | `int_to_str(42)` | Formats an integer as a `str` |
-| `list_get(xs, i)` | `list_get(xs, 0)` | Returns element `i` from a list |
+| `list_get(xs, i)` | `list_get(xs, 0)` | Returns element `i` from a list (bounds-checked) |
 | `list_append(xs, v)` | `xs = list_append(xs, v)` | Returns a copy of list `xs` with `v` appended |
-| `list_pop(xs)` | `xs = list_pop(xs)` | Returns a copy of list `xs` without its last element |
+| `list_pop(xs)` | `xs = list_pop(xs)` | Returns a copy of non-empty list `xs` without its last element |
+
+*(Note: Python-style subscript indexing `x[i]` / `x[a:b]` and `.append()` / `.pop()` methods are not implemented yet.)*
 
 ---
 
@@ -506,6 +509,11 @@ tysor program.ty --entry helper
 
 # Inspect compiler stages (or add -v / --verbose for compilation summary)
 tysor program.ty --tokens --ast --semantics --ir --graph --plan
+
+# Show CLI help, version, or probe Metal GPU device
+tysor --help
+tysor --version
+tysor --metal-device
 ```
 
 ---
