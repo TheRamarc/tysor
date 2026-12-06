@@ -160,6 +160,46 @@ int main() {
             "  return\n",
             "Expected indented variants block for enum 'Empty'"
         ),
+        parse_ok(
+            "nested-field-assign-and-globals",
+            "limit: int32 = 10\n"
+            "struct Inner:\n"
+            "  v: int32\n"
+            "struct Outer:\n"
+            "  inner: Inner\n"
+            "\n"
+            "layer model(): None:\n"
+            "  o = Outer(Inner(1))\n"
+            "  o.inner.v = limit\n",
+            "field_assign ((o . inner) . v) = limit"
+        ),
+        parse_ok(
+            "ternary-and-logical-precedence",
+            "layer model(a: bool, b: bool): int32:\n"
+            "  return 1 if a && !b else 2\n",
+            "return (1 if (a && !b) else 2)"
+        ),
+        parse_fails(
+            "missing-colon-after-struct",
+            "struct Point\n"
+            "  x: float64\n",
+            "Expected ':' after struct name"
+        ),
+        parse_fails(
+            "unclosed-list-literal",
+            "layer model(): None:\n"
+            "  xs = [1, 2\n",
+            "Expected ']' after list literal"
+        ),
+        parse_fails(
+            "rvalue-call-field-assign-rejected",
+            "struct Point:\n"
+            "  x: float64\n"
+            "\n"
+            "layer model(): None:\n"
+            "  Point(1.0).x = 2.0\n",
+            "Expected ';' or newline"
+        ),
         diagnostic_format_with_source(),
     };
 

@@ -141,6 +141,22 @@ tysor = executable(
   ],
 )
 
+lexer_smoke = executable(
+  'cpptysor_lexer_smoke',
+  files('tests/lexer_smoke.cpp'),
+  include_directories: include_dirs,
+  cpp_args: cpp_args,
+  link_with: frontend_lib,
+)
+
+cli_smoke = executable(
+  'cpptysor_cli_smoke',
+  files('tests/cli_smoke.cpp'),
+  include_directories: include_dirs,
+  cpp_args: cpp_args,
+  link_with: [cli_common_lib, frontend_lib],
+)
+
 parser_smoke = executable(
   'cpptysor_parser_smoke',
   files('tests/parser_smoke.cpp'),
@@ -242,6 +258,8 @@ metal_executor_smoke = executable(
   link_with: [metal_lib, cpu_forward_lib, frontend_lib],
 )
 
+test('lexer_smoke', lexer_smoke)
+test('cli_smoke', cli_smoke)
 test('parser_smoke', parser_smoke)
 test('semantic_smoke', semantic_smoke)
 test('frontend_ir_smoke', frontend_ir_smoke)

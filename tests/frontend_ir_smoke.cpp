@@ -180,6 +180,23 @@ int main() {
                   "  c = Color.Green\n"
                   "  return c\n",
                   "assign c = Color.Green"),
+      contains_ir("struct-named-reorder-and-nested-assign-ir",
+                  "enum Tag:\n"
+                  "  A\n"
+                  "  B\n"
+                  "\n"
+                  "struct Inner:\n"
+                  "  tag: Tag = Tag.B\n"
+                  "  v: int32 = 5\n"
+                  "\n"
+                  "struct Outer:\n"
+                  "  inner: Inner\n"
+                  "\n"
+                  "layer model(): int32:\n"
+                  "  o = Outer(inner: Inner(v: 9))\n"
+                  "  o.inner.v = 12\n"
+                  "  return o.inner.v\n",
+                  "assign o.inner.v = 12"),
   };
 
   for (bool check : checks) {

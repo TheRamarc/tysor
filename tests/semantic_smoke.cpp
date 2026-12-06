@@ -395,6 +395,79 @@ int main() {
             "  return Color()\n",
             "cannot be called like a function"
         ),
+        analyze_ok(
+            "struct-forward-ref-in-default",
+            "struct Wrapper:\n"
+            "  leaf: Leaf = Leaf(7)\n"
+            "\n"
+            "struct Leaf:\n"
+            "  val: int32\n"
+            "\n"
+            "layer model(): int32:\n"
+            "  w = Wrapper()\n"
+            "  return w.leaf.val\n",
+            2
+        ),
+        analyze_fails(
+            "struct-three-hop-cycle-rejected",
+            "struct A:\n"
+            "  b: B\n"
+            "struct B:\n"
+            "  c: C\n"
+            "struct C:\n"
+            "  a: A\n",
+            "Recursive struct definition"
+        ),
+        analyze_fails(
+            "struct-layer-name-conflict",
+            "struct Foo:\n"
+            "  x: int32\n"
+            "\n"
+            "layer Foo(): None:\n"
+            "  return\n",
+            "conflicts with an existing declaration"
+        ),
+        analyze_fails(
+            "duplicate-local-var-decl",
+            "layer model(): None:\n"
+            "  x: int32 = 1\n"
+            "  x: int32 = 2\n",
+            "already declared in this scope"
+        ),
+        analyze_fails(
+            "fn-calls-layer-rejected",
+            "layer helper(): None:\n"
+            "  return\n"
+            "\n"
+            "fn bad(): None:\n"
+            "  helper()\n",
+            "is a layer and cannot be called from fn"
+        ),
+        analyze_fails(
+            "len-on-int-rejected",
+            "layer model(): int32:\n"
+            "  return len(42)\n",
+            "must have type str or list"
+        ),
+        analyze_fails(
+            "list-append-type-mismatch",
+            "layer model(): None:\n"
+            "  xs: [int32] = [1, 2]\n"
+            "  xs = list_append(xs, \"bad\")\n",
+            "Argument 2 to 'list_append' has incompatible type"
+        ),
+        analyze_fails(
+            "str-int-comparison-rejected",
+            "layer model(): bool:\n"
+            "  return \"a\" < 1\n",
+            "Ordered comparisons require int or float operands"
+        ),
+        analyze_fails(
+            "undefined-root-field-assign-rejected",
+            "layer model(): None:\n"
+            "  missing.x = 2.0\n",
+            "Undefined variable 'missing'"
+        ),
     };
 
     for (bool check : checks) {

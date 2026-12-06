@@ -630,6 +630,128 @@ bool enums_execute_with_structs_and_equality() {
     return true;
 }
 
+bool strings_and_lists_execute() {
+    auto lowered = compile_to_fe(
+        "layer model(): str:\n"
+        "  s = \"ab\" + \"cd\\n\"\n"
+        "  xs: [int32] = [10, 20]\n"
+        "  xs = list_append(xs, 30)\n"
+        "  xs = list_pop(xs)\n"
+        "  first = list_get(xs, 0)\n"
+        "  sub = substr(s, 1, 2)\n"
+        "  ch = char_at(s, 0)\n"
+        "  ok = ch < \"z\" && len(s) == 5 && len(xs) == 2\n"
+        "  if !ok:\n"
+        "    return \"fail\"\n"
+        "  return sub + \":\" + int_to_str(first)\n"
+    );
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
+        std::cerr << "executor-str-list: compile failed: " << diagnostic->toString() << '\n';
+        return false;
+    }
+    auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
+        std::cerr << "executor-str-list: run failed: " << diagnostic->toString() << '\n';
+        return false;
+    }
+    const auto& outputs = std::get<GraphExecutionResult>(exec).outputs;
+    if (outputs.size() != 1 || std::get<std::string>(outputs.begin()->second) != "bc:10") {
+        std::cerr << "executor-str-list: expected bc:10\n";
+        return false;
+    }
+    return true;
+}
+
+bool edge_cases_and_runtime_errors() {
+    // 1. 3-level deep nested struct CoW + list CoW + nested loop break + negative floor div
+    {
+        auto lowered = compile_to_fe(
+            "struct Leaf:\n"
+            "  v: int32\n"
+            "struct Mid:\n"
+            "  leaf: Leaf\n"
+            "struct Outer:\n"
+            "  mid: Mid\n"
+            "\n"
+            "layer model(): int32:\n"
+            "  o1 = Outer(Mid(Leaf(5)))\n"
+            "  o2 = o1\n"
+            "  o2.mid.leaf.v = 99\n"
+            "\n"
+            "  a: [int32] = [1, 2]\n"
+            "  b = a\n"
+            "  b = list_append(b, 3)\n"
+            "  eq_same = a == [1, 2]\n"
+            "  eq_diff = a == b\n"
+            "  if !eq_same || eq_diff:\n"
+            "    return -1\n"
+            "\n"
+            "  hits = 0\n"
+            "  loop i = 0 to 3:\n"
+            "    loop j = 0 to 5:\n"
+            "      if j == 2:\n"
+            "        break\n"
+            "      hits = hits + 1\n"
+            "\n"
+            "  neg_div = -7 // 2\n"
+            "  return o1.mid.leaf.v + o2.mid.leaf.v + hits + len(a) + len(b) + neg_div\n"
+        );
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
+            std::cerr << "executor-edge-cases: compile failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
+            std::cerr << "executor-edge-cases: run failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        const auto& outputs = std::get<GraphExecutionResult>(exec).outputs;
+        // 5 + 99 + (3*2=6) + 2 + 3 + (-4) = 111
+        if (outputs.size() != 1 || std::get<std::int64_t>(outputs.begin()->second) != 111) {
+            std::cerr << "executor-edge-cases: expected 111\n";
+            return false;
+        }
+    }
+
+    // 2. Runtime boundary & error diagnostics
+    const std::vector<std::pair<std::string, std::string>> error_cases{
+        {"char_at(\"hi\", 5)", "out of bounds"},
+        {"substr(\"hi\", 5, 1)", "out of bounds"},
+        {"list_get([1, 2], 5)", "out of bounds"},
+        {"list_pop([1])", ""},
+        {"1 // 0", "Division by zero"},
+    };
+    for (std::size_t idx = 0; idx < error_cases.size(); ++idx) {
+        std::string body = "layer model(): int32:\n";
+        if (idx == 3) {
+            body += "  xs: [int32] = []\n  xs = list_pop(xs)\n  return 0\n";
+        } else if (idx < 2) {
+            body += "  s = " + error_cases[idx].first + "\n  return len(s)\n";
+        } else {
+            body += "  return " + error_cases[idx].first + "\n";
+        }
+        auto lowered = compile_to_fe(body);
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
+            std::cerr << "executor-runtime-error[" << idx << "]: compile failed: "
+                      << diagnostic->toString() << '\n';
+            return false;
+        }
+        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        if (std::holds_alternative<GraphExecutionResult>(exec)) {
+            std::cerr << "executor-runtime-error[" << idx << "]: expected runtime error\n";
+            return false;
+        }
+        if (!error_cases[idx].second.empty() &&
+            std::get<Diagnostic>(exec).toString().find(error_cases[idx].second) == std::string::npos) {
+            std::cerr << "executor-runtime-error[" << idx << "]: unexpected diagnostic: "
+                      << std::get<Diagnostic>(exec).toString() << '\n';
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -645,6 +767,8 @@ int main() {
         loop_and_control_flow_execute(),
         structs_execute_with_copy_semantics(),
         enums_execute_with_structs_and_equality(),
+        strings_and_lists_execute(),
+        edge_cases_and_runtime_errors(),
     };
 
     for (bool check : checks) {
