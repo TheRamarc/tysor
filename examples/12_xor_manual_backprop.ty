@@ -1,0 +1,57 @@
+# 2-layer Tanh MLP solving XOR written from scratch in pure Tysor (manual backprop)
+# Run: ./build/tysor examples/12_xor_manual_backprop.ty
+
+config train_cfg:
+  lr: float32 = 0.25
+  max_epochs: int32 = 300
+
+fn tanh_backward(h: tensor[float32], grad_h: tensor[float32]): tensor[float32]:
+  return grad_h * (1.0 - h * h)
+
+layer forward_mlp(x: tensor[float32], w1: tensor[float32], b1: tensor[float32], w2: tensor[float32], b2: tensor[float32]): tensor[float32]:
+  h = (matmul(x, w1) + b1) -> Tanh()
+  return matmul(h, w2) + b2
+
+layer model(): None:
+  x = tensor([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])
+  target = tensor([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0]])
+
+  w1 = tensor([[0.4, -0.3, 0.6, -0.5], [0.5, 0.7, -0.4, 0.3]])
+  b1 = zeros(4)
+  w2 = tensor([[0.5, -0.4], [-0.3, 0.6], [0.4, -0.5], [-0.6, 0.3]])
+  b2 = zeros(2)
+
+  epoch = 0
+  loop:
+    epoch = epoch + 1
+
+    # Forward pass
+    h = (matmul(x, w1) + b1) -> Tanh()
+    logits = matmul(h, w2) + b2
+    loss = mean(cross_entropy(logits, target))
+
+    if epoch == 1 || epoch == 100 || epoch == 200 || epoch == train_cfg.max_epochs:
+      print("epoch", epoch, "loss =", loss)
+
+    if epoch >= train_cfg.max_epochs:
+      break
+
+    # Manual backpropagation
+    probs = logits -> Softmax()
+    dlogits = probs - target
+    dw2 = matmul(transpose(h), dlogits)
+    db2 = sum(dlogits, 0)
+
+    dh = matmul(dlogits, transpose(w2))
+    dz1 = tanh_backward(h, dh)
+    dw1 = matmul(transpose(x), dz1)
+    db1 = sum(dz1, 0)
+
+    # SGD update
+    w1 = w1 - dw1 * train_cfg.lr
+    b1 = b1 - db1 * train_cfg.lr
+    w2 = w2 - dw2 * train_cfg.lr
+    b2 = b2 - db2 * train_cfg.lr
+
+  preds = forward_mlp(x, w1, b1, w2, b2) -> Softmax()
+  print("final XOR probabilities:", preds)

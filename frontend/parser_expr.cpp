@@ -349,7 +349,7 @@ Type Parser::parseType() {
     if (name == "None") {
       return Type::noneType();
     }
-    failToken("Expected type", *token);
+    return Type::structType(std::move(name));
   }
   case TokenType::Tensor: {
     consume();

@@ -160,6 +160,9 @@ ParseResult Parser::parseProgram() {
       case TokenType::Config:
         program.configs.push_back(parseConfig());
         break;
+      case TokenType::Struct:
+        program.structs.push_back(parseStruct());
+        break;
       case TokenType::Ident:
         if (peekKind(1) == TokenType::Eq || peekKind(1) == TokenType::Colon) {
           program.globals.push_back(parseStmt());
@@ -252,6 +255,18 @@ Stmt Parser::parseStmt() {
         return makeStmt(span_of(start),
                         AssignStmt{std::move(name), std::move(init)});
       }
+    } else if (peekKind(1) == TokenType::Dot) {
+      Token start = *token;
+      auto target = parseMemberAccessExpression();
+      if (peekKind(0) == TokenType::Eq) {
+        consume();
+        auto value = parseExpression();
+        consumeTerminator();
+        return makeStmt(span_of(start),
+                        FieldAssignStmt{std::move(target), std::move(value)});
+      }
+      consumeTerminator();
+      return makeStmt(span_of(start), ExprStmt{std::move(target)});
     } else if (peekKind(1) == TokenType::OpenParen) {
       Token start = *token;
       auto expr = parseExpression();
@@ -427,6 +442,42 @@ Config Parser::parseConfig() {
     expect(TokenType::Dedent, "Expected DEDENT");
   }
   return Config{span_of(start), std::move(name), std::move(fields)};
+}
+
+StructDecl Parser::parseStruct() {
+  Token start = expect(TokenType::Struct, "Expected 'struct' keyword");
+  std::string name = consumeIdent("Expected struct name");
+  expect(TokenType::Colon, "Expected ':' after struct name");
+  while (peekKind(0) == TokenType::Newline) {
+    consume();
+  }
+
+  std::vector<Field> fields;
+  if (peekKind(0) == TokenType::Indent) {
+    consume();
+    while (peekKind(0) != TokenType::Dedent) {
+      if (peekKind(0) == TokenType::Newline) {
+        consume();
+        continue;
+      }
+      std::string field_name = consumeIdent("Expected field name");
+      Type type = Type::unknown();
+      if (peekKind(0) == TokenType::Colon) {
+        consume();
+        type = parseType();
+      }
+      ExprPtr init = nullptr;
+      if (peekKind(0) == TokenType::Eq) {
+        consume();
+        init = parseExpression();
+      }
+      fields.push_back(
+          Field{std::move(field_name), std::move(type), std::move(init)});
+      consumeTerminator();
+    }
+    expect(TokenType::Dedent, "Expected DEDENT");
+  }
+  return StructDecl{span_of(start), std::move(name), std::move(fields)};
 }
 
 std::vector<Arg> Parser::parseCallableArgs() {

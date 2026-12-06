@@ -78,6 +78,9 @@ void collect_stmt_symbols(const Stmt &stmt, std::set<std::string> &symbols) {
         } else if constexpr (std::is_same_v<T, AssignStmt>) {
           symbols.insert(value.name);
           collect_expr_identifiers(*value.value, symbols);
+        } else if constexpr (std::is_same_v<T, FieldAssignStmt>) {
+          collect_expr_identifiers(*value.target, symbols);
+          collect_expr_identifiers(*value.value, symbols);
         } else if constexpr (std::is_same_v<T, ReturnStmt>) {
           collect_expr_identifiers(*value.value, symbols);
         } else if constexpr (std::is_same_v<T, ExprStmt>) {
@@ -247,6 +250,11 @@ SemanticAnalyzer::validateDeclaredType(const Type &type,
   if (type.callableReturn) {
     return validateDeclaredType(*type.callableReturn, span);
   }
+  if (type.base == TypeBase::Struct) {
+    if (!type.structName || structs_.count(*type.structName) == 0) {
+      return error(span, "Unknown type '" + type.structName.value_or("") + "'");
+    }
+  }
   return std::nullopt;
 }
 
@@ -397,6 +405,8 @@ const char *semanticSymbolKindName(SemanticSymbolKind kind) {
     return "config";
   case SemanticSymbolKind::ConfigField:
     return "config_field";
+  case SemanticSymbolKind::Struct:
+    return "struct";
   case SemanticSymbolKind::Global:
     return "global";
   case SemanticSymbolKind::Parameter:
@@ -417,6 +427,8 @@ const char *semanticCallTargetKindName(SemanticCallTargetKind kind) {
     return "layer";
   case SemanticCallTargetKind::CallableLocal:
     return "callable_local";
+  case SemanticCallTargetKind::StructConstructor:
+    return "struct_constructor";
   }
   return "function";
 }

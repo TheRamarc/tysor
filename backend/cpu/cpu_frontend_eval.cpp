@@ -137,6 +137,107 @@ private:
     return std::nullopt;
   }
 
+  RuntimeValue *lookup_var_mut(const std::string &name) {
+    for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
+      auto found = scope->find(name);
+      if (found != scope->end()) {
+        return &found->second;
+      }
+    }
+    return nullptr;
+  }
+
+  std::optional<Diagnostic>
+  set_struct_field_cow(RuntimeValue &target,
+                       const std::vector<std::string> &field_path,
+                       std::size_t depth, RuntimeValue new_val) {
+    auto *s = std::get_if<RuntimeStruct>(&target);
+    if (s == nullptr || !s->storage) {
+      return runtime_error("Cannot assign field on non-struct runtime value");
+    }
+    if (s->storage.use_count() > 1) {
+      s->storage = std::make_shared<RuntimeStructStorage>(*s->storage);
+    }
+    const std::string &fname = field_path[depth];
+    auto field_it = s->storage->fields.find(fname);
+    if (field_it == s->storage->fields.end()) {
+      return runtime_error("Unknown runtime field '" + fname + "' on struct '" +
+                           s->type_name + "'");
+    }
+    if (depth + 1 == field_path.size()) {
+      field_it->second = std::move(new_val);
+      return std::nullopt;
+    }
+    return set_struct_field_cow(field_it->second, field_path, depth + 1,
+                                std::move(new_val));
+  }
+
+  static std::variant<bool, Diagnostic>
+  runtime_values_equal(const RuntimeValue &lhs, const RuntimeValue &rhs) {
+    if (std::holds_alternative<std::monostate>(lhs) ||
+        std::holds_alternative<std::monostate>(rhs)) {
+      return std::holds_alternative<std::monostate>(lhs) &&
+             std::holds_alternative<std::monostate>(rhs);
+    }
+    if (std::holds_alternative<bool>(lhs) &&
+        std::holds_alternative<bool>(rhs)) {
+      return std::get<bool>(lhs) == std::get<bool>(rhs);
+    }
+    if (std::holds_alternative<std::string>(lhs) &&
+        std::holds_alternative<std::string>(rhs)) {
+      return std::get<std::string>(lhs) == std::get<std::string>(rhs);
+    }
+    if (std::holds_alternative<RuntimeStruct>(lhs) &&
+        std::holds_alternative<RuntimeStruct>(rhs)) {
+      const auto &ls = std::get<RuntimeStruct>(lhs);
+      const auto &rs = std::get<RuntimeStruct>(rhs);
+      if (ls.type_name != rs.type_name) {
+        return false;
+      }
+      if (ls.storage == rs.storage) {
+        return true;
+      }
+      if (!ls.storage || !rs.storage) {
+        return !ls.storage && !rs.storage;
+      }
+      if (ls.storage->field_order != rs.storage->field_order) {
+        return false;
+      }
+      for (const auto &fname : ls.storage->field_order) {
+        auto lit = ls.storage->fields.find(fname);
+        auto rit = rs.storage->fields.find(fname);
+        if (lit == ls.storage->fields.end() ||
+            rit == rs.storage->fields.end()) {
+          return false;
+        }
+        TYSOR_ASSIGN_OR_RETURN(bool eq,
+                               runtime_values_equal(lit->second, rit->second));
+        if (!eq) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (std::holds_alternative<SimpleTensor>(lhs) &&
+        std::holds_alternative<SimpleTensor>(rhs)) {
+      const auto &lt = std::get<SimpleTensor>(lhs);
+      const auto &rt = std::get<SimpleTensor>(rhs);
+      if (lt.shape != rt.shape || lt.dtype != rt.dtype ||
+          lt.data.size() != rt.data.size()) {
+        return false;
+      }
+      for (std::size_t i = 0; i < lt.data.size(); ++i) {
+        if (std::abs(lt.data[i] - rt.data[i]) >= 1e-12) {
+          return false;
+        }
+      }
+      return true;
+    }
+    TYSOR_ASSIGN_OR_RETURN(double l, require_number(lhs));
+    TYSOR_ASSIGN_OR_RETURN(double r, require_number(rhs));
+    return std::abs(l - r) < 1e-12;
+  }
+
   std::variant<RuntimeValue, Diagnostic>
   invoke_callable(const CallableView &callable,
                   const std::vector<RuntimeValue> &args) {
@@ -204,6 +305,16 @@ private:
       TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(assign->value));
       assign_var(assign->name, std::move(val));
       return std::nullopt;
+    }
+    if (const auto *field_assign = std::get_if<FeFieldAssignStmt>(&stmt.kind)) {
+      RuntimeValue *root_var = lookup_var_mut(field_assign->rootVar);
+      if (root_var == nullptr) {
+        return runtime_error("Undefined runtime variable '" +
+                             field_assign->rootVar + "'");
+      }
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(field_assign->value));
+      return set_struct_field_cow(*root_var, field_assign->fieldPath, 0,
+                                  std::move(val));
     }
     if (const auto *expr_stmt = std::get_if<FeExprStmt>(&stmt.kind)) {
       if (std::holds_alternative<FeListExpr>(expr_stmt->value->kind)) {
@@ -352,6 +463,32 @@ private:
     if (const auto *apply = std::get_if<FeApplyExpr>(&expr->kind)) {
       return eval_apply(*apply, expr->type);
     }
+    if (const auto *construct = std::get_if<FeConstructExpr>(&expr->kind)) {
+      RuntimeStruct instance;
+      instance.type_name = construct->structName;
+      instance.storage = std::make_shared<RuntimeStructStorage>();
+      instance.storage->field_order.reserve(construct->fields.size());
+      for (const auto &field : construct->fields) {
+        TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(field.second));
+        instance.storage->field_order.push_back(field.first);
+        instance.storage->fields[field.first] = std::move(val);
+      }
+      return RuntimeValue{std::move(instance)};
+    }
+    if (const auto *access = std::get_if<FeFieldAccessExpr>(&expr->kind)) {
+      TYSOR_ASSIGN_OR_RETURN(RuntimeValue obj, eval_expr(access->object));
+      const auto *s = std::get_if<RuntimeStruct>(&obj);
+      if (s == nullptr || !s->storage) {
+        return runtime_error("Cannot access field '" + access->fieldName +
+                             "' on non-struct runtime value");
+      }
+      auto it = s->storage->fields.find(access->fieldName);
+      if (it == s->storage->fields.end()) {
+        return runtime_error("Unknown runtime field '" + access->fieldName +
+                             "' on struct '" + s->type_name + "'");
+      }
+      return it->second;
+    }
     return runtime_error("Unsupported expression in runtime interpreter");
   }
 
@@ -391,22 +528,7 @@ private:
     }
 
     if (binary.op == FeBinaryOp::Eq || binary.op == FeBinaryOp::NotEq) {
-      bool equal = false;
-      if (std::holds_alternative<std::monostate>(lhs) ||
-          std::holds_alternative<std::monostate>(rhs)) {
-        equal = std::holds_alternative<std::monostate>(lhs) &&
-                std::holds_alternative<std::monostate>(rhs);
-      } else if (std::holds_alternative<bool>(lhs) &&
-                 std::holds_alternative<bool>(rhs)) {
-        equal = std::get<bool>(lhs) == std::get<bool>(rhs);
-      } else if (std::holds_alternative<std::string>(lhs) &&
-                 std::holds_alternative<std::string>(rhs)) {
-        equal = std::get<std::string>(lhs) == std::get<std::string>(rhs);
-      } else {
-        TYSOR_ASSIGN_OR_RETURN(double l, require_number(lhs));
-        TYSOR_ASSIGN_OR_RETURN(double r, require_number(rhs));
-        equal = std::abs(l - r) < 1e-12;
-      }
+      TYSOR_ASSIGN_OR_RETURN(bool equal, runtime_values_equal(lhs, rhs));
       return RuntimeValue{binary.op == FeBinaryOp::Eq ? equal : !equal};
     }
 

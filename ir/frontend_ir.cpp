@@ -70,6 +70,9 @@ FrontendLowerer::FrontendLowerer(const Program& program, const SemanticInfo& sem
             configFieldCache_[config.name][field.name] = EvaluatedConfigField{};
         }
     }
+    for (const auto& s : program_.structs) {
+        structDefs_[s.name] = &s;
+    }
     for (const auto& symbol : semanticInfo_.symbols) {
         if (!symbol.owner && (symbol.kind == SemanticSymbolKind::BuiltinFunction ||
                               symbol.kind == SemanticSymbolKind::Function ||
@@ -94,6 +97,11 @@ FrontendResult FrontendLowerer::lower() {
             TYSOR_ASSIGN_OR_RETURN(FeTrain lowered_train, lowerTrainConfig(config));
             module.trains.push_back(std::move(lowered_train));
         }
+    }
+
+    for (const auto& s : program_.structs) {
+        TYSOR_ASSIGN_OR_RETURN(FeStructDecl lowered_struct, lowerStructDecl(s));
+        module.structs.push_back(std::move(lowered_struct));
     }
 
     currentSymbols_.clear();
@@ -149,6 +157,43 @@ std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerCallExpr(const Expr& e
         args.push_back(FeCallArg{arg.name, std::move(lowered)});
     }
     FeType resultType = lowerType(semantic_call->resultType);
+    if (semantic_call->target == SemanticCallTargetKind::StructConstructor) {
+        auto s_it = structDefs_.find(call.callee);
+        if (s_it == structDefs_.end()) {
+            return errorSpan(expr.span, "Frontend lowering missing struct definition for '" + call.callee + "'");
+        }
+        const StructDecl* s = s_it->second;
+        std::vector<FeExprPtr> slot_values(s->fields.size(), nullptr);
+        for (std::size_t idx = 0; idx < call.args.size(); ++idx) {
+            std::size_t field_idx = idx;
+            if (call.args[idx].name) {
+                auto found = std::find_if(s->fields.begin(), s->fields.end(), [&](const Field& f) {
+                    return f.name == *call.args[idx].name;
+                });
+                if (found == s->fields.end()) {
+                    return errorSpan(expr.span, "Unknown field '" + *call.args[idx].name + "' on struct '" + call.callee + "'");
+                }
+                field_idx = static_cast<std::size_t>(found - s->fields.begin());
+            }
+            if (field_idx >= s->fields.size()) {
+                return errorSpan(expr.span, "Too many constructor arguments for struct '" + call.callee + "'");
+            }
+            slot_values[field_idx] = args[idx].value;
+        }
+        std::vector<std::pair<std::string, FeExprPtr>> ordered_fields;
+        ordered_fields.reserve(s->fields.size());
+        for (std::size_t idx = 0; idx < s->fields.size(); ++idx) {
+            FeExprPtr val = slot_values[idx];
+            if (val == nullptr) {
+                if (s->fields[idx].init == nullptr) {
+                    return errorSpan(expr.span, "Missing required field '" + s->fields[idx].name + "' for struct '" + call.callee + "'");
+                }
+                TYSOR_ASSIGN_OR_RETURN(val, lowerExpr(*s->fields[idx].init));
+            }
+            ordered_fields.push_back({s->fields[idx].name, std::move(val)});
+        }
+        return FeExpr::construct(*arena_, call.callee, std::move(ordered_fields), resultType);
+    }
     if (semantic_call->target == SemanticCallTargetKind::CallableLocal) {
         auto symbol = findSymbol(call.callee);
         if (!symbol) {
@@ -164,12 +209,17 @@ std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerCallExpr(const Expr& e
 
 std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerBinaryExpr(const Expr& expr, const BinaryExpr& binary) {
     if (binary.op == TokenType::Dot) {
-        auto access = semanticConfigFieldAccessForExpr(expr);
-        if (!access) {
-            return errorSpan(expr.span, "Frontend lowering missing semantic config-field access info");
+        if (auto access = semanticConfigFieldAccessForExpr(expr)) {
+            TYSOR_ASSIGN_OR_RETURN(FeValue constant, evalConfigField(access->configName, access->fieldName, expr.span));
+            return FeExpr::constant(*arena_, std::move(constant), lowerType(access->fieldType));
         }
-        TYSOR_ASSIGN_OR_RETURN(FeValue constant, evalConfigField(access->configName, access->fieldName, expr.span));
-        return FeExpr::constant(*arena_, std::move(constant), lowerType(access->fieldType));
+        const auto* rhs_id = std::get_if<IdentifierExpr>(&binary.rhs->kind);
+        if (rhs_id == nullptr) {
+            return errorSpan(expr.span, "Expected field identifier after '.'");
+        }
+        TYSOR_ASSIGN_OR_RETURN(FeExprPtr object, lowerExpr(*binary.lhs));
+        TYSOR_ASSIGN_OR_RETURN(FeType type, requiredSemanticTypeForExpr(expr, "field access"));
+        return FeExpr::fieldAccess(*arena_, std::move(object), rhs_id->name, std::move(type));
     }
     TYSOR_ASSIGN_OR_RETURN(FeBinaryOp op, lowerBinaryOp(binary.op, expr.span));
     TYSOR_ASSIGN_OR_RETURN(FeExprPtr lhs, lowerExpr(*binary.lhs));
@@ -444,6 +494,32 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerAssignStmt(const Stmt& pa
     return FeStmt{FeAssignStmt{stmt.name, std::move(lowered)}};
 }
 
+std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerFieldAssignStmt(const Stmt& parent, const FieldAssignStmt& stmt) {
+    std::vector<std::string> field_path;
+    const Expr* cursor = stmt.target;
+    while (cursor != nullptr) {
+        if (const auto* binary = std::get_if<BinaryExpr>(&cursor->kind)) {
+            if (binary->op == TokenType::Dot) {
+                const auto* rhs_id = std::get_if<IdentifierExpr>(&binary->rhs->kind);
+                if (rhs_id == nullptr) {
+                    return errorSpan(parent.span, "Expected field identifier in field assignment");
+                }
+                field_path.push_back(rhs_id->name);
+                cursor = binary->lhs;
+                continue;
+            }
+        }
+        break;
+    }
+    const auto* root_id = cursor != nullptr ? std::get_if<IdentifierExpr>(&cursor->kind) : nullptr;
+    if (root_id == nullptr || field_path.empty()) {
+        return errorSpan(parent.span, "Field assignment target must be a variable field path");
+    }
+    std::reverse(field_path.begin(), field_path.end());
+    TYSOR_ASSIGN_OR_RETURN(FeExprPtr lowered_value, lowerExpr(*stmt.value));
+    return FeStmt{FeFieldAssignStmt{root_id->name, std::move(field_path), std::move(lowered_value)}};
+}
+
 std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerIfStmt(const Stmt& parent, const IfStmt& stmt) {
     (void)parent;
     TYSOR_ASSIGN_OR_RETURN(FeExprPtr condition, lowerExpr(*stmt.condition));
@@ -532,6 +608,8 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerStmt(const Stmt& stmt) {
                 return lowerVarDeclStmt(stmt, value);
             } else if constexpr (std::is_same_v<T, AssignStmt>) {
                 return lowerAssignStmt(stmt, value);
+            } else if constexpr (std::is_same_v<T, FieldAssignStmt>) {
+                return lowerFieldAssignStmt(stmt, value);
             } else if constexpr (std::is_same_v<T, ScopeStmt>) {
                 return errorSpan(stmt.span, "Nested standalone scope statements are not supported in FE lowering");
             } else if constexpr (std::is_same_v<T, IfStmt>) {
@@ -544,6 +622,20 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerStmt(const Stmt& stmt) {
         },
         stmt.kind
     );
+}
+
+std::variant<FeStructDecl, Diagnostic> FrontendLowerer::lowerStructDecl(const StructDecl& s) {
+    FeStructDecl lowered;
+    lowered.name = s.name;
+    lowered.fields.reserve(s.fields.size());
+    for (const auto& field : s.fields) {
+        FeExprPtr default_val = nullptr;
+        if (field.init != nullptr) {
+            TYSOR_ASSIGN_OR_RETURN(default_val, lowerExpr(*field.init));
+        }
+        lowered.fields.push_back(FeStructField{field.name, lowerType(field.type), default_val});
+    }
+    return lowered;
 }
 
 std::variant<FeFunction, Diagnostic> FrontendLowerer::lowerFunction(const Function& function) {

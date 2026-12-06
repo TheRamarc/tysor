@@ -57,6 +57,8 @@ std::string fe_type_to_string(const FeType& type) {
             return "callable -> " + (type.callableReturn ? fe_type_to_string(*type.callableReturn) : "void");
         case FeTypeKind::None:
             return "none";
+        case FeTypeKind::Struct:
+            return type.structName.value_or("struct");
     }
     return "unknown";
 }
@@ -204,6 +206,19 @@ void append_expr(std::ostringstream& out, const FeExprPtr& expr) {
                 append_expr(out, value.thenExpr);
                 out << " else ";
                 append_expr(out, value.elseExpr);
+            } else if constexpr (std::is_same_v<T, FeConstructExpr>) {
+                out << value.structName << '(';
+                for (std::size_t index = 0; index < value.fields.size(); ++index) {
+                    if (index != 0) {
+                        out << ", ";
+                    }
+                    out << value.fields[index].first << ": ";
+                    append_expr(out, value.fields[index].second);
+                }
+                out << ')';
+            } else if constexpr (std::is_same_v<T, FeFieldAccessExpr>) {
+                append_expr(out, value.object);
+                out << '.' << value.fieldName;
             }
         },
         expr->kind
@@ -226,6 +241,14 @@ void append_stmt(std::ostringstream& out, const FeStmt& stmt, std::size_t indent
                 out << '\n';
             } else if constexpr (std::is_same_v<T, FeAssignStmt>) {
                 out << "assign " << value.name << " = ";
+                append_expr(out, value.value);
+                out << '\n';
+            } else if constexpr (std::is_same_v<T, FeFieldAssignStmt>) {
+                out << "assign " << value.rootVar;
+                for (const auto& field : value.fieldPath) {
+                    out << '.' << field;
+                }
+                out << " = ";
                 append_expr(out, value.value);
                 out << '\n';
             } else if constexpr (std::is_same_v<T, FeReturnStmt>) {
@@ -393,6 +416,13 @@ FeType FeType::none() {
     return type;
 }
 
+FeType FeType::structType(std::string name) {
+    FeType type;
+    type.kind = FeTypeKind::Struct;
+    type.structName = std::move(name);
+    return type;
+}
+
 FeValue FeValue::none() {
     return FeValue{};
 }
@@ -493,6 +523,20 @@ FeExprPtr FeExpr::ifThenElse(Arena& arena, FeExprPtr condition, FeExprPtr thenEx
     return expr;
 }
 
+FeExprPtr FeExpr::construct(Arena& arena, std::string structName, std::vector<std::pair<std::string, FeExprPtr>> fields, FeType type) {
+    auto expr = arena.allocate<FeExpr>();
+    expr->type = std::move(type);
+    expr->kind = FeConstructExpr{std::move(structName), std::move(fields)};
+    return expr;
+}
+
+FeExprPtr FeExpr::fieldAccess(Arena& arena, FeExprPtr object, std::string fieldName, FeType type) {
+    auto expr = arena.allocate<FeExpr>();
+    expr->type = std::move(type);
+    expr->kind = FeFieldAccessExpr{std::move(object), std::move(fieldName)};
+    return expr;
+}
+
 FeType lowerType(const Type& type) {
     switch (type.base) {
         case TypeBase::Unknown:
@@ -544,6 +588,8 @@ FeType lowerType(const Type& type) {
                                                          : FeType::voidType());
         case TypeBase::None:
             return FeType::none();
+        case TypeBase::Struct:
+            return FeType::structType(type.structName.value_or(""));
     }
     return FeType::unknown();
 }
@@ -601,6 +647,9 @@ std::string frontendIrToString(const LoweredModule& module) {
     }
     for (const auto& train : module.trains) {
         out << "train " << train.name << " variants=" << train.variantCount << '\n';
+    }
+    for (const auto& s : module.structs) {
+        out << "struct " << s.name << " fields=" << s.fields.size() << '\n';
     }
     for (const auto& layer : module.layers) {
         out << "layer " << layer.name << '(';

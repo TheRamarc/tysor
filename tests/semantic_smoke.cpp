@@ -262,6 +262,74 @@ int main() {
             "  objective = loss\n",
             "Tuple-valued training config fields must have the same length"
         ),
+        analyze_ok(
+            "struct-valid-usage",
+            "struct Point:\n"
+            "  x: float64\n"
+            "  y: float64 = 0.0\n"
+            "\n"
+            "struct Rect:\n"
+            "  origin: Point\n"
+            "  label: str = \"box\"\n"
+            "\n"
+            "fn shift(p: Point, dx: float64): Point:\n"
+            "  p.x = p.x + dx\n"
+            "  return p\n"
+            "\n"
+            "layer model(): Point:\n"
+            "  p = Point(1.0, 2.0)\n"
+            "  p2 = Point(y: 4.0, x: 3.0)\n"
+            "  r = Rect(Point(x: 0.0))\n"
+            "  r.origin.x = p2.y\n"
+            "  return shift(p, r.origin.x)\n",
+            5
+        ),
+        analyze_fails(
+            "struct-recursive-cycle",
+            "struct Node:\n"
+            "  val: int32\n"
+            "  next: Node\n",
+            "Recursive struct definition"
+        ),
+        analyze_fails(
+            "struct-missing-required-field",
+            "struct Point:\n"
+            "  x: float64\n"
+            "  y: float64\n"
+            "\n"
+            "layer model(): Point:\n"
+            "  return Point(1.0)\n",
+            "Missing required field 'y'"
+        ),
+        analyze_fails(
+            "struct-unknown-field-access",
+            "struct Point:\n"
+            "  x: float64\n"
+            "\n"
+            "layer model(): float64:\n"
+            "  p = Point(1.0)\n"
+            "  return p.z\n",
+            "Unknown field 'z' on struct 'Point'"
+        ),
+        analyze_fails(
+            "struct-field-assign-type-mismatch",
+            "struct Point:\n"
+            "  x: float64\n"
+            "\n"
+            "layer model(): None:\n"
+            "  p = Point(1.0)\n"
+            "  p.x = \"bad\"\n",
+            "Field assignment type mismatch"
+        ),
+        analyze_fails(
+            "config-field-assign-rejected",
+            "config c:\n"
+            "  x: int32 = 1\n"
+            "\n"
+            "layer model(): None:\n"
+            "  c.x = 2\n",
+            "Cannot assign to config field"
+        ),
     };
 
     for (bool check : checks) {

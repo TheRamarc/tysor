@@ -32,6 +32,7 @@ enum class TokenType {
     Layer,          // "layer"
     Fn,             // "fn"
     Config,         // "config"
+    Struct,         // "struct"
     If,             // "if"
     Elif,           // "elif"
     Else,           // "else"

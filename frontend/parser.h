@@ -30,6 +30,7 @@ enum class TypeBase {
   Tuple,
   List,
   Callable,
+  Struct,
 };
 
 /**
@@ -46,6 +47,7 @@ struct Type {
   std::optional<std::string> tensorDtype;
   std::optional<std::string> tensorShapeExpr;
   std::optional<std::size_t> tensorRank;
+  std::optional<std::string> structName;
 
   // Default constructor
   Type() = default;
@@ -81,6 +83,7 @@ struct Type {
   static Type tuple(std::vector<Type> elements);
   static Type list(std::vector<Type> elements);
   static Type callable(std::optional<Type> returnType);
+  static Type structType(std::string name);
 };
 
 struct Expr;
@@ -370,6 +373,11 @@ struct AssignStmt {
   ExprPtr value;
 };
 
+struct FieldAssignStmt {
+  ExprPtr target;
+  ExprPtr value;
+};
+
 struct ScopeStmt {
   std::vector<Stmt> statements;
 };
@@ -406,7 +414,8 @@ struct ExprStmt {
 };
 
 using StmtKind = std::variant<ReturnStmt, ExprStmt, VarDecl, AssignStmt,
-                              ScopeStmt, IfStmt, LoopStmt, BreakStmt>;
+                              FieldAssignStmt, ScopeStmt, IfStmt, LoopStmt,
+                              BreakStmt>;
 
 struct Stmt {
   std::uint32_t id = 0;
@@ -448,9 +457,16 @@ struct Config {
   std::vector<Field> fields;
 };
 
+struct StructDecl {
+  SourceSpan span{};
+  std::string name;
+  std::vector<Field> fields;
+};
+
 struct Program {
   std::unique_ptr<Arena> arena;
   std::vector<Config> configs;
+  std::vector<StructDecl> structs;
   std::vector<Layer> layers;
   std::vector<Function> functions;
   std::vector<Stmt> globals;
@@ -502,6 +518,7 @@ private:
   Layer parseLayer();
   Function parseFunction();
   Config parseConfig();
+  StructDecl parseStruct();
   std::vector<Arg> parseCallableArgs();
   Type parseCallableReturnType(const std::string &colonError);
 

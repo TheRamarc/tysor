@@ -161,6 +161,16 @@ int main() {
                   "      break\n"
                   "  return total\n",
                   "loop i = 1 to 5"),
+      contains_ir("struct-construct-access-assign-ir",
+                  "struct Point:\n"
+                  "  x: float64\n"
+                  "  y: float64 = 2.0\n"
+                  "\n"
+                  "layer model(): float64:\n"
+                  "  p = Point(1.0)\n"
+                  "  p.y = 5.0\n"
+                  "  return p.x + p.y\n",
+                  "Point(x: 1, y: 2)"),
   };
 
   for (bool check : checks) {

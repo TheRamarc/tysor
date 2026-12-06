@@ -126,6 +126,21 @@ int main() {
             "    print(i)\n",
             "loop i = 1 to 20"
         ),
+        parse_ok(
+            "struct-decl-construct-and-field-assign",
+            "struct Point:\n"
+            "  x: float64\n"
+            "  y: float64 = 0.0\n"
+            "\n"
+            "fn move(p: Point): Point:\n"
+            "  p.x = 3.0\n"
+            "  return p\n"
+            "\n"
+            "layer model():\n"
+            "  q = Point(1.0, 2.0)\n"
+            "  print(q.x)\n",
+            "struct Point"
+        ),
         diagnostic_format_with_source(),
     };
 

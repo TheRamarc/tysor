@@ -243,6 +243,65 @@ SemanticAnalyzer::visitCall(const Expr &expr, const std::string &callee,
     return result;
   }
 
+  auto struct_iter = structs_.find(callee);
+  if (struct_iter != structs_.end()) {
+    const auto &fields = struct_iter->second;
+    std::vector<bool> assigned(fields.size(), false);
+    bool seen_named = false;
+    for (std::size_t index = 0; index < args.size(); ++index) {
+      std::size_t field_index = 0;
+      if (args[index].name) {
+        seen_named = true;
+        auto found = std::find_if(fields.begin(), fields.end(),
+                                  [&](const StructFieldInfo &f) {
+                                    return f.name == *args[index].name;
+                                  });
+        if (found == fields.end()) {
+          return error(span, "Unknown field '" + *args[index].name +
+                                 "' in constructor for struct '" + callee + "'");
+        }
+        field_index = static_cast<std::size_t>(found - fields.begin());
+      } else {
+        if (seen_named) {
+          return error(span, "Positional argument cannot follow named argument "
+                             "in constructor for struct '" + callee + "'");
+        }
+        if (index >= fields.size()) {
+          return error(span, "Struct '" + callee + "' expects at most " +
+                                 std::to_string(fields.size()) +
+                                 " argument(s), got " +
+                                 std::to_string(args.size()));
+        }
+        field_index = index;
+      }
+      if (assigned[field_index]) {
+        return error(span, "Duplicate value for field '" +
+                               fields[field_index].name + "' on struct '" +
+                               callee + "'");
+      }
+      TYSOR_ASSIGN_OR_RETURN(Type actual,
+                             analyzeExpr(*args[index].value, program));
+      if (!isCompatible(fields[field_index].type, actual)) {
+        return error(span, "Field '" + fields[field_index].name +
+                               "' on struct '" + callee +
+                               "' has incompatible type. Expected " +
+                               typeToString(fields[field_index].type) +
+                               ", got " + typeToString(actual));
+      }
+      assigned[field_index] = true;
+    }
+    for (std::size_t index = 0; index < fields.size(); ++index) {
+      if (!assigned[index] && fields[index].defaultValue == nullptr) {
+        return error(span, "Missing required field '" + fields[index].name +
+                               "' in constructor for struct '" + callee + "'");
+      }
+    }
+    Type result = Type::structType(callee);
+    recordCall(expr.id, span, callee, SemanticCallTargetKind::StructConstructor,
+               result, false);
+    return result;
+  }
+
   return error(span, "Undefined function or layer '" + callee + "'");
 }
 
@@ -282,9 +341,26 @@ SemanticAnalyzer::visitBinary(const Expr &expr, const Expr &lhs, const Expr &rhs
                                lhs_id->name + "'");
       }
     }
-    return error(
-        span,
-        "Only config field access of the form configName.field is supported");
+    if (rhs_id == nullptr) {
+      return error(span, "Expected field identifier after '.'");
+    }
+    TYSOR_ASSIGN_OR_RETURN(Type lhs_type, analyzeExpr(lhs, program));
+    if (lhs_type.base != TypeBase::Struct || !lhs_type.structName) {
+      return error(span, "Cannot access field '" + rhs_id->name +
+                             "' on non-struct type " + typeToString(lhs_type));
+    }
+    auto s_iter = structs_.find(*lhs_type.structName);
+    if (s_iter == structs_.end()) {
+      return error(span, "Unknown struct '" + *lhs_type.structName + "'");
+    }
+    auto f_iter = std::find_if(
+        s_iter->second.begin(), s_iter->second.end(),
+        [&](const StructFieldInfo &f) { return f.name == rhs_id->name; });
+    if (f_iter == s_iter->second.end()) {
+      return error(span, "Unknown field '" + rhs_id->name + "' on struct '" +
+                             *lhs_type.structName + "'");
+    }
+    return f_iter->type;
   }
 
   TYSOR_ASSIGN_OR_RETURN(Type lhs_type, analyzeExpr(lhs, program));

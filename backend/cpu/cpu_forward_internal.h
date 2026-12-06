@@ -10,6 +10,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -17,12 +19,24 @@
 
 namespace cpu_forward_detail {
 
+struct RuntimeStructStorage;
+
+struct RuntimeStruct {
+  std::string type_name;
+  std::shared_ptr<RuntimeStructStorage> storage;
+};
+
 // RuntimeValue includes callable closures because graph lowering represents
 // layer constructors and later application as separate graph operations.
 using RuntimeValue =
     std::variant<std::monostate, std::int64_t, double, bool, std::string,
                  SimpleTensor, LinearClosure, EmbeddingClosure,
-                 ActivationClosure>;
+                 ActivationClosure, RuntimeStruct>;
+
+struct RuntimeStructStorage {
+  std::vector<std::string> field_order;
+  std::map<std::string, RuntimeValue> fields;
+};
 
 struct RuntimeValueStore {
   explicit RuntimeValueStore(std::size_t size) : slots(size) {}

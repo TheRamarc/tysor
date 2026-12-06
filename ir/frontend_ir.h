@@ -35,6 +35,7 @@ enum class FeTypeKind {
     Callable,
     None,
     Str,
+    Struct,
 };
 
 // Lowered type. This is similar to parser Type, but belongs to Frontend IR so
@@ -69,6 +70,7 @@ struct FeType {
     // What it tracks: The number of dimensions of the tensor, if statically known.
     // What mutates it: Inferred or provided explicitly during tensor type instantiation; immutable.
     std::optional<std::size_t> tensorRank;
+    std::optional<std::string> structName;
 
     // Factory methods for creating common FeType instances.
     static FeType unknown();
@@ -93,6 +95,7 @@ struct FeType {
     static FeType voidType();
     static FeType none();
     static FeType str();
+    static FeType structType(std::string name);
 };
 
 // Compile-time value used for constants and evaluated config fields.
@@ -249,6 +252,16 @@ struct FeIfThenElseExpr {
     FeExprPtr elseExpr;
 };
 
+struct FeConstructExpr {
+    std::string structName;
+    std::vector<std::pair<std::string, FeExprPtr>> fields;
+};
+
+struct FeFieldAccessExpr {
+    FeExprPtr object;
+    std::string fieldName;
+};
+
 using FeExprKind = std::variant<
     FeConstantExpr,
     FeVarExpr,
@@ -257,7 +270,9 @@ using FeExprKind = std::variant<
     FeTupleExpr,
     FeListExpr,
     FeBinaryExpr,
-    FeIfThenElseExpr
+    FeIfThenElseExpr,
+    FeConstructExpr,
+    FeFieldAccessExpr
 >;
 
 // A lowered expression. Compared with AST Expr, this adds the resolved type and
@@ -283,6 +298,8 @@ struct FeExpr {
     static FeExprPtr list(Arena& arena, std::vector<FeExprPtr> elements, FeType type);
     static FeExprPtr binary(Arena& arena, FeBinaryOp op, FeExprPtr lhs, FeExprPtr rhs, FeType type);
     static FeExprPtr ifThenElse(Arena& arena, FeExprPtr condition, FeExprPtr thenExpr, FeExprPtr elseExpr, FeType type);
+    static FeExprPtr construct(Arena& arena, std::string structName, std::vector<std::pair<std::string, FeExprPtr>> fields, FeType type);
+    static FeExprPtr fieldAccess(Arena& arena, FeExprPtr object, std::string fieldName, FeType type);
 };
 
 struct FeStmt;
@@ -376,7 +393,13 @@ struct FeLoopStmt {
 
 struct FeBreakStmt {};
 
-using FeStmtKind = std::variant<FeVarDeclStmt, FeAssignStmt, FeReturnStmt, FeExprStmt, FeIfStmt, FeLoopStmt, FeBreakStmt>;
+struct FeFieldAssignStmt {
+    std::string rootVar;
+    std::vector<std::string> fieldPath;
+    FeExprPtr value;
+};
+
+using FeStmtKind = std::variant<FeVarDeclStmt, FeAssignStmt, FeFieldAssignStmt, FeReturnStmt, FeExprStmt, FeIfStmt, FeLoopStmt, FeBreakStmt>;
 
 // Lowered statement. AST ScopeStmt has already been expanded into vectors of
 // FeStmt inside functions, layers, and branches.
@@ -446,6 +469,17 @@ struct FeConfig {
     // What it tracks: Key-value pairs where values are compile-time evaluated FeValues.
     // What mutates it: Populated as config fields are resolved by the lowerer.
     std::map<std::string, FeValue> fields;
+};
+
+struct FeStructField {
+    std::string name;
+    FeType type;
+    FeExprPtr defaultValue = nullptr;
+};
+
+struct FeStructDecl {
+    std::string name;
+    std::vector<FeStructField> fields;
 };
 
 // Lowered training config. These vectors are the frontend's normalized view of
@@ -559,6 +593,7 @@ struct LoweredModule {
     // What it tracks: Lowered configuration blocks.
     // What mutates it: Appended to as the module is built.
     std::vector<FeConfig> configs;
+    std::vector<FeStructDecl> structs;
     // Why it exists: To define how to train the models in the module.
     // What it tracks: Lowered training blocks.
     // What mutates it: Appended to as the module is built.
@@ -624,6 +659,7 @@ private:
     // What it tracks: A mapping from config block names to their AST definitions.
     // What mutates it: Populated during initialization of the lowerer.
     std::map<std::string, const Config*> configDefs_;
+    std::map<std::string, const StructDecl*> structDefs_;
     // Arena for all allocated FeExprs during lowering
     std::unique_ptr<Arena> arena_;
     // Why it exists: To store memoized field results and prevent redundant work.
@@ -674,8 +710,10 @@ private:
     std::variant<FeStmt, Diagnostic> lowerExprStmt(const ExprStmt& stmt);
     std::variant<FeStmt, Diagnostic> lowerVarDeclStmt(const Stmt& parent, const VarDecl& stmt);
     std::variant<FeStmt, Diagnostic> lowerAssignStmt(const Stmt& parent, const AssignStmt& stmt);
+    std::variant<FeStmt, Diagnostic> lowerFieldAssignStmt(const Stmt& parent, const FieldAssignStmt& stmt);
     std::variant<FeStmt, Diagnostic> lowerIfStmt(const Stmt& parent, const IfStmt& stmt);
     std::variant<FeStmt, Diagnostic> lowerLoopStmt(const Stmt& parent, const LoopStmt& stmt);
+    std::variant<FeStructDecl, Diagnostic> lowerStructDecl(const StructDecl& s);
     std::variant<FeFunction, Diagnostic> lowerFunction(const Function& function);
     std::variant<FeLayer, Diagnostic> lowerLayer(const Layer& layer);
     std::variant<FeConfig, Diagnostic> lowerConfig(const Config& config);

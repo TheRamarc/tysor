@@ -122,6 +122,20 @@ to_graph_value(const RuntimeValue &value) {
   if (const auto *item = std::get_if<SimpleTensor>(&value)) {
     return *item;
   }
+  if (const auto *item = std::get_if<RuntimeStruct>(&value)) {
+    GraphRuntimeStruct out;
+    out.type_name = item->type_name;
+    out.storage = std::make_shared<GraphRuntimeStructStorage>();
+    if (item->storage) {
+      out.storage->field_order = item->storage->field_order;
+      for (const auto &kv : item->storage->fields) {
+        TYSOR_ASSIGN_OR_RETURN(GraphRuntimeValue converted,
+                               to_graph_value(kv.second));
+        out.storage->fields[kv.first] = std::move(converted);
+      }
+    }
+    return GraphRuntimeValue{std::move(out)};
+  }
   return runtime_error(
       "Runtime interpreter cannot materialize callable values");
 }
@@ -553,6 +567,48 @@ execute_graph_module(const GraphModule &module, const std::string &entry,
       options.collect_intermediate_values);
 }
 
+static void print_graph_value_inline(const GraphRuntimeValue &value,
+                                     std::ostream &os) {
+  if (std::holds_alternative<std::monostate>(value)) {
+    os << "None";
+  } else if (const auto *item = std::get_if<std::int64_t>(&value)) {
+    os << *item;
+  } else if (const auto *item = std::get_if<double>(&value)) {
+    os << *item;
+  } else if (const auto *item = std::get_if<bool>(&value)) {
+    os << (*item ? "true" : "false");
+  } else if (const auto *item = std::get_if<std::string>(&value)) {
+    os << *item;
+  } else if (const auto *tensor = std::get_if<SimpleTensor>(&value)) {
+    os << "tensor<shape=[";
+    for (std::size_t i = 0; i < tensor->shape.size(); ++i) {
+      if (i > 0) {
+        os << ", ";
+      }
+      os << tensor->shape[i];
+    }
+    os << "]>";
+  } else if (const auto *s = std::get_if<GraphRuntimeStruct>(&value)) {
+    os << s->type_name << '(';
+    if (s->storage) {
+      for (std::size_t i = 0; i < s->storage->field_order.size(); ++i) {
+        if (i > 0) {
+          os << ", ";
+        }
+        const std::string &fname = s->storage->field_order[i];
+        os << fname << ": ";
+        auto it = s->storage->fields.find(fname);
+        if (it != s->storage->fields.end()) {
+          print_graph_value_inline(it->second, os);
+        } else {
+          os << "None";
+        }
+      }
+    }
+    os << ')';
+  }
+}
+
 void print_graph_runtime_value(const GraphRuntimeValue &value) {
   if (const auto *tensor = std::get_if<SimpleTensor>(&value)) {
     print_tensor(*tensor);
@@ -569,6 +625,10 @@ void print_graph_runtime_value(const GraphRuntimeValue &value) {
     std::cout << "value=" << (*item ? "true" : "false") << '\n';
   } else if (const auto *item = std::get_if<std::string>(&value)) {
     std::cout << "value=" << *item << '\n';
+  } else if (const auto *item = std::get_if<GraphRuntimeStruct>(&value)) {
+    std::cout << "value=";
+    print_graph_value_inline(*item, std::cout);
+    std::cout << '\n';
   }
   std::cout << "------------------------\n";
 }

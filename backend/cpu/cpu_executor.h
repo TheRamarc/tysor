@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -23,7 +24,19 @@ struct GraphExecutorOptions {
     std::map<std::string, SimpleTensor>* persistent_parameters = nullptr;
 };
 
-using GraphRuntimeValue = std::variant<std::monostate, std::int64_t, double, bool, std::string, SimpleTensor>;
+struct GraphRuntimeStructStorage;
+
+struct GraphRuntimeStruct {
+    std::string type_name;
+    std::shared_ptr<GraphRuntimeStructStorage> storage;
+};
+
+using GraphRuntimeValue = std::variant<std::monostate, std::int64_t, double, bool, std::string, SimpleTensor, GraphRuntimeStruct>;
+
+struct GraphRuntimeStructStorage {
+    std::vector<std::string> field_order;
+    std::map<std::string, GraphRuntimeValue> fields;
+};
 
 struct GraphExecutionResult {
     std::map<std::size_t, GraphRuntimeValue> values;

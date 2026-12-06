@@ -354,25 +354,27 @@ bool none_return_and_implicit_none_execute() {
     return true;
 }
 
+std::variant<LoweredModule, Diagnostic> compile_to_fe(const std::string& source) {
+    TokenizeResult tokenized = tokenizeWithDiagnostic(source);
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&tokenized)) {
+        return *diagnostic;
+    }
+    Parser parser(std::get<std::vector<Token>>(std::move(tokenized)));
+    ParseResult parsed = parser.parseProgram();
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&parsed)) {
+        return *diagnostic;
+    }
+    SemanticAnalyzer analyzer;
+    SemanticResult semantic_result = analyzer.analyzeWithInfo(std::get<Program>(parsed));
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&semantic_result)) {
+        return *diagnostic;
+    }
+    FrontendLowerer lowerer(std::get<Program>(parsed), std::get<SemanticInfo>(semantic_result));
+    return lowerer.lower();
+}
+
 bool loop_and_control_flow_execute() {
-    auto compile = [](const std::string& source) -> std::variant<LoweredModule, Diagnostic> {
-        TokenizeResult tokenized = tokenizeWithDiagnostic(source);
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&tokenized)) {
-            return *diagnostic;
-        }
-        Parser parser(std::get<std::vector<Token>>(std::move(tokenized)));
-        ParseResult parsed = parser.parseProgram();
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&parsed)) {
-            return *diagnostic;
-        }
-        SemanticAnalyzer analyzer;
-        SemanticResult semantic_result = analyzer.analyzeWithInfo(std::get<Program>(parsed));
-        if (const auto* diagnostic = std::get_if<Diagnostic>(&semantic_result)) {
-            return *diagnostic;
-        }
-        FrontendLowerer lowerer(std::get<Program>(parsed), std::get<SemanticInfo>(semantic_result));
-        return lowerer.lower();
-    };
+    auto compile = compile_to_fe;
 
     // Range loop 1 to 5 (half-open: 1 + 2 + 3 + 4 = 10) + anonymous range (3 iters = 30)
     {
@@ -464,6 +466,91 @@ bool loop_and_control_flow_execute() {
     return true;
 }
 
+bool structs_execute_with_copy_semantics() {
+    // Positional, named, default, copy-on-assign, nested mutation, fn pass-by-value, and struct return
+    {
+        auto lowered = compile_to_fe(
+            "struct Point:\n"
+            "  x: float64\n"
+            "  y: float64 = 2.0\n"
+            "\n"
+            "struct Rect:\n"
+            "  origin: Point\n"
+            "  w: float64\n"
+            "\n"
+            "fn bump_x(p: Point, dx: float64): Point:\n"
+            "  p.x = p.x + dx\n"
+            "  return p\n"
+            "\n"
+            "layer model(): float64:\n"
+            "  p1 = Point(1.0)\n"
+            "  p2 = p1\n"
+            "  p2.x = 10.0\n"
+            "  p3 = bump_x(p1, 5.0)\n"
+            "  r1 = Rect(origin: Point(y: 4.0, x: 3.0), w: 8.0)\n"
+            "  r2 = r1\n"
+            "  r2.origin.x = 50.0\n"
+            "  same = p1 == Point(1.0, 2.0)\n"
+            "  if !same:\n"
+            "    return -1.0\n"
+            "  return p1.x + p2.x + p3.x + r1.origin.x + r2.origin.x + r1.w\n"
+        );
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
+            std::cerr << "executor-struct-copy: compile failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
+            std::cerr << "executor-struct-copy: run failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        const auto& outputs = std::get<GraphExecutionResult>(exec).outputs;
+        // Expected: p1.x(1) + p2.x(10) + p3.x(6) + r1.origin.x(3) + r2.origin.x(50) + r1.w(8) = 78.0
+        if (outputs.size() != 1 || std::abs(std::get<double>(outputs.begin()->second) - 78.0) > 1e-9) {
+            std::cerr << "executor-struct-copy: expected 78.0\n";
+            return false;
+        }
+    }
+
+    // Returning a struct directly into GraphExecutionResult + tensor field inside struct
+    {
+        auto lowered = compile_to_fe(
+            "struct State:\n"
+            "  step: int32\n"
+            "  w: tensor[float32]\n"
+            "\n"
+            "layer model(): State:\n"
+            "  s = State(0, ones(2, 2))\n"
+            "  s.step = s.step + 1\n"
+            "  s.w = s.w + ones(2, 2)\n"
+            "  return s\n"
+        );
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
+            std::cerr << "executor-struct-tensor: compile failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
+            std::cerr << "executor-struct-tensor: run failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        const auto& outputs = std::get<GraphExecutionResult>(exec).outputs;
+        if (outputs.size() != 1 || !std::holds_alternative<GraphRuntimeStruct>(outputs.begin()->second)) {
+            std::cerr << "executor-struct-tensor: expected GraphRuntimeStruct output\n";
+            return false;
+        }
+        const auto& st = std::get<GraphRuntimeStruct>(outputs.begin()->second);
+        if (st.type_name != "State" ||
+            std::get<std::int64_t>(st.storage->fields.at("step")) != 1 ||
+            std::abs(std::get<SimpleTensor>(st.storage->fields.at("w")).data[0] - 2.0f) > 1e-6f) {
+            std::cerr << "executor-struct-tensor: unexpected struct fields\n";
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -477,6 +564,7 @@ int main() {
         print_builtin_executes(),
         none_return_and_implicit_none_execute(),
         loop_and_control_flow_execute(),
+        structs_execute_with_copy_semantics(),
     };
 
     for (bool check : checks) {

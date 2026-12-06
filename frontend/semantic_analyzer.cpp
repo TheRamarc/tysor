@@ -51,6 +51,7 @@ void SemanticAnalyzer::beginAnalysis() {
   functions_.clear();
   layers_.clear();
   configs_.clear();
+  structs_.clear();
   registerBuiltins();
   lastExprType_ = Type::noneType();
   currentReturnType_.reset();
@@ -82,6 +83,9 @@ void SemanticAnalyzer::registerBuiltins() {
 // U-Review
 std::optional<Diagnostic> SemanticAnalyzer::analyze(const Program &program) {
   if (auto diagnostic = collectConfigs(program)) {
+    return diagnostic;
+  }
+  if (auto diagnostic = collectStructs(program)) {
     return diagnostic;
   }
   if (auto diagnostic = collectLayers(program)) {
@@ -151,6 +155,106 @@ SemanticAnalyzer::collectConfigs(const Program &program) {
 }
 
 std::optional<Diagnostic>
+SemanticAnalyzer::collectStructs(const Program &program) {
+  for (const auto &s : program.structs) {
+    if (structs_.count(s.name) != 0) {
+      return error(s.span, "Duplicate struct '" + s.name + "'");
+    }
+    if (configs_.count(s.name) != 0 || functions_.count(s.name) != 0) {
+      return error(s.span,
+                   "Struct '" + s.name +
+                       "' conflicts with an existing config or builtin");
+    }
+    structs_[s.name] = {};
+    recordSymbol(SemanticSymbol{s.name, SemanticSymbolKind::Struct,
+                                Type::structType(s.name), 0, std::nullopt,
+                                s.span});
+  }
+
+  for (const auto &s : program.structs) {
+    std::set<std::string> seen_fields;
+    std::vector<StructFieldInfo> infos;
+    infos.reserve(s.fields.size());
+    for (const auto &field : s.fields) {
+      if (seen_fields.count(field.name) != 0) {
+        return error(s.span, "Duplicate field '" + field.name +
+                                 "' in struct '" + s.name + "'");
+      }
+      if (auto diagnostic = validateDeclaredType(field.type, s.span)) {
+        return diagnostic;
+      }
+      seen_fields.insert(field.name);
+      infos.push_back(StructFieldInfo{field.name, field.type, field.init});
+    }
+    structs_[s.name] = std::move(infos);
+  }
+
+  for (const auto &s : program.structs) {
+    for (const auto &field : s.fields) {
+      if (!field.init) {
+        continue;
+      }
+      auto analyzed = analyzeExpr(*field.init, program);
+      if (const auto *diagnostic = std::get_if<Diagnostic>(&analyzed)) {
+        return *diagnostic;
+      }
+      Type init_type = std::get<Type>(std::move(analyzed));
+      if (!isCompatible(field.type, init_type)) {
+        return error(s.span, "Default value for field '" + field.name +
+                                 "' in struct '" + s.name +
+                                 "' has incompatible type. Expected " +
+                                 typeToString(field.type) + ", got " +
+                                 typeToString(init_type));
+      }
+    }
+  }
+
+  std::map<std::string, int> visit_state;
+  auto check_type_cycle = [&](auto &self, const Type &type,
+                              const SourceSpan &span) -> std::optional<Diagnostic> {
+    if (type.base == TypeBase::Struct && type.structName) {
+      const std::string &target = *type.structName;
+      int state = visit_state[target];
+      if (state == 1) {
+        return error(span, "Recursive struct definition involving '" +
+                               target + "' is not allowed");
+      }
+      if (state == 0) {
+        visit_state[target] = 1;
+        auto it = structs_.find(target);
+        if (it != structs_.end()) {
+          for (const auto &f : it->second) {
+            if (auto diagnostic = self(self, f.type, span)) {
+              return diagnostic;
+            }
+          }
+        }
+        visit_state[target] = 2;
+      }
+      return std::nullopt;
+    }
+    if (type.base == TypeBase::Tuple || type.base == TypeBase::List) {
+      for (const auto &elem : type.elements) {
+        if (auto diagnostic = self(self, elem, span)) {
+          return diagnostic;
+        }
+      }
+    }
+    return std::nullopt;
+  };
+
+  for (const auto &s : program.structs) {
+    if (visit_state[s.name] == 0) {
+      if (auto diagnostic = check_type_cycle(
+              check_type_cycle, Type::structType(s.name), s.span)) {
+        return diagnostic;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<Diagnostic>
 SemanticAnalyzer::collectLayers(const Program &program) {
   for (const auto &layer : program.layers) {
     if (auto diagnostic = validateDeclaredType(layer.returnType, layer.span)) {
@@ -165,10 +269,10 @@ SemanticAnalyzer::collectLayers(const Program &program) {
       return error(layer.span, "Duplicate layer '" + layer.name + "'");
     }
     // need attention
-    if (functions_.count(layer.name) != 0) {
+    if (functions_.count(layer.name) != 0 || structs_.count(layer.name) != 0) {
       return error(layer.span,
                    "Layer '" + layer.name +
-                       "' conflicts with an existing function or builtin");
+                       "' conflicts with an existing declaration or builtin");
     }
     const auto minArity = static_cast<std::size_t>(
         std::count_if(layer.args.begin(), layer.args.end(),
@@ -198,7 +302,8 @@ SemanticAnalyzer::collectFunctions(const Program &program) {
       }
     }
     if (functions_.count(function.name) != 0 ||
-        layers_.count(function.name) != 0) {
+        layers_.count(function.name) != 0 ||
+        structs_.count(function.name) != 0) {
       return error(function.span,
                    "Function '" + function.name +
                        "' conflicts with an existing declaration");
@@ -312,6 +417,53 @@ SemanticAnalyzer::analyzeAssignStmt(const AssignStmt &value,
     }
     recordAssignment(nodeId, span, value.name, symbol->kind, symbol->type,
                      valueType);
+  }
+  return std::nullopt;
+}
+
+std::optional<Diagnostic>
+SemanticAnalyzer::analyzeFieldAssignStmt(const FieldAssignStmt &value,
+                                         const SourceSpan &span,
+                                         const Program &program) {
+  const Expr *cursor = value.target;
+  while (cursor != nullptr) {
+    if (const auto *binary = std::get_if<BinaryExpr>(&cursor->kind)) {
+      if (binary->op == TokenType::Dot) {
+        cursor = binary->lhs;
+        continue;
+      }
+    }
+    break;
+  }
+  const auto *root_id =
+      cursor != nullptr ? std::get_if<IdentifierExpr>(&cursor->kind) : nullptr;
+  if (root_id == nullptr) {
+    return error(span, "Field assignment target must be a variable");
+  }
+  if (findVar(root_id->name) == nullptr) {
+    if (configs_.count(root_id->name) != 0) {
+      return error(span, "Cannot assign to config field on '" + root_id->name +
+                             "'");
+    }
+    return error(span, "Undefined variable '" + root_id->name + "'");
+  }
+
+  auto analyzed_target = analyzeExpr(*value.target, program);
+  if (const auto *diagnostic = std::get_if<Diagnostic>(&analyzed_target)) {
+    return *diagnostic;
+  }
+  Type target_type = std::get<Type>(std::move(analyzed_target));
+
+  auto analyzed_value = analyzeExpr(*value.value, program);
+  if (const auto *diagnostic = std::get_if<Diagnostic>(&analyzed_value)) {
+    return *diagnostic;
+  }
+  Type rhs_type = std::get<Type>(std::move(analyzed_value));
+
+  if (!isCompatible(target_type, rhs_type)) {
+    return error(span, "Field assignment type mismatch. Expected " +
+                           typeToString(target_type) + ", got " +
+                           typeToString(rhs_type));
   }
   return std::nullopt;
 }
@@ -460,6 +612,8 @@ SemanticAnalyzer::analyzeStmt(const Stmt &stmt, const Program &program) {
           return analyzeVarDeclStmt(value, stmt.id, stmt.span, program);
         } else if constexpr (std::is_same_v<T, AssignStmt>) {
           return analyzeAssignStmt(value, stmt.id, stmt.span, program);
+        } else if constexpr (std::is_same_v<T, FieldAssignStmt>) {
+          return analyzeFieldAssignStmt(value, stmt.span, program);
         } else if constexpr (std::is_same_v<T, ScopeStmt>) {
           return analyzeScopeStmt(value, program);
         } else if constexpr (std::is_same_v<T, IfStmt>) {
@@ -625,6 +779,10 @@ bool SemanticAnalyzer::isCompatible(const Type &target,
               target.elements.begin(), target.elements.end(),
               [&](const Type &lhs) { return isCompatible(lhs, rhs); });
         });
+  }
+  if (target.base == TypeBase::Struct) {
+    return target.structName && source.structName &&
+           *target.structName == *source.structName;
   }
   if (target.base == TypeBase::Callable) {
     // here if we do 'c : callable' it doesn't have callableReturn, we need to

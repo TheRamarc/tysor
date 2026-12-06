@@ -32,7 +32,7 @@ tysor hello.ty
 
 ### Comments and Indentation
 - Comments start with `#` and run to the end of the line.
-- Blocks after `:` (inside `layer`, `fn`, `config`, `if`, `elif`, `else`, `loop`) use **indentation**, just like Python. Keep indentation consistent within each block.
+- Blocks after `:` (inside `struct`, `layer`, `fn`, `config`, `if`, `elif`, `else`, `loop`) use **indentation**, just like Python. Keep indentation consistent within each block.
 - Statements end with a newline or `;`.
 - Expressions inside `(...)` or `[...]` can span multiple lines without indentation rules, and lines starting with `->` automatically continue the previous pipeline:
 
@@ -303,9 +303,42 @@ layer model():
 
 ---
 
-## 10. Configuration (`config`) and Training
+## 10. Structs & Configuration (`struct`, `config`)
 
-### Constant Configs
+### Structs (`struct`)
+Use `struct` to group typed data fields with value (copy) semantics:
+
+```tysor
+struct Point:
+  x: float64
+  y: float64 = 0.0
+
+struct Rect:
+  origin: Point
+  w: float64 = 1.0
+  h: float64 = 1.0
+
+fn shift_x(p: Point, dx: float64): Point:
+  p.x = p.x + dx
+  return p
+
+layer model(): None:
+  p1 = Point(1.0, 2.0)        # positional construction
+  p2 = Point(x: 3.0)          # named arguments + default y = 0.0
+  p3 = p1                     # copies p1 (value semantics)
+  p3.x = 10.0                 # p1.x remains 1.0
+
+  shifted = shift_x(p1, 5.0)  # p1 passed by value (p1.x remains 1.0)
+  rect = Rect(Point(0.0, 0.0), w: 4.0, h: 2.0)
+  print("p1 =", p1, "shifted =", shifted, "rect.origin.x =", rect.origin.x)
+```
+
+- **Data fields only**: Every field has `name: Type` or `name: Type = default_expr`. Methods inside `struct` are not supported; pass structs to `fn` or `layer` instead.
+- **Value/copy semantics**: Assigning a struct (`p3 = p1`), mutating a nested field (`r2.origin.x = 5.0`), or passing a struct into a function preserves value independence of the original copy.
+- **No recursive structs**: Directly or indirectly self-referential `struct` definitions are rejected semantically.
+- **Backend Note**: Code using `struct` runs on the host CPU backend (`--run`).
+
+### Constant Configs (`config`)
 Use `config` to group hyperparameters and compile-time constants, then read them anywhere with `configName.field`:
 
 ```tysor
@@ -319,7 +352,7 @@ layer model(x: tensor[float32, [2, 3]]): tensor[float32]:
   return proj(x) -> scale(hparams.scale_by)
 ```
 
-Only `configName.field` access is supported with `.`.
+`configName.field` constants are read-only; mutating config fields is a semantic error.
 
 ### Training Configs (`config model:`)
 To train `layer model` with `--train`, add a `config model:` block using untyped training fields:

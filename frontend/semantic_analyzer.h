@@ -24,6 +24,7 @@ enum class SemanticSymbolKind {
   Layer,
   Config,
   ConfigField,
+  Struct,
   Global,
   Parameter,
   Local,
@@ -37,6 +38,13 @@ enum class SemanticCallTargetKind {
   Function,
   Layer,
   CallableLocal,
+  StructConstructor,
+};
+
+struct StructFieldInfo {
+  std::string name;
+  Type type;
+  ExprPtr defaultValue = nullptr;
 };
 
 /**
@@ -487,6 +495,7 @@ private:
    * `Config` AST nodes.
    */
   std::map<std::string, std::map<std::string, Type>> configs_;
+  std::map<std::string, std::vector<StructFieldInfo>> structs_;
 
   /**
    * @brief The deduced type of the last evaluated expression.
@@ -588,6 +597,7 @@ private:
   void registerBuiltins();
   std::optional<Diagnostic> analyze(const Program &program);
   std::optional<Diagnostic> collectConfigs(const Program &program);
+  std::optional<Diagnostic> collectStructs(const Program &program);
   std::optional<Diagnostic> collectLayers(const Program &program);
   std::optional<Diagnostic> collectFunctions(const Program &program);
   std::optional<Diagnostic> analyzeStmt(const Stmt &stmt,
@@ -605,6 +615,9 @@ private:
                                               std::uint32_t nodeId,
                                               const SourceSpan &span,
                                               const Program &program);
+  std::optional<Diagnostic> analyzeFieldAssignStmt(const FieldAssignStmt &value,
+                                                   const SourceSpan &span,
+                                                   const Program &program);
   std::optional<Diagnostic> analyzeScopeStmt(const ScopeStmt &value,
                                              const Program &program);
   std::optional<Diagnostic> analyzeIfStmt(const IfStmt &value,

@@ -41,7 +41,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "^\\s*(layer|fn|config)\\s+([A-Za-z][A-Za-z0-9_]*)",
+          "match": "^\\s*(layer|fn|config|struct)\\s+([A-Za-z][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.type.function.tysor" },
             "2": { "name": "entity.name.function.tysor" }
@@ -57,7 +57,7 @@
         },
         {
           "name": "storage.type.tysor",
-          "match": "\\b(layer|fn|config)\\b"
+          "match": "\\b(layer|fn|config|struct)\\b"
         }
       ]
     },

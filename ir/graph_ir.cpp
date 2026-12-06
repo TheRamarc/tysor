@@ -93,6 +93,8 @@ std::string fe_type_to_graph_string(const FeType& type) {
             return "callable -> " + (type.callableReturn ? fe_type_to_graph_string(*type.callableReturn) : "void");
         case FeTypeKind::None:
             return "None";
+        case FeTypeKind::Struct:
+            return type.structName.value_or("struct");
     }
     return "unknown";
 }

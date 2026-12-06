@@ -25,6 +25,49 @@ unary_tensor_result(const GraphNode &op, const RuntimeValueStore &values,
   }
 }
 
+void print_runtime_value_inline(const RuntimeValue &val) {
+  if (const auto *item = std::get_if<std::int64_t>(&val)) {
+    std::cout << *item;
+  } else if (const auto *item = std::get_if<double>(&val)) {
+    std::cout << *item;
+  } else if (const auto *item = std::get_if<bool>(&val)) {
+    std::cout << (*item ? "true" : "false");
+  } else if (const auto *item = std::get_if<std::string>(&val)) {
+    std::cout << *item;
+  } else if (std::holds_alternative<std::monostate>(val)) {
+    std::cout << "None";
+  } else if (const auto *tensor = std::get_if<SimpleTensor>(&val)) {
+    std::cout << "tensor<shape=[";
+    for (std::size_t i = 0; i < tensor->shape.size(); ++i) {
+      if (i > 0) {
+        std::cout << ", ";
+      }
+      std::cout << tensor->shape[i];
+    }
+    std::cout << "]>";
+  } else if (const auto *s = std::get_if<RuntimeStruct>(&val)) {
+    std::cout << s->type_name << '(';
+    if (s->storage) {
+      for (std::size_t i = 0; i < s->storage->field_order.size(); ++i) {
+        if (i > 0) {
+          std::cout << ", ";
+        }
+        const std::string &fname = s->storage->field_order[i];
+        std::cout << fname << ": ";
+        auto it = s->storage->fields.find(fname);
+        if (it != s->storage->fields.end()) {
+          print_runtime_value_inline(it->second);
+        } else {
+          std::cout << "None";
+        }
+      }
+    }
+    std::cout << ')';
+  } else {
+    std::cout << "<value>";
+  }
+}
+
 } // namespace
 
 std::variant<RuntimeValue, Diagnostic>
@@ -73,18 +116,8 @@ execute_primitive(const GraphNode &op, const RuntimeValueStore &values,
       }
       if (const auto *tensor = std::get_if<SimpleTensor>(val)) {
         print_tensor(*tensor);
-      } else if (const auto *item = std::get_if<std::int64_t>(val)) {
-        std::cout << *item;
-      } else if (const auto *item = std::get_if<double>(val)) {
-        std::cout << *item;
-      } else if (const auto *item = std::get_if<bool>(val)) {
-        std::cout << (*item ? "true" : "false");
-      } else if (const auto *item = std::get_if<std::string>(val)) {
-        std::cout << *item;
-      } else if (std::holds_alternative<std::monostate>(*val)) {
-        std::cout << "None";
       } else {
-        std::cout << "<value>";
+        print_runtime_value_inline(*val);
       }
     }
     std::cout << '\n';

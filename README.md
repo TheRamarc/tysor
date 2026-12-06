@@ -84,6 +84,7 @@ Common flags (`tysor --help` for full list):
 - [examples/09_looping_statement.ty](examples/09_looping_statement.ty) — `loop:`, condition loops, and `loop i = ... to ...:` (`--run`)
 - [examples/10_loops_and_break.ty](examples/10_loops_and_break.ty) — range loops, condition loops, nested loops, and `break` (`--run`)
 - [examples/11_loop_tensor_accumulation.ty](examples/11_loop_tensor_accumulation.ty) — tensor accumulation in a loop (`--run`)
+- [examples/12_xor_manual_backprop.ty](examples/12_xor_manual_backprop.ty) — 2-layer XOR MLP with manual backprop written in pure Tysor (`--run`)
 
 ---
 
@@ -110,7 +111,7 @@ backend/metal/ Metal executor and kernel dispatch
 cli/           CLI driver and pipeline runner
 tests/         smoke test suite (meson test -C build)
 bench/         runtime microbenchmarks (./build/cpptysor_runtime_bench)
-examples/      runnable .ty programs (01..11) + llama_sketch.ty
+examples/      runnable .ty programs (01..12) + llama_sketch.ty
 docs/          language reference (docs/language.md)
 editors/       VS Code / Antigravity / Cursor syntax extension
 ```

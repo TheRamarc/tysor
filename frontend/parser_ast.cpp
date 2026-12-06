@@ -169,6 +169,12 @@ void append_stmt_summary(std::ostringstream &out, const Stmt &stmt,
           out << "assign " << value.name << " = ";
           append_expr_summary(out, *value.value);
           out << '\n';
+        } else if constexpr (std::is_same_v<T, FieldAssignStmt>) {
+          out << "field_assign ";
+          append_expr_summary(out, *value.target);
+          out << " = ";
+          append_expr_summary(out, *value.value);
+          out << '\n';
         } else if constexpr (std::is_same_v<T, ScopeStmt>) {
           out << "scope statements=" << value.statements.size() << '\n';
           for (const auto &child : value.statements) {
@@ -215,7 +221,8 @@ void append_stmt_summary(std::ostringstream &out, const Stmt &stmt,
 Type::Type(const Type &other)
     : base(other.base), elements(other.elements),
       scalarDtype(other.scalarDtype), tensorDtype(other.tensorDtype),
-      tensorShapeExpr(other.tensorShapeExpr), tensorRank(other.tensorRank) {
+      tensorShapeExpr(other.tensorShapeExpr), tensorRank(other.tensorRank),
+      structName(other.structName) {
   if (other.callableReturn) {
     callableReturn = std::make_unique<Type>(*other.callableReturn);
   }
@@ -231,6 +238,7 @@ Type &Type::operator=(const Type &other) {
   tensorDtype = other.tensorDtype;
   tensorShapeExpr = other.tensorShapeExpr;
   tensorRank = other.tensorRank;
+  structName = other.structName;
   callableReturn = other.callableReturn
                        ? std::make_unique<Type>(*other.callableReturn)
                        : nullptr;
@@ -339,6 +347,13 @@ Type Type::callable(std::optional<Type> returnType) {
   return type;
 }
 
+Type Type::structType(std::string name) {
+  Type type;
+  type.base = TypeBase::Struct;
+  type.structName = std::move(name);
+  return type;
+}
+
 std::string typeToString(const Type &type) {
   switch (type.base) {
   case TypeBase::Unknown:
@@ -383,6 +398,8 @@ std::string typeToString(const Type &type) {
     return type.callableReturn
                ? "callable -> " + typeToString(*type.callableReturn)
                : "callable";
+  case TypeBase::Struct:
+    return type.structName.value_or("struct");
   case TypeBase::None:
     return "None";
   }
@@ -405,6 +422,17 @@ std::string astToString(const Program &program) {
     out << "config " << config.name << " fields=" << config.fields.size()
         << '\n';
     for (const auto &field : config.fields) {
+      out << "  field " << field.name << ": " << typeToString(field.type);
+      if (field.init) {
+        out << " = ";
+        append_expr_summary(out, *field.init);
+      }
+      out << '\n';
+    }
+  }
+  for (const auto &s : program.structs) {
+    out << "struct " << s.name << " fields=" << s.fields.size() << '\n';
+    for (const auto &field : s.fields) {
       out << "  field " << field.name << ": " << typeToString(field.type);
       if (field.init) {
         out << " = ";
