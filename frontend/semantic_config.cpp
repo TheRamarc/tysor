@@ -250,8 +250,10 @@ SemanticAnalyzer::validateDeclaredType(const Type &type,
   if (type.callableReturn) {
     return validateDeclaredType(*type.callableReturn, span);
   }
-  if (type.base == TypeBase::Struct) {
-    if (!type.structName || structs_.count(*type.structName) == 0) {
+  if (type.base == TypeBase::Struct || type.base == TypeBase::Enum) {
+    if (!type.structName ||
+        (structs_.count(*type.structName) == 0 &&
+         enums_.count(*type.structName) == 0)) {
       return error(span, "Unknown type '" + type.structName.value_or("") + "'");
     }
   }
@@ -368,6 +370,19 @@ void SemanticAnalyzer::recordConfigFieldAccess(std::uint32_t nodeId, const Sourc
   }
 }
 
+void SemanticAnalyzer::recordEnumAccess(std::uint32_t nodeId, const SourceSpan &span,
+                                        const std::string &enumName,
+                                        const std::string &variantName,
+                                        std::size_t ordinal, Type enumType) {
+  std::size_t idx = semanticInfo_.enumAccesses.size();
+  semanticInfo_.enumAccesses.push_back(SemanticEnumAccessInfo{
+      nodeId, span, enumName, variantName, ordinal, std::move(enumType),
+      currentCallableName_});
+  if (nodeId != 0) {
+    semanticInfo_.enum_access_index[nodeId] = idx;
+  }
+}
+
 void SemanticAnalyzer::recordDeclaration(std::uint32_t nodeId, const SourceSpan &span,
                                          const std::string &name,
                                          SemanticSymbolKind kind,
@@ -407,6 +422,8 @@ const char *semanticSymbolKindName(SemanticSymbolKind kind) {
     return "config_field";
   case SemanticSymbolKind::Struct:
     return "struct";
+  case SemanticSymbolKind::Enum:
+    return "enum";
   case SemanticSymbolKind::Global:
     return "global";
   case SemanticSymbolKind::Parameter:

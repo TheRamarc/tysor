@@ -160,6 +160,10 @@ SemanticAnalyzer::visitIdentifier(const Expr &expr, const std::string &name,
     recordIdentifier(expr.id, span, name, SemanticSymbolKind::Config, Type::noneType());
     return Type::noneType();
   }
+  if (enums_.count(name) != 0) {
+    return error(span, "Enum '" + name + "' requires a variant access (e.g. '" +
+                           name + ".Variant')");
+  }
   return error(span, "Undefined variable '" + name + "'");
 }
 
@@ -302,6 +306,11 @@ SemanticAnalyzer::visitCall(const Expr &expr, const std::string &callee,
     return result;
   }
 
+  if (enums_.count(callee) != 0) {
+    return error(span, "Enum type '" + callee +
+                           "' cannot be called like a function");
+  }
+
   return error(span, "Undefined function or layer '" + callee + "'");
 }
 
@@ -339,6 +348,23 @@ SemanticAnalyzer::visitBinary(const Expr &expr, const Expr &lhs, const Expr &rhs
         }
         return error(span, "Unknown field '" + rhs_id->name + "' on config '" +
                                lhs_id->name + "'");
+      }
+      if (!findVar(lhs_id->name)) {
+        auto enum_it = enums_.find(lhs_id->name);
+        if (enum_it != enums_.end()) {
+          auto variant_it = std::find(enum_it->second.begin(),
+                                      enum_it->second.end(), rhs_id->name);
+          if (variant_it == enum_it->second.end()) {
+            return error(span, "Unknown variant '" + rhs_id->name +
+                                   "' on enum '" + lhs_id->name + "'");
+          }
+          const auto ordinal =
+              static_cast<std::size_t>(variant_it - enum_it->second.begin());
+          Type enum_type = Type::enumType(lhs_id->name);
+          recordEnumAccess(expr.id, span, lhs_id->name, rhs_id->name, ordinal,
+                           enum_type);
+          return enum_type;
+        }
       }
     }
     if (rhs_id == nullptr) {

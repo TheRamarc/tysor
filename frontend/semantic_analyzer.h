@@ -25,6 +25,7 @@ enum class SemanticSymbolKind {
   Config,
   ConfigField,
   Struct,
+  Enum,
   Global,
   Parameter,
   Local,
@@ -243,6 +244,16 @@ struct SemanticConfigFieldAccessInfo {
   std::optional<std::string> owner;
 };
 
+struct SemanticEnumAccessInfo {
+  std::uint32_t nodeId = 0;
+  SourceSpan span{};
+  std::string enumName;
+  std::string variantName;
+  std::size_t ordinal = 0;
+  Type enumType;
+  std::optional<std::string> owner;
+};
+
 struct SemanticDeclarationInfo {
   std::uint32_t nodeId = 0;
   SourceSpan span{};
@@ -313,6 +324,7 @@ struct SemanticInfo {
    * What mutates/updates it: Appended during AST traversal.
    */
   std::vector<SemanticConfigFieldAccessInfo> configFieldAccesses;
+  std::vector<SemanticEnumAccessInfo> enumAccesses;
 
   /**
    * @brief Type and scope info for variable declarations.
@@ -338,6 +350,7 @@ struct SemanticInfo {
   std::unordered_map<std::uint32_t, std::size_t> declaration_index;
   std::unordered_map<std::uint32_t, std::size_t> call_index;
   std::unordered_map<std::uint32_t, std::size_t> config_access_index;
+  std::unordered_map<std::uint32_t, std::size_t> enum_access_index;
 
   const SemanticExprInfo *findExpr(std::uint32_t nodeId,
                                    const SourceSpan &span) const {
@@ -496,6 +509,7 @@ private:
    */
   std::map<std::string, std::map<std::string, Type>> configs_;
   std::map<std::string, std::vector<StructFieldInfo>> structs_;
+  std::map<std::string, std::vector<std::string>> enums_;
 
   /**
    * @brief The deduced type of the last evaluated expression.
@@ -597,6 +611,7 @@ private:
   void registerBuiltins();
   std::optional<Diagnostic> analyze(const Program &program);
   std::optional<Diagnostic> collectConfigs(const Program &program);
+  std::optional<Diagnostic> collectEnums(const Program &program);
   std::optional<Diagnostic> collectStructs(const Program &program);
   std::optional<Diagnostic> collectLayers(const Program &program);
   std::optional<Diagnostic> collectFunctions(const Program &program);
@@ -672,6 +687,7 @@ private:
                                        SemanticSymbolKind kind,
                                        const SourceSpan &span);
   const Symbol *findVar(const std::string &name) const;
+  Type resolveUserType(Type type) const;
   bool isCompatible(const Type &target, const Type &source) const;
   Type mergeTensorTypes(const Type &lhs, const Type &rhs) const;
   std::optional<Diagnostic> validateDeclaredType(const Type &type,
@@ -699,6 +715,10 @@ private:
   void recordConfigFieldAccess(std::uint32_t nodeId, const SourceSpan &span,
                                const std::string &configName,
                                const std::string &fieldName, Type fieldType);
+  void recordEnumAccess(std::uint32_t nodeId, const SourceSpan &span,
+                        const std::string &enumName,
+                        const std::string &variantName, std::size_t ordinal,
+                        Type enumType);
   void recordDeclaration(std::uint32_t nodeId, const SourceSpan &span,
                          const std::string &name, SemanticSymbolKind kind,
                          Type finalType);

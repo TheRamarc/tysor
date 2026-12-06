@@ -141,6 +141,25 @@ int main() {
             "  print(q.x)\n",
             "struct Point"
         ),
+        parse_ok(
+            "enum-decl-and-variant-access",
+            "enum Color:\n"
+            "  Red\n"
+            "  Green\n"
+            "  Blue\n"
+            "\n"
+            "layer model(c: Color): Color:\n"
+            "  return Color.Red\n",
+            "enum Color variants=3"
+        ),
+        parse_fails(
+            "enum-empty-rejected",
+            "enum Empty:\n"
+            "  \n"
+            "layer model(): None:\n"
+            "  return\n",
+            "Expected indented variants block for enum 'Empty'"
+        ),
         diagnostic_format_with_source(),
     };
 

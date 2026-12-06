@@ -21,6 +21,12 @@ namespace cpu_forward_detail {
 
 struct RuntimeStructStorage;
 
+struct RuntimeEnum {
+  std::string type_name;
+  std::string variant_name;
+  std::int64_t ordinal = 0;
+};
+
 struct RuntimeStruct {
   std::string type_name;
   std::shared_ptr<RuntimeStructStorage> storage;
@@ -31,7 +37,7 @@ struct RuntimeStruct {
 using RuntimeValue =
     std::variant<std::monostate, std::int64_t, double, bool, std::string,
                  SimpleTensor, LinearClosure, EmbeddingClosure,
-                 ActivationClosure, RuntimeStruct>;
+                 ActivationClosure, RuntimeEnum, RuntimeStruct>;
 
 struct RuntimeStructStorage {
   std::vector<std::string> field_order;

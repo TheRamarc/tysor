@@ -33,6 +33,7 @@ enum class TokenType {
     Fn,             // "fn"
     Config,         // "config"
     Struct,         // "struct"
+    Enum,           // "enum"
     If,             // "if"
     Elif,           // "elif"
     Else,           // "else"

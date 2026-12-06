@@ -122,6 +122,10 @@ to_graph_value(const RuntimeValue &value) {
   if (const auto *item = std::get_if<SimpleTensor>(&value)) {
     return *item;
   }
+  if (const auto *item = std::get_if<RuntimeEnum>(&value)) {
+    return GraphRuntimeValue{
+        GraphRuntimeEnum{item->type_name, item->variant_name, item->ordinal}};
+  }
   if (const auto *item = std::get_if<RuntimeStruct>(&value)) {
     GraphRuntimeStruct out;
     out.type_name = item->type_name;
@@ -155,6 +159,9 @@ constant_to_runtime_value(const FeValue &value) {
           return RuntimeValue{inner};
         } else if constexpr (std::is_same_v<T, std::string>) {
           return RuntimeValue{inner};
+        } else if constexpr (std::is_same_v<T, FeEnumValue>) {
+          return RuntimeValue{
+              RuntimeEnum{inner.enumName, inner.variantName, inner.ordinal}};
         } else {
           return runtime_error("Unsupported graph constant");
         }
@@ -579,6 +586,8 @@ static void print_graph_value_inline(const GraphRuntimeValue &value,
     os << (*item ? "true" : "false");
   } else if (const auto *item = std::get_if<std::string>(&value)) {
     os << *item;
+  } else if (const auto *e = std::get_if<GraphRuntimeEnum>(&value)) {
+    os << e->type_name << '.' << e->variant_name;
   } else if (const auto *tensor = std::get_if<SimpleTensor>(&value)) {
     os << "tensor<shape=[";
     for (std::size_t i = 0; i < tensor->shape.size(); ++i) {
@@ -625,6 +634,8 @@ void print_graph_runtime_value(const GraphRuntimeValue &value) {
     std::cout << "value=" << (*item ? "true" : "false") << '\n';
   } else if (const auto *item = std::get_if<std::string>(&value)) {
     std::cout << "value=" << *item << '\n';
+  } else if (const auto *item = std::get_if<GraphRuntimeEnum>(&value)) {
+    std::cout << "value=" << item->type_name << '.' << item->variant_name << '\n';
   } else if (const auto *item = std::get_if<GraphRuntimeStruct>(&value)) {
     std::cout << "value=";
     print_graph_value_inline(*item, std::cout);

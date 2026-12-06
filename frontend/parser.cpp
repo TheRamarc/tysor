@@ -163,6 +163,9 @@ ParseResult Parser::parseProgram() {
       case TokenType::Struct:
         program.structs.push_back(parseStruct());
         break;
+      case TokenType::Enum:
+        program.enums.push_back(parseEnum());
+        break;
       case TokenType::Ident:
         if (peekKind(1) == TokenType::Eq || peekKind(1) == TokenType::Colon) {
           program.globals.push_back(parseStmt());
@@ -478,6 +481,35 @@ StructDecl Parser::parseStruct() {
     expect(TokenType::Dedent, "Expected DEDENT");
   }
   return StructDecl{span_of(start), std::move(name), std::move(fields)};
+}
+
+EnumDecl Parser::parseEnum() {
+  Token start = expect(TokenType::Enum, "Expected 'enum' keyword");
+  std::string name = consumeIdent("Expected enum name");
+  expect(TokenType::Colon, "Expected ':' after enum name");
+  while (peekKind(0) == TokenType::Newline) {
+    consume();
+  }
+
+  std::vector<std::string> variants;
+  if (peekKind(0) == TokenType::Indent) {
+    consume();
+    while (peekKind(0) != TokenType::Dedent) {
+      if (peekKind(0) == TokenType::Newline) {
+        consume();
+        continue;
+      }
+      variants.push_back(consumeIdent("Expected enum variant name"));
+      consumeTerminator();
+    }
+    expect(TokenType::Dedent, "Expected DEDENT");
+  } else {
+    failHere("Expected indented variants block for enum '" + name + "'");
+  }
+  if (variants.empty()) {
+    failHere("Enum '" + name + "' must define at least one variant");
+  }
+  return EnumDecl{span_of(start), std::move(name), std::move(variants)};
 }
 
 std::vector<Arg> Parser::parseCallableArgs() {

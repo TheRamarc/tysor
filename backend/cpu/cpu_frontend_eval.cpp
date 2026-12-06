@@ -187,6 +187,12 @@ private:
         std::holds_alternative<std::string>(rhs)) {
       return std::get<std::string>(lhs) == std::get<std::string>(rhs);
     }
+    if (std::holds_alternative<RuntimeEnum>(lhs) &&
+        std::holds_alternative<RuntimeEnum>(rhs)) {
+      const auto &le = std::get<RuntimeEnum>(lhs);
+      const auto &re = std::get<RuntimeEnum>(rhs);
+      return le.type_name == re.type_name && le.ordinal == re.ordinal;
+    }
     if (std::holds_alternative<RuntimeStruct>(lhs) &&
         std::holds_alternative<RuntimeStruct>(rhs)) {
       const auto &ls = std::get<RuntimeStruct>(lhs);

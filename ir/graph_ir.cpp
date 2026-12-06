@@ -95,6 +95,8 @@ std::string fe_type_to_graph_string(const FeType& type) {
             return "None";
         case FeTypeKind::Struct:
             return type.structName.value_or("struct");
+        case FeTypeKind::Enum:
+            return type.enumName.value_or("enum");
     }
     return "unknown";
 }
@@ -137,6 +139,8 @@ std::string fe_value_to_graph_string(const FeValue& value) {
                 }
                 out << ']';
                 return out.str();
+            } else if constexpr (std::is_same_v<T, FeEnumValue>) {
+                return inner.enumName + "." + inner.variantName;
             }
         },
         value.value

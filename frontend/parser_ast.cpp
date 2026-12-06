@@ -354,6 +354,13 @@ Type Type::structType(std::string name) {
   return type;
 }
 
+Type Type::enumType(std::string name) {
+  Type type;
+  type.base = TypeBase::Enum;
+  type.structName = std::move(name);
+  return type;
+}
+
 std::string typeToString(const Type &type) {
   switch (type.base) {
   case TypeBase::Unknown:
@@ -400,6 +407,8 @@ std::string typeToString(const Type &type) {
                : "callable";
   case TypeBase::Struct:
     return type.structName.value_or("struct");
+  case TypeBase::Enum:
+    return type.structName.value_or("enum");
   case TypeBase::None:
     return "None";
   }
@@ -439,6 +448,12 @@ std::string astToString(const Program &program) {
         append_expr_summary(out, *field.init);
       }
       out << '\n';
+    }
+  }
+  for (const auto &e : program.enums) {
+    out << "enum " << e.name << " variants=" << e.variants.size() << '\n';
+    for (const auto &variant : e.variants) {
+      out << "  " << variant << '\n';
     }
   }
   for (const auto &layer : program.layers) {

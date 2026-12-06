@@ -52,6 +52,7 @@ void SemanticAnalyzer::beginAnalysis() {
   layers_.clear();
   configs_.clear();
   structs_.clear();
+  enums_.clear();
   registerBuiltins();
   lastExprType_ = Type::noneType();
   currentReturnType_.reset();
@@ -83,6 +84,9 @@ void SemanticAnalyzer::registerBuiltins() {
 // U-Review
 std::optional<Diagnostic> SemanticAnalyzer::analyze(const Program &program) {
   if (auto diagnostic = collectConfigs(program)) {
+    return diagnostic;
+  }
+  if (auto diagnostic = collectEnums(program)) {
     return diagnostic;
   }
   if (auto diagnostic = collectStructs(program)) {
@@ -155,15 +159,43 @@ SemanticAnalyzer::collectConfigs(const Program &program) {
 }
 
 std::optional<Diagnostic>
+SemanticAnalyzer::collectEnums(const Program &program) {
+  for (const auto &e : program.enums) {
+    if (enums_.count(e.name) != 0) {
+      return error(e.span, "Duplicate enum '" + e.name + "'");
+    }
+    if (configs_.count(e.name) != 0 || functions_.count(e.name) != 0) {
+      return error(e.span,
+                   "Enum '" + e.name +
+                       "' conflicts with an existing config or builtin");
+    }
+    std::set<std::string> seen_variants;
+    for (const auto &variant : e.variants) {
+      if (seen_variants.count(variant) != 0) {
+        return error(e.span, "Duplicate variant '" + variant +
+                                 "' in enum '" + e.name + "'");
+      }
+      seen_variants.insert(variant);
+    }
+    enums_[e.name] = e.variants;
+    recordSymbol(SemanticSymbol{e.name, SemanticSymbolKind::Enum,
+                                Type::enumType(e.name), 0, std::nullopt,
+                                e.span});
+  }
+  return std::nullopt;
+}
+
+std::optional<Diagnostic>
 SemanticAnalyzer::collectStructs(const Program &program) {
   for (const auto &s : program.structs) {
     if (structs_.count(s.name) != 0) {
       return error(s.span, "Duplicate struct '" + s.name + "'");
     }
-    if (configs_.count(s.name) != 0 || functions_.count(s.name) != 0) {
+    if (configs_.count(s.name) != 0 || enums_.count(s.name) != 0 ||
+        functions_.count(s.name) != 0) {
       return error(s.span,
                    "Struct '" + s.name +
-                       "' conflicts with an existing config or builtin");
+                       "' conflicts with an existing declaration or builtin");
     }
     structs_[s.name] = {};
     recordSymbol(SemanticSymbol{s.name, SemanticSymbolKind::Struct,
@@ -184,7 +216,8 @@ SemanticAnalyzer::collectStructs(const Program &program) {
         return diagnostic;
       }
       seen_fields.insert(field.name);
-      infos.push_back(StructFieldInfo{field.name, field.type, field.init});
+      infos.push_back(StructFieldInfo{
+          field.name, resolveUserType(field.type), field.init});
     }
     structs_[s.name] = std::move(infos);
   }
@@ -269,7 +302,8 @@ SemanticAnalyzer::collectLayers(const Program &program) {
       return error(layer.span, "Duplicate layer '" + layer.name + "'");
     }
     // need attention
-    if (functions_.count(layer.name) != 0 || structs_.count(layer.name) != 0) {
+    if (functions_.count(layer.name) != 0 || structs_.count(layer.name) != 0 ||
+        enums_.count(layer.name) != 0) {
       return error(layer.span,
                    "Layer '" + layer.name +
                        "' conflicts with an existing declaration or builtin");
@@ -279,12 +313,14 @@ SemanticAnalyzer::collectLayers(const Program &program) {
                       [](const Arg &arg) { return !arg.defaultValue; }));
     std::vector<Type> argTypes;
     for (const auto &arg : layer.args) {
-      argTypes.push_back(arg.type);
+      argTypes.push_back(resolveUserType(arg.type));
     }
-    layers_[layer.name] = Signature{layer.name, layer.returnType, argTypes,
+    Type resolvedReturn = resolveUserType(layer.returnType);
+    layers_[layer.name] = Signature{layer.name, resolvedReturn, argTypes,
                                     minArity, layer.args.size()};
     recordSymbol(SemanticSymbol{layer.name, SemanticSymbolKind::Layer,
-                                layer.returnType, 0, std::nullopt, layer.span});
+                                std::move(resolvedReturn), 0, std::nullopt,
+                                layer.span});
   }
   return std::nullopt;
 }
@@ -303,7 +339,8 @@ SemanticAnalyzer::collectFunctions(const Program &program) {
     }
     if (functions_.count(function.name) != 0 ||
         layers_.count(function.name) != 0 ||
-        structs_.count(function.name) != 0) {
+        structs_.count(function.name) != 0 ||
+        enums_.count(function.name) != 0) {
       return error(function.span,
                    "Function '" + function.name +
                        "' conflicts with an existing declaration");
@@ -313,13 +350,14 @@ SemanticAnalyzer::collectFunctions(const Program &program) {
                       [](const Arg &arg) { return !arg.defaultValue; }));
     std::vector<Type> argTypes;
     for (const auto &arg : function.args) {
-      argTypes.push_back(arg.type);
+      argTypes.push_back(resolveUserType(arg.type));
     }
+    Type resolvedReturn = resolveUserType(function.returnType);
     functions_[function.name] =
-        Signature{function.name, function.returnType, argTypes, minArity,
+        Signature{function.name, resolvedReturn, argTypes, minArity,
                   function.args.size()};
     recordSymbol(SemanticSymbol{function.name, SemanticSymbolKind::Function,
-                                function.returnType, 0, std::nullopt,
+                                std::move(resolvedReturn), 0, std::nullopt,
                                 function.span});
   }
   return std::nullopt;
@@ -359,7 +397,7 @@ SemanticAnalyzer::analyzeVarDeclStmt(const VarDecl &value,
                                      std::uint32_t nodeId,
                                      const SourceSpan &span,
                                      const Program &program) {
-  Type finalType = value.type;
+  Type finalType = resolveUserType(value.type);
   if (value.init) {
     auto analyzed = analyzeExpr(*value.init, program);
     if (const auto *diagnostic = std::get_if<Diagnostic>(&analyzed)) {
@@ -374,7 +412,7 @@ SemanticAnalyzer::analyzeVarDeclStmt(const VarDecl &value,
               validateDeclaredType(value.type, span)) {
         return diagnostic;
       }
-      if (!isCompatible(value.type, init_type)) {
+      if (!isCompatible(finalType, init_type)) {
         return error(span, "Initialization type mismatch for '" +
                                value.name + "'");
       }
@@ -640,7 +678,7 @@ std::optional<Diagnostic> SemanticAnalyzer::visitCallable(
   const auto previous_loop_depth = loopDepth_;
   const auto previous_kind = currentCallableKind_;
   const auto previous_name = currentCallableName_;
-  currentReturnType_ = returnType;
+  currentReturnType_ = resolveUserType(returnType);
   currentCallableHasReturn_ = false;
   loopDepth_ = 0;
   currentCallableKind_ = kind;
@@ -648,17 +686,18 @@ std::optional<Diagnostic> SemanticAnalyzer::visitCallable(
 
   pushScope();
   for (const auto &arg : args) {
+    Type arg_type = resolveUserType(arg.type);
     if (arg.defaultValue) {
       auto default_type = analyzeExpr(*arg.defaultValue, program);
       if (const auto *diagnostic = std::get_if<Diagnostic>(&default_type)) {
         return *diagnostic;
       }
-      if (!isCompatible(arg.type, std::get<Type>(default_type))) {
+      if (!isCompatible(arg_type, std::get<Type>(default_type))) {
         return error(span, "Default value for argument '" + arg.name +
                                "' has incompatible type");
       }
     }
-    if (auto diagnostic = declareVar(arg.name, arg.type,
+    if (auto diagnostic = declareVar(arg.name, arg_type,
                                      SemanticSymbolKind::Parameter, span)) {
       return diagnostic;
     }
@@ -731,9 +770,27 @@ const Symbol *SemanticAnalyzer::findVar(const std::string &name) const {
   }
   return nullptr;
 }
+Type SemanticAnalyzer::resolveUserType(Type type) const {
+  if (type.base == TypeBase::Struct && type.structName &&
+      enums_.count(*type.structName) != 0) {
+    return Type::enumType(*type.structName);
+  }
+  if (type.base == TypeBase::Tuple || type.base == TypeBase::List) {
+    for (auto &elem : type.elements) {
+      elem = resolveUserType(std::move(elem));
+    }
+  }
+  if (type.base == TypeBase::Callable && type.callableReturn) {
+    *type.callableReturn = resolveUserType(std::move(*type.callableReturn));
+  }
+  return type;
+}
+
 // i think here we are checking to type are compatible
-bool SemanticAnalyzer::isCompatible(const Type &target,
-                                    const Type &source) const {
+bool SemanticAnalyzer::isCompatible(const Type &rawTarget,
+                                    const Type &rawSource) const {
+  const Type target = resolveUserType(rawTarget);
+  const Type source = resolveUserType(rawSource);
   if (target.base == TypeBase::Unknown || source.base == TypeBase::Unknown) {
     return true;
   }
@@ -780,7 +837,7 @@ bool SemanticAnalyzer::isCompatible(const Type &target,
               [&](const Type &lhs) { return isCompatible(lhs, rhs); });
         });
   }
-  if (target.base == TypeBase::Struct) {
+  if (target.base == TypeBase::Struct || target.base == TypeBase::Enum) {
     return target.structName && source.structName &&
            *target.structName == *source.structName;
   }

@@ -26,12 +26,18 @@ struct GraphExecutorOptions {
 
 struct GraphRuntimeStructStorage;
 
+struct GraphRuntimeEnum {
+    std::string type_name;
+    std::string variant_name;
+    std::int64_t ordinal = 0;
+};
+
 struct GraphRuntimeStruct {
     std::string type_name;
     std::shared_ptr<GraphRuntimeStructStorage> storage;
 };
 
-using GraphRuntimeValue = std::variant<std::monostate, std::int64_t, double, bool, std::string, SimpleTensor, GraphRuntimeStruct>;
+using GraphRuntimeValue = std::variant<std::monostate, std::int64_t, double, bool, std::string, SimpleTensor, GraphRuntimeEnum, GraphRuntimeStruct>;
 
 struct GraphRuntimeStructStorage {
     std::vector<std::string> field_order;

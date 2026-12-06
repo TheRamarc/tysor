@@ -70,6 +70,9 @@ FrontendLowerer::FrontendLowerer(const Program& program, const SemanticInfo& sem
             configFieldCache_[config.name][field.name] = EvaluatedConfigField{};
         }
     }
+    for (const auto& e : program_.enums) {
+        enumDefs_[e.name] = &e;
+    }
     for (const auto& s : program_.structs) {
         structDefs_[s.name] = &s;
     }
@@ -97,6 +100,10 @@ FrontendResult FrontendLowerer::lower() {
             TYSOR_ASSIGN_OR_RETURN(FeTrain lowered_train, lowerTrainConfig(config));
             module.trains.push_back(std::move(lowered_train));
         }
+    }
+
+    for (const auto& e : program_.enums) {
+        module.enums.push_back(FeEnumDecl{e.name, e.variants});
     }
 
     for (const auto& s : program_.structs) {
@@ -188,7 +195,11 @@ std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerCallExpr(const Expr& e
                 if (s->fields[idx].init == nullptr) {
                     return errorSpan(expr.span, "Missing required field '" + s->fields[idx].name + "' for struct '" + call.callee + "'");
                 }
-                TYSOR_ASSIGN_OR_RETURN(val, lowerExpr(*s->fields[idx].init));
+                auto saved_owner = currentOwner_;
+                currentOwner_ = std::nullopt;
+                auto default_res = lowerExpr(*s->fields[idx].init);
+                currentOwner_ = saved_owner;
+                TYSOR_ASSIGN_OR_RETURN(val, std::move(default_res));
             }
             ordered_fields.push_back({s->fields[idx].name, std::move(val)});
         }
@@ -212,6 +223,13 @@ std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerBinaryExpr(const Expr&
         if (auto access = semanticConfigFieldAccessForExpr(expr)) {
             TYSOR_ASSIGN_OR_RETURN(FeValue constant, evalConfigField(access->configName, access->fieldName, expr.span));
             return FeExpr::constant(*arena_, std::move(constant), lowerType(access->fieldType));
+        }
+        if (auto enum_access = semanticEnumAccessForExpr(expr)) {
+            return FeExpr::constant(
+                *arena_,
+                FeValue::enumValue(enum_access->enumName, enum_access->variantName,
+                                   static_cast<std::int64_t>(enum_access->ordinal)),
+                FeType::enumType(enum_access->enumName));
         }
         const auto* rhs_id = std::get_if<IdentifierExpr>(&binary.rhs->kind);
         if (rhs_id == nullptr) {
@@ -633,7 +651,7 @@ std::variant<FeStructDecl, Diagnostic> FrontendLowerer::lowerStructDecl(const St
         if (field.init != nullptr) {
             TYSOR_ASSIGN_OR_RETURN(default_val, lowerExpr(*field.init));
         }
-        lowered.fields.push_back(FeStructField{field.name, lowerType(field.type), default_val});
+        lowered.fields.push_back(FeStructField{field.name, lowerAstType(field.type), default_val});
     }
     return lowered;
 }
@@ -641,13 +659,13 @@ std::variant<FeStructDecl, Diagnostic> FrontendLowerer::lowerStructDecl(const St
 std::variant<FeFunction, Diagnostic> FrontendLowerer::lowerFunction(const Function& function) {
     FeFunction lowered;
     lowered.name = function.name;
-    lowered.returnType = lowerType(function.returnType);
+    lowered.returnType = lowerAstType(function.returnType);
     auto saved_symbols = currentSymbols_;
     auto saved_owner = currentOwner_;
     currentSymbols_.clear();
     currentOwner_ = function.name;
     for (const auto& arg : function.args) {
-        FeType type = lowerType(arg.type);
+        FeType type = lowerAstType(arg.type);
         lowered.params.push_back({arg.name, type});
         bindSymbol(arg.name, type);
     }
@@ -664,13 +682,13 @@ std::variant<FeFunction, Diagnostic> FrontendLowerer::lowerFunction(const Functi
 std::variant<FeLayer, Diagnostic> FrontendLowerer::lowerLayer(const Layer& layer) {
     FeLayer lowered;
     lowered.name = layer.name;
-    lowered.returnType = lowerType(layer.returnType);
+    lowered.returnType = lowerAstType(layer.returnType);
     auto saved_symbols = currentSymbols_;
     auto saved_owner = currentOwner_;
     currentSymbols_.clear();
     currentOwner_ = layer.name;
     for (const auto& arg : layer.args) {
-        FeType type = lowerType(arg.type);
+        FeType type = lowerAstType(arg.type);
         lowered.params.push_back({arg.name, type});
         bindSymbol(arg.name, type);
     }

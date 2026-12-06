@@ -34,6 +34,8 @@ void print_runtime_value_inline(const RuntimeValue &val) {
     std::cout << (*item ? "true" : "false");
   } else if (const auto *item = std::get_if<std::string>(&val)) {
     std::cout << *item;
+  } else if (const auto *e = std::get_if<RuntimeEnum>(&val)) {
+    std::cout << e->type_name << '.' << e->variant_name;
   } else if (std::holds_alternative<std::monostate>(val)) {
     std::cout << "None";
   } else if (const auto *tensor = std::get_if<SimpleTensor>(&val)) {
@@ -158,6 +160,15 @@ execute_binary(const GraphNode &op, const RuntimeValueStore &values,
         SimpleTensor out,
         scalar_tensor_binary(op.binaryOp, scalar, *rhs_tensor, &workspace));
     return RuntimeValue{std::move(out)};
+  }
+
+  if (std::holds_alternative<RuntimeEnum>(lhs) &&
+      std::holds_alternative<RuntimeEnum>(rhs) &&
+      (op.binaryOp == FeBinaryOp::Eq || op.binaryOp == FeBinaryOp::NotEq)) {
+    const auto &le = std::get<RuntimeEnum>(lhs);
+    const auto &re = std::get<RuntimeEnum>(rhs);
+    const bool eq = le.type_name == re.type_name && le.ordinal == re.ordinal;
+    return RuntimeValue{op.binaryOp == FeBinaryOp::Eq ? eq : !eq};
   }
 
   TYSOR_ASSIGN_OR_RETURN(double lhs_number, require_number(lhs));

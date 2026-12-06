@@ -59,6 +59,8 @@ std::string fe_type_to_string(const FeType& type) {
             return "none";
         case FeTypeKind::Struct:
             return type.structName.value_or("struct");
+        case FeTypeKind::Enum:
+            return type.enumName.value_or("enum");
     }
     return "unknown";
 }
@@ -101,6 +103,8 @@ std::string fe_value_to_string(const FeValue& value) {
                 }
                 out << ']';
                 return out.str();
+            } else if constexpr (std::is_same_v<T, FeEnumValue>) {
+                return inner.enumName + "." + inner.variantName;
             }
         },
         value.value
@@ -423,6 +427,13 @@ FeType FeType::structType(std::string name) {
     return type;
 }
 
+FeType FeType::enumType(std::string name) {
+    FeType type;
+    type.kind = FeTypeKind::Enum;
+    type.enumName = std::move(name);
+    return type;
+}
+
 FeValue FeValue::none() {
     return FeValue{};
 }
@@ -460,6 +471,12 @@ FeValue FeValue::tupleValue(std::vector<FeValue> values) {
 FeValue FeValue::listValue(std::vector<FeValue> values) {
     FeValue result;
     result.value = FeListValue{std::move(values)};
+    return result;
+}
+
+FeValue FeValue::enumValue(std::string enumName, std::string variantName, std::int64_t ordinal) {
+    FeValue result;
+    result.value = FeEnumValue{std::move(enumName), std::move(variantName), ordinal};
     return result;
 }
 
@@ -590,6 +607,8 @@ FeType lowerType(const Type& type) {
             return FeType::none();
         case TypeBase::Struct:
             return FeType::structType(type.structName.value_or(""));
+        case TypeBase::Enum:
+            return FeType::enumType(type.structName.value_or(""));
     }
     return FeType::unknown();
 }
@@ -647,6 +666,9 @@ std::string frontendIrToString(const LoweredModule& module) {
     }
     for (const auto& train : module.trains) {
         out << "train " << train.name << " variants=" << train.variantCount << '\n';
+    }
+    for (const auto& e : module.enums) {
+        out << "enum " << e.name << " variants=" << e.variants.size() << '\n';
     }
     for (const auto& s : module.structs) {
         out << "struct " << s.name << " fields=" << s.fields.size() << '\n';

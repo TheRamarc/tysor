@@ -36,6 +36,7 @@ enum class FeTypeKind {
     None,
     Str,
     Struct,
+    Enum,
 };
 
 // Lowered type. This is similar to parser Type, but belongs to Frontend IR so
@@ -71,6 +72,7 @@ struct FeType {
     // What mutates it: Inferred or provided explicitly during tensor type instantiation; immutable.
     std::optional<std::size_t> tensorRank;
     std::optional<std::string> structName;
+    std::optional<std::string> enumName;
 
     // Factory methods for creating common FeType instances.
     static FeType unknown();
@@ -96,6 +98,7 @@ struct FeType {
     static FeType none();
     static FeType str();
     static FeType structType(std::string name);
+    static FeType enumType(std::string name);
 };
 
 // Compile-time value used for constants and evaluated config fields.
@@ -113,9 +116,14 @@ struct FeListValue {
     // What mutates it: Initialized on creation, typically read-only afterward.
     std::vector<FeValue> values;
 };
+struct FeEnumValue {
+    std::string enumName;
+    std::string variantName;
+    std::int64_t ordinal = 0;
+};
 
 struct FeValue {
-    using Storage = std::variant<std::monostate, std::int64_t, double, bool, std::string, FeTupleValue, FeListValue>;
+    using Storage = std::variant<std::monostate, std::int64_t, double, bool, std::string, FeTupleValue, FeListValue, FeEnumValue>;
     // Why it exists: To hold a runtime or compile-time evaluated constant.
     // What it tracks: The exact underlying primitive or composite data value (using std::variant).
     // What mutates it: Constructed by factory methods and typically passed by value; mutable by assignment if needed.
@@ -129,6 +137,7 @@ struct FeValue {
     static FeValue stringValue(std::string value);
     static FeValue tupleValue(std::vector<FeValue> values);
     static FeValue listValue(std::vector<FeValue> values);
+    static FeValue enumValue(std::string enumName, std::string variantName, std::int64_t ordinal);
 };
 
 // Compiler-level binary operators. These replace raw parser TokenType operators
@@ -482,6 +491,11 @@ struct FeStructDecl {
     std::vector<FeStructField> fields;
 };
 
+struct FeEnumDecl {
+    std::string name;
+    std::vector<std::string> variants;
+};
+
 // Lowered training config. These vectors are the frontend's normalized view of
 // train options before execution-plan expansion.
 struct FeTrain {
@@ -593,6 +607,7 @@ struct LoweredModule {
     // What it tracks: Lowered configuration blocks.
     // What mutates it: Appended to as the module is built.
     std::vector<FeConfig> configs;
+    std::vector<FeEnumDecl> enums;
     std::vector<FeStructDecl> structs;
     // Why it exists: To define how to train the models in the module.
     // What it tracks: Lowered training blocks.
@@ -659,6 +674,7 @@ private:
     // What it tracks: A mapping from config block names to their AST definitions.
     // What mutates it: Populated during initialization of the lowerer.
     std::map<std::string, const Config*> configDefs_;
+    std::map<std::string, const EnumDecl*> enumDefs_;
     std::map<std::string, const StructDecl*> structDefs_;
     // Arena for all allocated FeExprs during lowering
     std::unique_ptr<Arena> arena_;
@@ -734,11 +750,13 @@ private:
     std::optional<SemanticIdentifierInfo> semanticIdentifierForExpr(const Expr& expr, const std::string& name) const;
     std::optional<SemanticAssignmentInfo> semanticAssignmentForStmt(const Stmt& stmt, const std::string& name) const;
     std::optional<SemanticConfigFieldAccessInfo> semanticConfigFieldAccessForExpr(const Expr& expr) const;
+    std::optional<SemanticEnumAccessInfo> semanticEnumAccessForExpr(const Expr& expr) const;
     std::optional<SemanticDeclarationInfo> semanticDeclarationForStmt(const Stmt& stmt, const std::string& name) const;
     std::optional<FeType> semanticTypeForExpr(const Expr& expr) const;
     std::variant<FeType, Diagnostic> requiredSemanticTypeForExpr(const Expr& expr, const std::string& context);
     void bindSymbol(const std::string& name, FeType type);
     std::optional<FeType> findSymbol(const std::string& name) const;
+    FeType lowerAstType(const Type& type) const;
     Diagnostic error(const std::string& message);
     Diagnostic errorSpan(const SourceSpan& span, const std::string& message);
 };

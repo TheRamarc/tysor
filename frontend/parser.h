@@ -31,6 +31,7 @@ enum class TypeBase {
   List,
   Callable,
   Struct,
+  Enum,
 };
 
 /**
@@ -84,6 +85,7 @@ struct Type {
   static Type list(std::vector<Type> elements);
   static Type callable(std::optional<Type> returnType);
   static Type structType(std::string name);
+  static Type enumType(std::string name);
 };
 
 struct Expr;
@@ -463,10 +465,17 @@ struct StructDecl {
   std::vector<Field> fields;
 };
 
+struct EnumDecl {
+  SourceSpan span{};
+  std::string name;
+  std::vector<std::string> variants;
+};
+
 struct Program {
   std::unique_ptr<Arena> arena;
   std::vector<Config> configs;
   std::vector<StructDecl> structs;
+  std::vector<EnumDecl> enums;
   std::vector<Layer> layers;
   std::vector<Function> functions;
   std::vector<Stmt> globals;
@@ -519,6 +528,7 @@ private:
   Function parseFunction();
   Config parseConfig();
   StructDecl parseStruct();
+  EnumDecl parseEnum();
   std::vector<Arg> parseCallableArgs();
   Type parseCallableReturnType(const std::string &colonError);
 

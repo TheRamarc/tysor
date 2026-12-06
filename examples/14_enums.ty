@@ -1,0 +1,33 @@
+# Simple named-variant enums combined with structs and conditionals
+# Run: ./build/tysor examples/14_enums.ty
+
+enum Activation:
+  Relu
+  Gelu
+  Silu
+
+enum Mode:
+  Train
+  Eval
+
+struct BlockConfig:
+  mode: Mode = Mode.Train
+  act: Activation = Activation.Gelu
+  hidden: int32 = 128
+
+fn activation_name(act: Activation): str:
+  if act == Activation.Relu:
+    return "relu"
+  elif act == Activation.Gelu:
+    return "gelu"
+  return "silu"
+
+layer model(): None:
+  train_cfg = BlockConfig(hidden: 256)
+  eval_cfg = train_cfg
+  eval_cfg.mode = Mode.Eval
+  eval_cfg.act = Activation.Silu
+
+  print("train_cfg:", train_cfg, "act_name =", activation_name(train_cfg.act))
+  print("eval_cfg :", eval_cfg, "act_name =", activation_name(eval_cfg.act))
+  print("same mode?", train_cfg.mode == eval_cfg.mode)

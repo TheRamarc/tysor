@@ -88,7 +88,7 @@ std::string token_value_to_string(const TokenValue& value) {
  * @return An optional containing the mapped TokenType, or std::nullopt if it's not a keyword.
  */
 std::optional<TokenType> lookup_keyword(std::string_view text) {
-    static constexpr std::array<std::pair<std::string_view, TokenType>, 21> table = {{
+    static constexpr std::array<std::pair<std::string_view, TokenType>, 22> table = {{
         {"return", TokenType::Return},
         {"int", TokenType::Int},
         {"bool", TokenType::Bool},
@@ -102,6 +102,7 @@ std::optional<TokenType> lookup_keyword(std::string_view text) {
         {"fn", TokenType::Fn},
         {"config", TokenType::Config},
         {"struct", TokenType::Struct},
+        {"enum", TokenType::Enum},
         {"if", TokenType::If},
         {"elif", TokenType::Elif},
         {"else", TokenType::Else},
@@ -153,6 +154,8 @@ const char* tokenTypeName(TokenType kind) {
             return "CONFIG";
         case TokenType::Struct:
             return "STRUCT";
+        case TokenType::Enum:
+            return "ENUM";
         case TokenType::If:
             return "IF";
         case TokenType::Elif:

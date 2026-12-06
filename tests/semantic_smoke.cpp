@@ -330,6 +330,71 @@ int main() {
             "  c.x = 2\n",
             "Cannot assign to config field"
         ),
+        analyze_ok(
+            "enum-valid-and-in-struct",
+            "enum Color:\n"
+            "  Red\n"
+            "  Green\n"
+            "  Blue\n"
+            "\n"
+            "struct Pixel:\n"
+            "  color: Color = Color.Green\n"
+            "\n"
+            "fn is_red(c: Color): bool:\n"
+            "  return c == Color.Red\n"
+            "\n"
+            "layer model(): Color:\n"
+            "  p = Pixel()\n"
+            "  if is_red(p.color):\n"
+            "    return Color.Blue\n"
+            "  return p.color\n",
+            2
+        ),
+        analyze_fails(
+            "enum-duplicate-variant",
+            "enum Color:\n"
+            "  Red\n"
+            "  Red\n",
+            "Duplicate variant 'Red' in enum 'Color'"
+        ),
+        analyze_fails(
+            "enum-unknown-variant",
+            "enum Color:\n"
+            "  Red\n"
+            "\n"
+            "layer model(): Color:\n"
+            "  return Color.Purple\n",
+            "Unknown variant 'Purple' on enum 'Color'"
+        ),
+        analyze_fails(
+            "enum-type-mismatch",
+            "enum A:\n"
+            "  One\n"
+            "enum B:\n"
+            "  One\n"
+            "\n"
+            "layer model(): A:\n"
+            "  return B.One\n",
+            "Return type mismatch"
+        ),
+        analyze_fails(
+            "enum-bare-name-rejected",
+            "enum Color:\n"
+            "  Red\n"
+            "\n"
+            "layer model(): Color:\n"
+            "  return Color\n",
+            "requires a variant access"
+        ),
+        analyze_fails(
+            "enum-call-rejected",
+            "enum Color:\n"
+            "  Red\n"
+            "\n"
+            "layer model(): Color:\n"
+            "  return Color()\n",
+            "cannot be called like a function"
+        ),
     };
 
     for (bool check : checks) {

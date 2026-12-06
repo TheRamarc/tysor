@@ -78,11 +78,14 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalConstantExpr(const Expr& 
                 return evalUnary(value.op, operand, expr.span);
             } else if constexpr (std::is_same_v<T, BinaryExpr>) {
                 if (value.op == TokenType::Dot) {
-                    auto access = semanticConfigFieldAccessForExpr(expr);
-                    if (!access) {
-                        return errorSpan(expr.span, "Frontend lowering missing semantic config-field access info");
+                    if (auto access = semanticConfigFieldAccessForExpr(expr)) {
+                        return evalConfigField(access->configName, access->fieldName, expr.span);
                     }
-                    return evalConfigField(access->configName, access->fieldName, expr.span);
+                    if (auto enum_access = semanticEnumAccessForExpr(expr)) {
+                        return FeValue::enumValue(enum_access->enumName, enum_access->variantName,
+                                                  static_cast<std::int64_t>(enum_access->ordinal));
+                    }
+                    return errorSpan(expr.span, "Frontend lowering missing semantic config/enum access info");
                 }
                 TYSOR_ASSIGN_OR_RETURN(FeValue lhs, evalConstantExpr(*value.lhs));
                 TYSOR_ASSIGN_OR_RETURN(FeValue rhs, evalConstantExpr(*value.rhs));
@@ -216,6 +219,11 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalBinary(TokenType op, cons
         if (std::holds_alternative<bool>(lhs.value) && std::holds_alternative<bool>(rhs.value)) {
             return FeValue::boolValue(std::get<bool>(lhs.value) == std::get<bool>(rhs.value));
         }
+        if (std::holds_alternative<FeEnumValue>(lhs.value) && std::holds_alternative<FeEnumValue>(rhs.value)) {
+            const auto& l = std::get<FeEnumValue>(lhs.value);
+            const auto& r = std::get<FeEnumValue>(rhs.value);
+            return FeValue::boolValue(l.enumName == r.enumName && l.ordinal == r.ordinal);
+        }
         TYSOR_ASSIGN_OR_RETURN(double left, frontend_detail::as_double(lhs, span));
         TYSOR_ASSIGN_OR_RETURN(double right, frontend_detail::as_double(rhs, span));
         return FeValue::boolValue(std::abs(left - right) < 1e-12);
@@ -299,6 +307,34 @@ std::optional<SemanticConfigFieldAccessInfo> FrontendLowerer::semanticConfigFiel
         }
     }
     return std::nullopt;
+}
+
+std::optional<SemanticEnumAccessInfo> FrontendLowerer::semanticEnumAccessForExpr(const Expr& expr) const {
+    for (auto access = semanticInfo_.enumAccesses.rbegin(); access != semanticInfo_.enumAccesses.rend(); ++access) {
+        bool id_match = (expr.id != 0 && access->nodeId == expr.id);
+        if ((id_match || frontend_detail::same_span(access->span, expr.span)) &&
+            frontend_detail::owner_matches(access->owner, currentOwner_)) {
+            return *access;
+        }
+    }
+    return std::nullopt;
+}
+
+FeType FrontendLowerer::lowerAstType(const Type& type) const {
+    FeType lowered = lowerType(type);
+    if (lowered.kind == FeTypeKind::Struct && lowered.structName &&
+        enumDefs_.count(*lowered.structName) != 0) {
+        return FeType::enumType(*lowered.structName);
+    }
+    if (lowered.kind == FeTypeKind::Tuple || lowered.kind == FeTypeKind::List) {
+        for (std::size_t i = 0; i < lowered.elements.size() && i < type.elements.size(); ++i) {
+            lowered.elements[i] = lowerAstType(type.elements[i]);
+        }
+    }
+    if (lowered.kind == FeTypeKind::Callable && lowered.callableReturn && type.callableReturn) {
+        *lowered.callableReturn = lowerAstType(*type.callableReturn);
+    }
+    return lowered;
 }
 
 std::optional<SemanticDeclarationInfo> FrontendLowerer::semanticDeclarationForStmt(const Stmt& stmt, const std::string& name) const {

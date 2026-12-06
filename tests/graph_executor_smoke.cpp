@@ -551,6 +551,85 @@ bool structs_execute_with_copy_semantics() {
     return true;
 }
 
+bool enums_execute_with_structs_and_equality() {
+    // Enum in FrontendInterpreter (with if branching, structs, and function pass/return)
+    {
+        auto lowered = compile_to_fe(
+            "enum Color:\n"
+            "  Red\n"
+            "  Green\n"
+            "  Blue\n"
+            "\n"
+            "struct Palette:\n"
+            "  primary: Color = Color.Green\n"
+            "  accent: Color\n"
+            "\n"
+            "fn score(c: Color): int32:\n"
+            "  if c == Color.Red:\n"
+            "    return 10\n"
+            "  elif c == Color.Green:\n"
+            "    return 20\n"
+            "  return 30\n"
+            "\n"
+            "layer model(): int32:\n"
+            "  p1 = Palette(accent: Color.Blue)\n"
+            "  p2 = p1\n"
+            "  p2.primary = Color.Red\n"
+            "  return score(p1.primary) + score(p2.primary) + score(p1.accent)\n"
+        );
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
+            std::cerr << "executor-enum-fe: compile failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
+            std::cerr << "executor-enum-fe: run failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        const auto& outputs = std::get<GraphExecutionResult>(exec).outputs;
+        // score(Green)=20 + score(Red)=10 + score(Blue)=30 => 60
+        if (outputs.size() != 1 || std::get<std::int64_t>(outputs.begin()->second) != 60) {
+            std::cerr << "executor-enum-fe: expected 60\n";
+            return false;
+        }
+    }
+
+    // Returning an enum directly + straight-line GraphModule equality
+    {
+        auto module_result = plan_module(
+            "enum Mode:\n"
+            "  Train\n"
+            "  Eval\n"
+            "\n"
+            "layer model(): Mode:\n"
+            "  m = Mode.Eval\n"
+            "  print(m)\n"
+            "  return m\n"
+        );
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&module_result)) {
+            std::cerr << "executor-enum-graph: plan failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        auto exec = execute_graph_module(std::get<GraphModule>(module_result), "model", GraphExecutorOptions{});
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
+            std::cerr << "executor-enum-graph: run failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        const auto& outputs = std::get<GraphExecutionResult>(exec).outputs;
+        if (outputs.size() != 1 || !std::holds_alternative<GraphRuntimeEnum>(outputs.begin()->second)) {
+            std::cerr << "executor-enum-graph: expected GraphRuntimeEnum output\n";
+            return false;
+        }
+        const auto& en = std::get<GraphRuntimeEnum>(outputs.begin()->second);
+        if (en.type_name != "Mode" || en.variant_name != "Eval" || en.ordinal != 1) {
+            std::cerr << "executor-enum-graph: unexpected enum value\n";
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -565,6 +644,7 @@ int main() {
         none_return_and_implicit_none_execute(),
         loop_and_control_flow_execute(),
         structs_execute_with_copy_semantics(),
+        enums_execute_with_structs_and_equality(),
     };
 
     for (bool check : checks) {

@@ -171,6 +171,15 @@ int main() {
                   "  p.y = 5.0\n"
                   "  return p.x + p.y\n",
                   "Point(x: 1, y: 2)"),
+      contains_ir("enum-decl-and-constant-ir",
+                  "enum Color:\n"
+                  "  Red\n"
+                  "  Green\n"
+                  "\n"
+                  "layer model(): Color:\n"
+                  "  c = Color.Green\n"
+                  "  return c\n",
+                  "assign c = Color.Green"),
   };
 
   for (bool check : checks) {
