@@ -214,7 +214,7 @@ std::optional<Diagnostic> run_train_graph_module(
     const GraphExecutorOptions& options
 ) {
     if (module.backend != BackendKind::Host) {
-        return train_error("C++ train currently supports the local backend only");
+        return train_error("C++ train currently supports the host backend only");
     }
     TYSOR_ASSIGN_OR_RETURN(
         const Graph* graph,
@@ -249,7 +249,7 @@ std::optional<Diagnostic> run_train_graph_module(
     step_options.persistent_parameters = &parameters;
 
     std::cout << "\n--- Training Output ---\n";
-    std::cout << "backend=local\n";
+    std::cout << "backend=host\n";
     for (std::int64_t step = 0; step < iterations; ++step) {
         TYSOR_ASSIGN_OR_RETURN(GraphExecutionResult result, execute_graph(*graph, step_options));
         TYSOR_ASSIGN_OR_RETURN(

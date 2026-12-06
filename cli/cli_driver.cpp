@@ -29,7 +29,8 @@ std::variant<std::string, Diagnostic> read_source_file(const std::string& path) 
 
 // Intercepts and executes standalone commands like --help, --version, or --metal-device
 std::optional<int> handle_builtin_command(const std::vector<std::string>& raw_args) {
-    if (raw_args.size() == 1 && (raw_args[0] == "-h" || raw_args[0] == "--help")) {
+    if (raw_args.empty() ||
+        (raw_args.size() == 1 && (raw_args[0] == "-h" || raw_args[0] == "--help"))) {
         std::cout << usage();
         return 0;
     }
@@ -96,7 +97,7 @@ std::optional<Diagnostic> unsupported_requested_actions(const CliOptions& option
         message << ' ' << action;
     }
     return Diagnostic::error(DiagnosticCode::CliArgsError, message.str())
-        .withHelp("cpptysor currently supports compiler pipeline dumps and local --run execution");
+        .withHelp("cpptysor currently supports compiler pipeline dumps and host --run execution");
 }
 
 // Executes the compiled entry function using the appropriate backend runtime
@@ -167,8 +168,13 @@ int run_program(CliOptions options) {
     }
 
     const std::string source = std::get<std::string>(std::move(source_result));
-    print_bootstrap_summary(options, source.size());
-    std::cout.flush();
+    const bool show_summary = options.verbose || options.tokens || options.ast ||
+                              options.semantics || options.ir || options.graph ||
+                              options.plan || options.print_pipeline;
+    if (show_summary) {
+        print_bootstrap_summary(options, source.size());
+        std::cout.flush();
+    }
 
     // Compile the source code to an execution plan
     CompileResult compiled_result = compile_source(source, options);
@@ -178,7 +184,9 @@ int run_program(CliOptions options) {
 
     // Output any requested debug dumps
     const auto compiled = std::get<CompiledProgram>(std::move(compiled_result));
-    print_compile_summary(compiled);
+    if (show_summary) {
+        print_compile_summary(compiled);
+    }
     print_requested_dumps(compiled);
 
     // Validate that the requested actions are supported

@@ -23,6 +23,13 @@ meson compile -C build
 meson test -C build
 ```
 
+For an optimized standalone binary, build with `--buildtype=release` (`build-release/tysor`):
+
+```bash
+meson setup build-release --buildtype=release
+meson compile -C build-release
+```
+
 ---
 
 ## Quick Start
@@ -48,18 +55,19 @@ config model:
 Run, train, or inspect compiler stages:
 
 ```bash
-./build/tysor examples/03_linear_training.ty --run
-./build/tysor examples/03_linear_training.ty --train
-./build/tysor examples/03_linear_training.ty --backward
-./build/tysor examples/03_linear_training.ty --graph --plan
+tysor examples/03_linear_training.ty              # runs directly (same as --run)
+tysor examples/03_linear_training.ty --train
+tysor examples/03_linear_training.ty --backward
+tysor examples/03_linear_training.ty --graph --plan
 ```
 
-Common flags:
-- `--run` / `--backward` / `--train` — execute forward, gradients, or training loop
+Common flags (`tysor --help` for full list):
+- `--run` — run the program (default when no action/inspect flag is passed)
+- `--train` / `--backward` — run training loop or compute gradients
 - `--shape name=2x3` — supply shapes for symbolic/unannotated tensor parameters (repeatable)
 - `--entry <name>` — run a layer/fn other than `model`
-- `--backend metal` — run supported straight-line models on Apple Metal (`--metal-device` probes GPU)
-- `--tokens --ast --semantics --ir --graph --plan` — print intermediate compiler stages
+- `--backend <host|metal>` — select execution backend (`--metal-device` probes GPU)
+- `--tokens --ast --semantics --ir --graph --plan` — inspect compiler stages (`-v` / `--verbose` for summary)
 
 ---
 

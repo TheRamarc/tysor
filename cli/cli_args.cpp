@@ -13,7 +13,7 @@ Diagnostic cli_error(std::string message) {
 
 // Parses a string backend identifier into the corresponding BackendKind enum.
 std::variant<BackendKind, Diagnostic> parse_backend(const std::string &value) {
-  if (value == "Host") {
+  if (value == "host" || value == "Host" || value == "cpu") {
     return BackendKind::Host;
   }
   if (value == "metal") {
@@ -80,7 +80,7 @@ parse_shape_spec(const std::string &spec) {
 const char *backend_name(BackendKind backend) {
   switch (backend) {
   case BackendKind::Host:
-    return "Host";
+    return "host";
   case BackendKind::Metal:
     return "metal";
   case BackendKind::PyTorch:
@@ -90,35 +90,37 @@ const char *backend_name(BackendKind backend) {
   case BackendKind::Rocm:
     return "rocm";
   }
-  return "local";
+  return "host";
 }
 
 std::string usage() {
-  return "cpptysor <input.ty> [options]\n"
+  return "Usage: tysor <file.ty> [options]\n"
          "\n"
-         "Options:\n"
-         "  --run                         Run the entry function with the "
-         "selected backend\n"
-         "  --backward                    Run the backward pass for supported "
-         "programs\n"
-         "  --train                       Run a supported training config\n"
-         "  --emit-metal                  Print generated Metal source\n"
-         "  --emit-pytorch                Print generated PyTorch source\n"
-         "  --emit-cuda                   Print generated CUDA source\n"
+         "Run & Train:\n"
+         "  --run                         Run the program (default when no "
+         "action/inspect flag is given)\n"
+         "  --train                       Run the training loop (requires "
+         "config model)\n"
+         "  --backward                    Compute and print gradients\n"
+         "  --entry <name>                Entry layer/fn name (default: "
+         "model)\n"
+         "  --shape <name=dimxdim>        Supply input tensor shape, "
+         "repeatable\n"
+         "  --backend <host|metal|pytorch|cuda|rocm>\n"
+         "                                Execution backend (default: host)\n"
+         "\n"
+         "Inspect & Debug:\n"
          "  --tokens                      Print lexer tokens\n"
-         "  --ast                         Print parser AST summary\n"
-         "  --semantics                   Print semantic summary\n"
+         "  --ast                         Print parsed AST\n"
+         "  --semantics                   Print semantic analysis summary\n"
          "  --ir                          Print lowered frontend IR\n"
-         "  --graph                       Print lowered graph IR\n"
+         "  --graph                       Print graph IR\n"
          "  --plan                        Print backend execution plan\n"
-         "  --print-pipeline              Print the active compiler pipeline\n"
-         "  --entry <name>                Entry function/layer name, defaults "
-         "to model\n"
-         "  --backend <local|metal|pytorch|cuda|rocm>\n"
-         "                                Execution backend, defaults to "
-         "local\n"
-         "  --shape <name=dimxdim>        Tensor input shape, repeatable\n"
-         "  --metal-device                Probe native Metal device "
+         "  --print-pipeline              Print active compiler pipeline\n"
+         "  -v, --verbose                 Print compilation summary\n"
+         "\n"
+         "Info:\n"
+         "  --metal-device                Probe native Metal GPU "
          "availability\n"
          "  -h, --help                    Show this help\n"
          "  -V, --version                 Show version\n";
@@ -158,6 +160,8 @@ CliParseResult parse_cli(const std::vector<std::string> &raw_args) {
       options.plan = true;
     } else if (arg == "--print-pipeline") {
       options.print_pipeline = true;
+    } else if (arg == "-v" || arg == "--verbose") {
+      options.verbose = true;
     } else if (arg == "--entry") {
       if (index + 1 >= raw_args.size()) {
         return cli_error("missing value for --entry");
@@ -199,6 +203,15 @@ CliParseResult parse_cli(const std::vector<std::string> &raw_args) {
 
   if (!options.input_path.has_value()) {
     return cli_error("missing input path");
+  }
+
+  const bool has_explicit_action =
+      options.run || options.backward || options.train || options.tokens ||
+      options.ast || options.semantics || options.ir || options.graph ||
+      options.plan || options.emit_metal || options.emit_pytorch ||
+      options.emit_cuda;
+  if (!has_explicit_action) {
+    options.run = true;
   }
 
   return options;

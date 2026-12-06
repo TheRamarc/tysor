@@ -23,7 +23,7 @@ layer model():
 Run it with:
 
 ```bash
-./build/tysor hello.ty --run
+tysor hello.ty
 ```
 
 ---
@@ -299,7 +299,7 @@ layer model():
 - **`break`**: Exits only the innermost enclosing `loop`. Using `break` outside a loop is a semantic error.
 - **Examples**: See `examples/09_looping_statement.ty`, `examples/10_loops_and_break.ty`, and `examples/11_loop_tensor_accumulation.ty`.
 
-> **Backend Note:** Functions and layers containing `if`/`elif`/`else` or `loop` execute on the local CPU backend (`--run`). Differentiation (`--backward`), training (`--train`), and `--backend metal` currently require straight-line `layer` and `fn` bodies without control flow.
+> **Backend Note:** Functions and layers containing `if`/`elif`/`else` or `loop` execute on the host CPU backend (`--run`). Differentiation (`--backward`), training (`--train`), and `--backend metal` currently require straight-line `layer` and `fn` bodies without control flow.
 
 ---
 
@@ -352,7 +352,7 @@ Training config fields:
 - `iteration`: number of steps (default `1`)
 - `objective`: **variable name** (not a string) of the loss tensor in `model` (defaults to `model`'s return value)
 - `beta1` (default `0.9`), `beta2` (default `0.999`), `eps` (default `1e-8`), `weight_decay` (default `0.01` for `"adamw"`, `0.0` otherwise)
-- `backend` / `target` / `device`: optional metadata (`--train` currently runs on the local CPU backend)
+- `backend` / `target` / `device`: optional metadata (`--train` currently runs on the host CPU backend)
 
 ---
 
@@ -408,24 +408,24 @@ Create a layer object and call it on an input tensor (`layer_var(x)` or `x -> la
 ## 12. Running & Inspecting Programs
 
 ```bash
-# Run forward pass (local CPU by default)
-./build/tysor program.ty --run
+# Run directly (same as --run, on host CPU by default)
+tysor program.ty
 
 # Run on Apple Metal GPU
-./build/tysor program.ty --run --backend metal
+tysor program.ty --backend metal
 
 # Compute gradients
-./build/tysor program.ty --backward
+tysor program.ty --backward
 
 # Run training loop (requires config model)
-./build/tysor program.ty --train
+tysor program.ty --train
 
 # Supply shapes for unannotated or symbolic model parameters
-./build/tysor program.ty --run --shape x=2x3 --shape target=2x2
+tysor program.ty --shape x=2x3 --shape target=2x2
 
 # Select a different entry layer/fn
-./build/tysor program.ty --run --entry helper
+tysor program.ty --entry helper
 
-# Inspect compiler stages
-./build/tysor program.ty --tokens --ast --semantics --ir --graph --plan
+# Inspect compiler stages (or add -v / --verbose for compilation summary)
+tysor program.ty --tokens --ast --semantics --ir --graph --plan
 ```

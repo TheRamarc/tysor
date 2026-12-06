@@ -146,6 +146,11 @@ struct CliOptions {
   bool print_pipeline = false;
 
   /**
+   * @brief Flag to print compilation summary details during execution.
+   */
+  bool verbose = false;
+
+  /**
    * @brief Flag indicating if the target backend was explicitly overridden.
    * 1. Why it exists: Distinguishes between a default backend and a
    * user-specified one for conflict resolution.
@@ -168,7 +173,7 @@ struct CliOptions {
    * @brief The selected execution backend.
    * 1. Why it exists: Dictates which backend engine is used when running the
    * program.
-   * 2. What it tracks: The chosen BackendKind (e.g., Local, Metal, PyTorch).
+   * 2. What it tracks: The chosen BackendKind (e.g., Host, Metal, PyTorch).
    * 3. What mutates/updates it: Mutated by backend-specific command-line flags.
    */
   BackendKind backend = BackendKind::Host;

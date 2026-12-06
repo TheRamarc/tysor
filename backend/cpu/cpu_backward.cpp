@@ -511,7 +511,7 @@ run_backward_graph_module(const LoweredModule &lowered, const GraphModule &modul
                           const GraphExecutorOptions &options) {
   if (module.backend != BackendKind::Host) {
     return backward_error(
-        "C++ backward currently supports the local backend only");
+        "C++ backward currently supports the host backend only");
   }
   TYSOR_ASSIGN_OR_RETURN(
       const Graph *plan,
