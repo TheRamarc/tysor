@@ -1,6 +1,6 @@
 # Tysor Language Reference
 
-Tysor (`.ty`) is a Python-like tensor and neural-network programming language. This guide shows you how to write Tysor programs: variables, types, printing, functions, layers, pipelines, configs, and built-in operations.
+Tysor (`.ty`) is a Python-like tensor and neural-network programming language. This guide covers variables, primitive and tensor types, printing, functions, layers, pipelines, control flow, structs, enums, configs, and built-in operations.
 
 ---
 
@@ -32,7 +32,7 @@ tysor hello.ty
 
 ### Comments and Indentation
 - Comments start with `#` and run to the end of the line.
-- Blocks after `:` (inside `struct`, `layer`, `fn`, `config`, `if`, `elif`, `else`, `loop`) use **indentation**, just like Python. Keep indentation consistent within each block.
+- Blocks after `:` (inside `struct`, `enum`, `layer`, `fn`, `config`, `if`, `elif`, `else`, `loop`) use **indentation**, just like Python. Keep indentation consistent within each block.
 - Statements end with a newline or `;`.
 - Expressions inside `(...)` or `[...]` can span multiple lines without indentation rules, and lines starting with `->` automatically continue the previous pipeline:
 
@@ -48,13 +48,15 @@ layer model(): tensor[float32]:
 At the top level of a `.ty` file, you can write:
 1. `layer` definitions
 2. `fn` definitions
-3. `config` blocks
-4. Variable declarations and assignments (`x = 10`, `limit: int32 = 100`)
+3. `struct` definitions
+4. `enum` definitions
+5. `config` blocks
+6. Variable declarations and assignments (`x = 10`, `limit: int32 = 100`)
 
 > **Note:** Standalone expressions or function calls (such as `print("hi")`) cannot be placed directly at the top level of a file. Always put statements like `print(...)` inside a `layer` or `fn`.
 
 ### Naming Rules (Identifiers)
-Variable, function, layer, and config names must start with a letter (`A-Z` or `a-z`) followed by letters, digits, or underscores (`_`). Names cannot start with `_`.
+Variable, function, layer, struct, enum, and config names must start with a letter (`A-Z` or `a-z`) followed by letters, digits, or underscores (`_`). Names cannot start with `_`. Top-level declarations share one namespace (`struct`, `enum`, `config`, `layer`, `fn`, and builtins cannot share names).
 
 ---
 
@@ -110,7 +112,7 @@ When writing a type annotation for numbers, **always specify the bit width** (`i
 | `int16`, `int32`, `int64` | Signed integers (unannotated integer literals default to `int32`) | `n: int32 = 42` |
 | `float16`, `float32`, `float64` | Floating-point numbers (unannotated float literals default to `float64`) | `lr: float32 = 0.01` |
 | `bool` | Boolean (`true` or `false`) | `flag: bool = true` |
-| `str` | Double-quoted single-line string (`'...'` is not supported) | `name: str = "sgd"` |
+| `str` | Double-quoted string with `\n`, `\t`, `\r`, `\\`, `\"` escapes | `name: str = "sgd\n"` |
 | `None` | Empty / no-value type and literal (also used for functions/layers that return nothing) | `x = None`, `fn log(): None:` |
 
 ### Tensors
@@ -132,11 +134,14 @@ Supported tensor dtypes: `float16`, `float32`, `float64`, `bfloat16`, `int16`, `
 - **List**: `[float32]` or `list[float32]`, created with brackets: `row = [1.0, 2.0, 3.0]`
 - **Callable**: `callable` — represents a layer/activation object such as `proj = linear(3, 2, true)`
 
+### Structs and Enums
+User-defined `struct` types (for typed data records with value/copy semantics) and `enum` types (for fixed named variants) are referenced by name (for example `p: Point`, `act: Activation`). See [Section 10](#10-structs-enums--configuration-struct-enum-config) for full details.
+
 ---
 
 ## 5. Printing (`print`)
 
-Use `print(...)` inside any `layer` or `fn` to print up to 8 values separated by spaces. It accepts strings, integers, floats, booleans, and tensors:
+Use `print(...)` inside any `layer` or `fn` to print up to 8 values separated by spaces. It accepts strings, integers, floats, booleans, `None`, tensors, `struct` values, and `enum` values:
 
 ```tysor
 layer model(): None:
@@ -157,7 +162,7 @@ layer model(): None:
 ## 6. Operators & Expressions
 
 ### Arithmetic
-- Binary operators: `+`, `-`, `*`, `/`, `//` (floor division)
+- Binary operators: `+`, `-`, `*`, `/`, `//` (floor division); `+` also concatenates strings (`"a" + "b"`).
 - Unary negation: `-x` (works on integers, floats, and tensors)
 
 Arithmetic works on scalars, two tensors of the same shape, or a tensor and a scalar:
@@ -175,7 +180,7 @@ proj = matmul(x, w) + b   # [2, 4] + [4] -> [2, 4]
 ```
 
 ### Comparisons and Logic
-- Comparisons: `==`, `!=`, `<`, `>`, `<=`, `>=` (return `bool`; ordered comparisons `<`, `>`, `<=`, `>=` work on numbers)
+- Comparisons: `==`, `!=`, `<`, `>`, `<=`, `>=` (return `bool`; `==` and `!=` work across numbers, booleans, strings, `None`, matching `struct` values, and matching `enum` values; ordered comparisons `<`, `>`, `<=`, `>=` work on numbers and strings)
 - Logical operators: `&&` (and), `||` (or), `!` (not) — operands must be `bool`
 - Inline conditional (ternary): `value_if_true if condition else value_if_false`
 
@@ -303,7 +308,7 @@ layer model():
 
 ---
 
-## 10. Structs & Configuration (`struct`, `config`)
+## 10. Structs, Enums & Configuration (`struct`, `enum`, `config`)
 
 ### Structs (`struct`)
 Use `struct` to group typed data fields with value (copy) semantics:
@@ -336,7 +341,36 @@ layer model(): None:
 - **Data fields only**: Every field has `name: Type` or `name: Type = default_expr`. Methods inside `struct` are not supported; pass structs to `fn` or `layer` instead.
 - **Value/copy semantics**: Assigning a struct (`p3 = p1`), mutating a nested field (`r2.origin.x = 5.0`), or passing a struct into a function preserves value independence of the original copy.
 - **No recursive structs**: Directly or indirectly self-referential `struct` definitions are rejected semantically.
+- **Examples**: See `examples/13_structs.ty` and `examples/15_struct_enum_ml_state.ty`.
 - **Backend Note**: Code using `struct` runs on the host CPU backend (`--run`).
+
+### Enums (`enum`)
+Use `enum` to define a finite set of named variants:
+
+```tysor
+enum Activation:
+  Relu
+  Gelu
+  Silu
+
+struct BlockConfig:
+  act: Activation = Activation.Gelu
+  hidden: int32 = 128
+
+fn describe(act: Activation): str:
+  if act == Activation.Gelu:
+    return "gelu"
+  return "other"
+
+layer model(): None:
+  cfg = BlockConfig(hidden: 256)
+  print("act =", cfg.act, "name =", describe(cfg.act))
+```
+
+- **Simple variants only**: Variants are named identifiers (`Activation.Gelu`), support `==`/`!=`, `print(...)`, function parameters/returns, and `struct` fields.
+- **Type-checked**: Accessing an unknown variant (`Activation.Unknown`) or comparing/assigning mismatched enum types is a semantic error.
+- **Examples**: See `examples/14_enums.ty` and `examples/15_struct_enum_ml_state.ty`.
+- **Backend Note**: Code using `enum` values executes on the host CPU backend (`--run`).
 
 ### Constant Configs (`config`)
 Use `config` to group hyperparameters and compile-time constants, then read them anywhere with `configName.field`:
@@ -434,7 +468,18 @@ Create a layer object and call it on an input tensor (`layer_var(x)` or `x -> la
 | `causal_mask(x)` | `causal_mask(x)` | Applies causal upper-triangular mask (`-1e4`) on last two dims |
 | `flatten_heads(x)` | `flatten_heads(x)` | Merges the last two dimensions `[..., H, D] -> [..., H*D]` |
 | `repeat_kv(x, repeats)` | `repeat_kv(x, 2)` | Repeats head dimension (dim 1) `repeats` times |
-| `print(...)` | `print("loss =", loss)` | Prints 0–8 strings, scalars, or tensors (CPU backend only) |
+| `print(...)` | `print("loss =", loss)` | Prints 0–8 strings, scalars, tensors, structs, lists, or enums (CPU backend only) |
+
+### Strings & Lists Utilities (CPU Backend)
+| Function | Example | Description |
+| --- | --- | --- |
+| `len(x)` | `len(s)` or `len(xs)` | Returns the integer length of a `str` or `list` |
+| `char_at(s, i)` | `char_at("abc", 1)` | Returns the 1-character string at index `i` |
+| `substr(s, start, count)` | `substr("hello", 1, 3)` | Returns substring starting at `start` of length `count` |
+| `int_to_str(n)` | `int_to_str(42)` | Formats an integer as a `str` |
+| `list_get(xs, i)` | `list_get(xs, 0)` | Returns element `i` from a list |
+| `list_append(xs, v)` | `xs = list_append(xs, v)` | Returns a copy of list `xs` with `v` appended |
+| `list_pop(xs)` | `xs = list_pop(xs)` | Returns a copy of list `xs` without its last element |
 
 ---
 
@@ -462,3 +507,28 @@ tysor program.ty --entry helper
 # Inspect compiler stages (or add -v / --verbose for compilation summary)
 tysor program.ty --tokens --ast --semantics --ir --graph --plan
 ```
+
+---
+
+## 13. Example Programs
+
+Runnable examples are in `examples/`:
+
+| Example | Topic |
+| --- | --- |
+| `examples/01_hello_print.ty` | Basic entry layer and `print` |
+| `examples/02_tensors_and_ops.ty` | Tensor creation, arithmetic, broadcasting, pipelines |
+| `examples/03_linear_training.ty` | Linear regression training with `--train` |
+| `examples/04_xor_mlp_training.ty` | XOR neural network training with `--train` |
+| `examples/05_dynamic_shapes.ty` | Symbolic/dynamic tensor dimensions and `--shape` |
+| `examples/06_transformer_ops.ty` | Transformer ops (`rms_norm`, `rope`, `causal_mask`, attention helpers) |
+| `examples/07_adamw_rms_norm_training.ty` | AdamW optimization and RMSNorm training |
+| `examples/08_printing_statement.ty` | Formatting scalars and tensors with `print` |
+| `examples/09_looping_statement.ty` | Range and condition `loop` basics |
+| `examples/10_loops_and_break.ty` | Nested loops and `break` |
+| `examples/11_loop_tensor_accumulation.ty` | Accumulating tensors inside loops |
+| `examples/12_xor_manual_backprop.ty` | End-to-end XOR MLP with manual backprop and SGD in pure Tysor |
+| `examples/13_structs.ty` | Data structs, named/default fields, nested mutation, copy semantics |
+| `examples/14_enums.ty` | Simple named-variant enums, equality, structs, and helper functions |
+| `examples/15_struct_enum_ml_state.ty` | Tracking ML weights, optimizer choice, and train/eval split via structs & enums |
+| `examples/16_tysor_lexer.ty` | Experimental indentation-aware Tysor lexer written in Tysor itself |

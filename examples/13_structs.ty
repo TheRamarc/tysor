@@ -1,3 +1,6 @@
+# Data structs with positional, named, and default fields + value/copy semantics
+# Run: ./build/tysor examples/13_structs.ty
+
 struct Point:
   x: float64
   y: float64 = 0.0

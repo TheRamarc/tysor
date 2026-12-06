@@ -5,11 +5,14 @@
   "patterns": [
     { "include": "#comments" },
     { "include": "#strings" },
+    { "include": "#enum_block" },
+    { "include": "#struct_block" },
     { "include": "#declarations" },
     { "include": "#keywords" },
     { "include": "#constants" },
     { "include": "#builtins" },
     { "include": "#types" },
+    { "include": "#enum_access" },
     { "include": "#numbers" },
     { "include": "#operators" },
     { "include": "#calls" }
@@ -38,10 +41,56 @@
         }
       ]
     },
+    "enum_block": {
+      "name": "meta.enum.tysor",
+      "begin": "^\\s*(enum)\\s+([A-Za-z][A-Za-z0-9_]*)\\s*(:)",
+      "beginCaptures": {
+        "1": { "name": "storage.type.enum.tysor" },
+        "2": { "name": "entity.name.type.enum.tysor" },
+        "3": { "name": "punctuation.separator.colon.tysor" }
+      },
+      "end": "^(?=\\S)",
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "match": "^\\s*([A-Za-z][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "constant.other.enummember.tysor" }
+          }
+        }
+      ]
+    },
+    "struct_block": {
+      "name": "meta.struct.tysor",
+      "begin": "^\\s*(struct)\\s+([A-Za-z][A-Za-z0-9_]*)\\s*(:)",
+      "beginCaptures": {
+        "1": { "name": "storage.type.struct.tysor" },
+        "2": { "name": "entity.name.type.struct.tysor" },
+        "3": { "name": "punctuation.separator.colon.tysor" }
+      },
+      "end": "^(?=\\S)",
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "match": "^\\s*([A-Za-z][A-Za-z0-9_]*)\\s*(?=:)",
+          "captures": {
+            "1": { "name": "variable.other.member.tysor" }
+          }
+        },
+        { "include": "#strings" },
+        { "include": "#constants" },
+        { "include": "#builtins" },
+        { "include": "#types" },
+        { "include": "#enum_access" },
+        { "include": "#numbers" },
+        { "include": "#operators" },
+        { "include": "#calls" }
+      ]
+    },
     "declarations": {
       "patterns": [
         {
-          "match": "^\\s*(layer|fn|config|struct)\\s+([A-Za-z][A-Za-z0-9_]*)",
+          "match": "^\\s*(layer|fn|config)\\s+([A-Za-z][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.type.function.tysor" },
             "2": { "name": "entity.name.function.tysor" }
@@ -57,7 +106,7 @@
         },
         {
           "name": "storage.type.tysor",
-          "match": "\\b(layer|fn|config|struct)\\b"
+          "match": "\\b(layer|fn|config|struct|enum)\\b"
         }
       ]
     },
@@ -74,6 +123,25 @@
         {
           "name": "support.type.tysor",
           "match": "\\b(tensor|tuple|list|callable|int16|int32|int64|int|float16|float32|float64|float|bfloat16|bool|str|uint8)\\b"
+        },
+        {
+          "match": "(:)\\s*([A-Z][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "punctuation.separator.colon.tysor" },
+            "2": { "name": "entity.name.type.tysor" }
+          }
+        }
+      ]
+    },
+    "enum_access": {
+      "patterns": [
+        {
+          "match": "\\b([A-Z][A-Za-z0-9_]*)(\\.)([A-Za-z][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "entity.name.type.enum.tysor" },
+            "2": { "name": "punctuation.accessor.tysor" },
+            "3": { "name": "constant.other.enummember.tysor" }
+          }
         }
       ]
     },
@@ -85,7 +153,7 @@
         },
         {
           "name": "support.function.builtin.tysor",
-          "match": "\\b(zeros|ones|randn|matmul|relu|scale|rms_norm|cross_entropy|rope|reshape|transpose|sum|mean|sqrt|rsqrt|causal_mask|flatten_heads|repeat_kv|print)\\b|\\btensor(?=\\s*\\()"
+          "match": "\\b(zeros|ones|randn|matmul|relu|scale|rms_norm|cross_entropy|rope|reshape|transpose|sum|mean|sqrt|rsqrt|causal_mask|flatten_heads|repeat_kv|print|len|char_at|substr|int_to_str|list_get|list_append|list_pop)\\b|\\btensor(?=\\s*\\()"
         }
       ]
     },
@@ -115,6 +183,12 @@
     },
     "calls": {
       "patterns": [
+        {
+          "match": "\\b([A-Z][A-Za-z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "entity.name.type.struct.tysor" }
+          }
+        },
         {
           "match": "\\b([A-Za-z][A-Za-z0-9_]*)\\s*(?=\\()",
           "captures": {
