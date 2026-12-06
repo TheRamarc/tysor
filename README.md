@@ -9,7 +9,7 @@ lexer -> parser -> semantic_analyzer -> frontend_ir -> graph_ir -> execution_pla
 - **Frontend & IR** (`frontend/`, `ir/`): parses `.ty` files (including `struct`, `enum`, `if`/`loop`), type-checks variables/layers/functions, lowers straight-line tensor graphs, and plans execution.
 - **CPU & Metal Backends** (`backend/cpu/`, `backend/metal/`, `runtime/`): runs forward passes (graph executor + host Frontend IR interpreter), reverse-mode autodiff (`--backward`), SGD/Adam/AdamW training (`--train`), and Apple Metal GPU execution (`--backend metal`).
 
-For full language syntax and built-in ops, see **[docs/language.md](docs/language.md)**.
+For full language syntax and built-in ops, see **[docs/language.md](docs/language.md)**. For compiler internals and development setup, see **[docs/architecture.md](docs/architecture.md)** and **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 ---
 
@@ -117,7 +117,7 @@ cli/           CLI driver and pipeline runner
 tests/         13 unit, smoke, and end-to-end CLI/examples test suites (meson test -C build)
 bench/         runtime microbenchmarks (./build/cpptysor_runtime_bench)
 examples/      runnable .ty programs (01..16) + llama_sketch.ty
-docs/          language reference (docs/language.md)
+docs/          language reference (docs/language.md) and architecture guide (docs/architecture.md)
 editors/       VS Code / Antigravity / Cursor syntax extension
 ```
 
