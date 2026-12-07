@@ -117,7 +117,7 @@ cli/           CLI driver and pipeline runner
 tests/         13 unit, smoke, and end-to-end CLI/examples test suites (meson test -C build)
 bench/         runtime microbenchmarks (./build/cpptysor_runtime_bench)
 examples/      runnable .ty programs (01..16) + llama_sketch.ty
-docs/          language reference (docs/language.md) and architecture guide (docs/architecture.md)
+docs/          language reference ([language.md](docs/language.md)), architecture ([architecture.md](docs/architecture.md)), and per-folder docs ([core](docs/core.md), [frontend](docs/frontend.md), [ir](docs/ir.md), [runtime](docs/runtime.md), [backend](docs/backend.md), [cli](docs/cli.md))
 editors/       VS Code / Antigravity / Cursor syntax extension
 ```
 

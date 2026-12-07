@@ -2,6 +2,17 @@
 
 `cpptysor` is a C++17 compiler and runtime for the **Tysor** (`.ty`) language. It separates compilation cleanly into a frontend (`lexer → parser → semantic analyzer → frontend IR`), a tensor graph planner (`graph IR → scheduler`), and backend executors (`CPU forward/backward`, `FrontendInterpreter`, `Metal`, and `train_executor`).
 
+## Folder Documentation
+
+| Folder | Doc | Covers |
+| :--- | :--- | :--- |
+| `core/` | [core.md](core.md) | `SourceSpan`, `BackendKind`, bump `Arena` allocation, `Diagnostic` codes & formatting |
+| `frontend/` | [frontend.md](frontend.md) | `Lexer` indentation/tokens, `OpRegistry`, `Parser` & AST, 7-stage `SemanticAnalyzer` |
+| `ir/` | [ir.md](ir.md) | `FrontendLowerer`, constant folding, `GraphBuilder`, parameter registration, shapes & scheduling |
+| `runtime/` | [runtime.md](runtime.md) | 64-byte aligned CoW `TensorData`, `RuntimeTensorWorkspace` pool, `train_executor` (SGD/Adam/AdamW) |
+| `backend/` | [backend.md](backend.md) | CPU Graph forward, `FrontendInterpreter`, CPU kernels, autodiff, Metal GPU & MSL shaders |
+| `cli/` | [cli.md](cli.md) | `CliOptions`/`--shape` parsing, 6-stage `compile_source`, host/Metal `run_entry_function` routing |
+
 ---
 
 ## End-to-End Pipeline
