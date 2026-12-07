@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo_tysor.webp" alt="Tysor" width="420" />
+</p>
+
 # cpptysor
 
 `cpptysor` is a C++17 compiler and runtime for **Tysor** (`.ty`), a Python-like tensor and neural-network language.
