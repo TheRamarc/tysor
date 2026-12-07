@@ -1,6 +1,6 @@
-# Contributing to cpptysor
+# Contributing to Tysor
 
-Thanks for contributing to `cpptysor`. Before starting larger changes, read **[docs/architecture.md](docs/architecture.md)** for the compiler/runtime design and **[docs/language.md](docs/language.md)** for language semantics.
+Thanks for contributing to Tysor. Before starting larger changes, read **[docs/architecture.md](docs/architecture.md)** for the compiler/runtime design and **[docs/language.md](docs/language.md)** for language semantics.
 
 ---
 
@@ -33,7 +33,7 @@ meson compile -C build_asan
 meson test -C build_asan
 ```
 
-### Running Individual Test Suites & Benchmarks
+### Running Individual Test Suites
 
 Meson registers 13 test suites in [meson.build](meson.build):
 - `lexer_smoke`, `cli_smoke`, `parser_smoke`, `semantic_smoke`
@@ -45,12 +45,6 @@ Run a single suite or inspect verbose output:
 
 ```bash
 meson test -C build graph_executor_smoke -v
-```
-
-Run runtime benchmarks:
-
-```bash
-./build_release/cpptysor_runtime_bench
 ```
 
 ---
@@ -73,5 +67,5 @@ Run runtime benchmarks:
 1. Compile cleanly under debug/release (`meson compile -C build`).
 2. Add or update unit/regression tests in `tests/` (and runnable examples in `examples/` + `tests/e2e_cli_examples.cpp` for user-facing language features).
 3. Verify all 13 Meson test suites pass (`meson test -C build`).
-4. On macOS with Metal hardware, verify `./build/cpptysor_metal_executor_smoke` passes if Metal dispatch or shaders changed.
+4. On macOS with Metal hardware, verify `meson test -C build metal_executor_smoke` passes if Metal dispatch or shaders changed.
 5. Update [README.md](README.md), [docs/language.md](docs/language.md), or [docs/architecture.md](docs/architecture.md) if CLI flags, syntax, or compiler architecture changed.

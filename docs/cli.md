@@ -44,7 +44,7 @@
 
 `run_cli(raw_args)` runs in three phases:
 
-1. **Built-in standalone commands (`handle_builtin_command`):** Empty args or `-h`/`--help` print `usage()` (exit `0`), `-V`/`--version` prints `"cpptysor 0.1.0"` (exit `0`), `--metal-device` calls `probe_native_metal_device()`.
+1. **Built-in standalone commands (`handle_builtin_command`):** Empty args or `-h`/`--help` print `usage()` (exit `0`), `-V`/`--version` prints the CLI version (exit `0`), `--metal-device` calls `probe_native_metal_device()`.
 2. **Option parsing (`parse_or_report`):** Prints usage and returns exit code `2` on invalid flags.
 3. **Program execution (`run_program`):**
    - Reads source from disk (`read_source_file`, `CliFileError` on failure -> exit `1`).

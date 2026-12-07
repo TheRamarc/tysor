@@ -186,7 +186,7 @@ int main(int argc, char **argv) {
 
   // 2. All 16 runnable example programs
   checks.push_back(assert_ok("ex01", bin, {ex("01_hello_print.ty")},
-                             {"hello from cpptysor", "updated x = 42",
+                             {"hello from tysor", "updated x = 42",
                               "value=0"}));
   checks.push_back(assert_ok("ex02", bin, {ex("02_tensors_and_ops.ty")},
                              {"relu(a @ w) =", "values=["}));

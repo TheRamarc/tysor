@@ -2,7 +2,7 @@
 
 <img alt="tysor logo" src="docs/logo_tysor.webp" width="420">
 
-Tysor (`cpptysor`): A C++17 tensor language, graph compiler, and runtime built from scratch.
+Tysor: A C++17 tensor language, graph compiler, and runtime built from scratch.
 
 <h3>
 
@@ -175,9 +175,8 @@ Run all 13 unit, smoke, and end-to-end CLI test suites:
 meson test -C build
 ```
 
-Run a single suite or the runtime microbenchmarks:
+Run a single suite:
 
 ```sh
 meson test -C build graph_executor_smoke -v
-./build/cpptysor_runtime_bench
 ```

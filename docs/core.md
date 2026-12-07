@@ -1,6 +1,6 @@
 # `core/` — Source Locations, Arena Allocation & Diagnostics
 
-`core/` provides foundational utilities shared across every stage of `cpptysor` (`tysor_frontend` in [meson.build](../meson.build)).
+`core/` provides foundational utilities shared across every stage of Tysor (`tysor_frontend` in [meson.build](../meson.build)).
 
 ## Files
 

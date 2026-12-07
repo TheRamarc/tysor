@@ -142,7 +142,7 @@ tysor = executable(
 )
 
 lexer_smoke = executable(
-  'cpptysor_lexer_smoke',
+  'tysor_lexer_smoke',
   files('tests/lexer_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -150,7 +150,7 @@ lexer_smoke = executable(
 )
 
 cli_smoke = executable(
-  'cpptysor_cli_smoke',
+  'tysor_cli_smoke',
   files('tests/cli_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -158,7 +158,7 @@ cli_smoke = executable(
 )
 
 parser_smoke = executable(
-  'cpptysor_parser_smoke',
+  'tysor_parser_smoke',
   files('tests/parser_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -166,7 +166,7 @@ parser_smoke = executable(
 )
 
 semantic_smoke = executable(
-  'cpptysor_semantic_smoke',
+  'tysor_semantic_smoke',
   files('tests/semantic_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -174,7 +174,7 @@ semantic_smoke = executable(
 )
 
 frontend_ir_smoke = executable(
-  'cpptysor_frontend_ir_smoke',
+  'tysor_frontend_ir_smoke',
   files('tests/frontend_ir_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -182,7 +182,7 @@ frontend_ir_smoke = executable(
 )
 
 graph_ir_smoke = executable(
-  'cpptysor_graph_ir_smoke',
+  'tysor_graph_ir_smoke',
   files('tests/graph_ir_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -190,7 +190,7 @@ graph_ir_smoke = executable(
 )
 
 ops_smoke = executable(
-  'cpptysor_ops_smoke',
+  'tysor_ops_smoke',
   files('tests/ops_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -198,7 +198,7 @@ ops_smoke = executable(
 )
 
 execution_plan_smoke = executable(
-  'cpptysor_execution_plan_smoke',
+  'tysor_execution_plan_smoke',
   files('tests/execution_plan_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -206,7 +206,7 @@ execution_plan_smoke = executable(
 )
 
 graph_executor_smoke = executable(
-  'cpptysor_graph_executor_smoke',
+  'tysor_graph_executor_smoke',
   files('tests/graph_executor_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -214,7 +214,7 @@ graph_executor_smoke = executable(
 )
 
 runtime_bench = executable(
-  'cpptysor_runtime_bench',
+  'tysor_runtime_bench',
   files('bench/runtime_bench.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -222,7 +222,7 @@ runtime_bench = executable(
 )
 
 backward_smoke = executable(
-  'cpptysor_backward_smoke',
+  'tysor_backward_smoke',
   files('tests/backward_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -235,7 +235,7 @@ backward_smoke = executable(
 )
 
 train_smoke = executable(
-  'cpptysor_train_smoke',
+  'tysor_train_smoke',
   files(
     'tests/train_smoke.cpp',
     'runtime/train_executor.cpp',
@@ -251,7 +251,7 @@ train_smoke = executable(
 )
 
 metal_executor_smoke = executable(
-  'cpptysor_metal_executor_smoke',
+  'tysor_metal_executor_smoke',
   files('tests/metal_executor_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
@@ -259,7 +259,7 @@ metal_executor_smoke = executable(
 )
 
 e2e_cli_examples = executable(
-  'cpptysor_e2e_cli_examples',
+  'tysor_e2e_cli_examples',
   files('tests/e2e_cli_examples.cpp'),
   cpp_args: cpp_args,
 )

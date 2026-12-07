@@ -1,6 +1,6 @@
 # `runtime/` — Tensor Storage, Buffer Pooling & Training Loop
 
-`runtime/` manages tensor memory, aligned allocation, shape/closure helpers, and the local training loop. `runtime_tensor.cpp` compiles into `tysor_cpu_forward`; `train_executor.cpp` links into the `tysor` binary (and `cpptysor_train_smoke`).
+`runtime/` manages tensor memory, aligned allocation, shape/closure helpers, and the local training loop. `runtime_tensor.cpp` compiles into `tysor_cpu_forward`; `train_executor.cpp` links into the `tysor` binary and `train_smoke`.
 
 ## Files
 

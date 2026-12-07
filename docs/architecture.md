@@ -1,6 +1,6 @@
-# cpptysor Architecture
+# Tysor Architecture
 
-`cpptysor` is a C++17 compiler and runtime for the **Tysor** (`.ty`) language. It separates compilation cleanly into a frontend (`lexer → parser → semantic analyzer → frontend IR`), a tensor graph planner (`graph IR → scheduler`), and backend executors (`CPU forward/backward`, `FrontendInterpreter`, `Metal`, and `train_executor`).
+Tysor is a C++17 compiler and runtime for the **Tysor** (`.ty`) language. It separates compilation cleanly into a frontend (`lexer → parser → semantic analyzer → frontend IR`), a tensor graph planner (`graph IR → scheduler`), and backend executors (`CPU forward/backward`, `FrontendInterpreter`, `Metal`, and `train_executor`).
 
 ## Folder Documentation
 

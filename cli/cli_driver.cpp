@@ -35,7 +35,7 @@ std::optional<int> handle_builtin_command(const std::vector<std::string>& raw_ar
         return 0;
     }
     if (raw_args.size() == 1 && (raw_args[0] == "-V" || raw_args[0] == "--version")) {
-        std::cout << "cpptysor 0.1.0\n";
+        std::cout << "tysor 0.1.0\n";
         return 0;
     }
     if (raw_args.size() == 1 && raw_args[0] == "--metal-device") {
@@ -92,12 +92,12 @@ std::optional<Diagnostic> unsupported_requested_actions(const CliOptions& option
         message << "s";
     }
     message << (actions.size() == 1 ? " requires" : " require");
-    message << " backend codegen/runtime, which is not ported in cpptysor yet:";
+    message << " backend codegen/runtime, which is not supported in tysor yet:";
     for (const auto& action : actions) {
         message << ' ' << action;
     }
     return Diagnostic::error(DiagnosticCode::CliArgsError, message.str())
-        .withHelp("cpptysor currently supports compiler pipeline dumps and host --run execution");
+        .withHelp("tysor currently supports compiler pipeline dumps and host --run execution");
 }
 
 // Executes the compiled entry function using the appropriate backend runtime

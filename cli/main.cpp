@@ -4,7 +4,7 @@
 #include <vector>
 
 /**
- * @brief Entry point for the cpptysor compiler and runtime.
+ * @brief Entry point for the tysor compiler and runtime.
  *
  * Converts raw C-style arguments into a C++ vector of strings
  * and delegates execution to the CLI driver.
