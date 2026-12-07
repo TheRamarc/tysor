@@ -1,137 +1,183 @@
-<p align="center">
-  <img src="docs/logo_tysor.webp" alt="Tysor" width="420" />
-</p>
+<div align="center">
 
-# cpptysor
+<img alt="tysor logo" src="docs/logo_tysor.webp" width="420">
 
-`cpptysor` is a C++17 compiler and runtime for **Tysor** (`.ty`), a Python-like tensor and neural-network language.
+Tysor (`cpptysor`): A C++17 tensor language, graph compiler, and runtime built from scratch.
 
-```text
-lexer -> parser -> semantic_analyzer -> frontend_ir -> graph_ir -> execution_plan -> runtime/backend
-```
+<h3>
 
-- **Frontend & IR** (`frontend/`, `ir/`): parses `.ty` files (including `struct`, `enum`, `if`/`loop`), type-checks variables/layers/functions, lowers straight-line tensor graphs, and plans execution.
-- **CPU & Metal Backends** (`backend/cpu/`, `backend/metal/`, `runtime/`): runs forward passes (graph executor + host Frontend IR interpreter), reverse-mode autodiff (`--backward`), SGD/Adam/AdamW training (`--train`), and Apple Metal GPU execution (`--backend metal`).
+[Language Reference](docs/language.md) | [Architecture](docs/architecture.md) | [Examples](examples/) | [Contributing](CONTRIBUTING.md)
 
-For full language syntax and built-in ops, see **[docs/language.md](docs/language.md)**. For compiler internals and development setup, see **[docs/architecture.md](docs/architecture.md)** and **[CONTRIBUTING.md](CONTRIBUTING.md)**.
+</h3>
+
+</div>
 
 ---
 
-## Build & Test
+Tysor is a self-contained C++17 deep-learning compiler and runtime for `.ty` programs:
 
-Requirements: **Meson**, **Ninja**, and a **C++17** compiler (on macOS, `metal_bridge.mm` is resolved by `meson.build`).
+- **Python-like language** with indentation blocks, `struct`, `enum`, `layer`, `fn`, and `config`
+- **Multi-stage IR & compiler** (`lexer -> parser -> semantic -> frontend IR -> graph IR -> plan`)
+- **Dual host runtime** (pooled tensor Graph executor + control-flow `FrontendInterpreter`) with reverse-mode autodiff (`--backward`) and SGD / Adam / AdamW training (`--train`)
+- **Native Apple Metal backend** (`--backend metal`) compiling embedded MSL shaders
 
-```bash
-meson setup build --buildtype=debug
-meson compile -C build
-meson test -C build
-```
-
-For an optimized build (`build_release/tysor`), build with `--buildtype=release`:
-
-```bash
-meson setup build_release --buildtype=release
-meson compile -C build_release
-meson test -C build_release
-```
+It takes inspiration from PyTorch (readable model definitions and autograd), JAX (functional transforms and IR-based graphs), and tinygrad (staying small enough to read every pass end-to-end in C++17).
 
 ---
 
-## Quick Start
+## How Tysor compares
 
-Create a `.ty` file (or run [examples/03_linear_training.ty](examples/03_linear_training.ty)):
+**PyTorch**
+
+- ✅ Familiar layers (`linear`, `Embedding`, `RMSNorm`, `SiLU`, `Softmax`), `cross_entropy`, and optimizers (`sgd`, `adam`, `adamw`).
+- ✅ Automatic gradients (`--backward`) and declarative training loops (`--train` via `config model`).
+- 🔁 No Python runtime dependency: the entire lexer, type checker, IR pipeline, and executor run natively in C++17.
+
+**tinygrad**
+
+- ✅ Inspectable compilation stages and explicit execution scheduling over small tensor primitives.
+- ✅ Operator fusion (`matmul` + `relu` → `MatmulRelu`) and workspace buffer pooling on host.
+- 🔁 Combines a statically typed `.ty` frontend language (`struct`, `enum`, `->` pipelines) with CPU and Metal execution rather than a Python EDSL.
+
+---
+
+### Pipeline inspection & fusion
+
+See every compiler stage—from tokens and AST up to lowered IR, tensor graph, and scheduled host/device steps—from the CLI:
+
+```sh
+./build/tysor examples/02_tensors_and_ops.ty --graph --plan --verbose
+```
+
+Swap `--tokens`, `--ast`, `--semantics`, `--ir`, or `--print-pipeline` to inspect any pass, or run host tensor inference with `matmul` + `relu` fusion automatically enabled under `--run`.
+
+### Neural networks
+
+Define layers with `layer`, chain transforms with `->`, declare hyperparameters in `config`, and train directly with `--train`:
 
 ```tysor
 layer model(): tensor[float32]:
-  x = tensor([[1.0, -2.0, 3.0], [4.0, 5.0, 6.0]])
-  target = tensor([[1.0, 0.0], [0.0, 1.0]])
-  proj = linear(3, 2, true)
-  logits = proj(x)
+  x = tensor([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])
+  target = tensor([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0]])
+  fc1 = linear(2, 8, true)
+  fc2 = linear(8, 2, true)
+  hidden = fc1(x) -> Tanh()
+  logits = fc2(hidden)
   loss = cross_entropy(logits, target)
   return loss
 
 config model:
   optimizer = "sgd"
-  lr = 0.05
-  iteration = 20
+  lr = 0.2
+  iteration = 50
   objective = loss
 ```
 
-Run, train, or inspect compiler stages:
-
-```bash
-tysor examples/03_linear_training.ty              # runs directly (same as --run)
-tysor examples/03_linear_training.ty --train
-tysor examples/03_linear_training.ty --backward
-tysor examples/03_linear_training.ty --graph --plan
+```sh
+./build/tysor examples/04_xor_mlp_training.ty --train
 ```
 
-Common flags (`tysor --help` for full list):
-- `--run` — run the program (default when no action/inspect flag is passed)
-- `--train` / `--backward` — run training loop or compute gradients
-- `--shape name=2x3` — supply shapes for symbolic/unannotated tensor parameters (repeatable)
-- `--entry <name>` — run a layer/fn other than `model`
-- `--backend <host|metal>` — select execution backend (`--metal-device` probes GPU)
-- `--tokens --ast --semantics --ir --graph --plan` — inspect compiler stages (`-v` / `--verbose` for summary)
+See [examples/01..16](examples/) (including `examples/06_transformer_ops.ty` for RoPE, GQA, and RMSNorm, and `examples/15_struct_enum_ml_state.ty` / `examples/16_tysor_lexer.ty` for host control-flow programs).
 
 ---
 
-## Examples
+## Backends
 
-- [examples/01_hello_print.ty](examples/01_hello_print.ty) — variables and `print(...)` (`--run`)
-- [examples/02_tensors_and_ops.ty](examples/02_tensors_and_ops.ty) — `tensor`, `ones`, `zeros`, `matmul`, `relu`, `sum` (`--run`, `--run --backend metal`)
-- [examples/03_linear_training.ty](examples/03_linear_training.ty) — single-layer classifier training (`--train`)
-- [examples/04_xor_mlp_training.ty](examples/04_xor_mlp_training.ty) — 2-layer MLP solving XOR (`--train`)
-- [examples/05_dynamic_shapes.ty](examples/05_dynamic_shapes.ty) — symbolic `[batch, 3]` shapes (`--train --shape x=2x3 --shape target=2x2`)
-- [examples/06_transformer_ops.ty](examples/06_transformer_ops.ty) — `Embedding`, `rms_norm`, `rope`, `repeat_kv`, `causal_mask`, `Softmax`, `flatten_heads` (`--train`)
-- [examples/07_adamw_rms_norm_training.ty](examples/07_adamw_rms_norm_training.ty) — residual MLP with `rms_norm`, `rsqrt`, and `adamw` (`--run`, `--backward`, `--train`)
-- [examples/08_printing_statement.ty](examples/08_printing_statement.ty) — minimal `print` with implicit `None` return (`--run`)
-- [examples/09_looping_statement.ty](examples/09_looping_statement.ty) — `loop:`, condition loops, and `loop i = ... to ...:` (`--run`)
-- [examples/10_loops_and_break.ty](examples/10_loops_and_break.ty) — range loops, condition loops, nested loops, and `break` (`--run`)
-- [examples/11_loop_tensor_accumulation.ty](examples/11_loop_tensor_accumulation.ty) — tensor accumulation in a loop (`--run`)
-- [examples/12_xor_manual_backprop.ty](examples/12_xor_manual_backprop.ty) — 2-layer XOR MLP with manual backprop written in pure Tysor (`--run`)
-- [examples/13_structs.ty](examples/13_structs.ty) — data `struct`s with named/default fields, nested mutation, and copy semantics (`--run`)
-- [examples/14_enums.ty](examples/14_enums.ty) — simple named-variant `enum`s with structs and `if`/`elif` (`--run`)
-- [examples/15_struct_enum_ml_state.ty](examples/15_struct_enum_ml_state.ty) — ML training loop tracking weights and split/optimizer enums in structs (`--run`)
-- [examples/16_tysor_lexer.ty](examples/16_tysor_lexer.ty) — experimental indentation-aware Tysor lexer written in Tysor itself (`--run`)
+Tysor currently supports:
 
----
+- [x] [Host CPU](backend/cpu/) (scheduled Graph executor, `FrontendInterpreter`, reverse-mode autodiff, and SGD/Adam/AdamW `--train`)
+- [x] [Apple Metal](backend/metal/) (embedded MSL compute shaders for `--run --backend metal` on macOS)
+- [ ] PyTorch / CUDA / ROCm (reserved in `BackendKind`; `--emit-*` flags not implemented yet)
 
-## Editor Support
+Probe native Apple Metal device availability with:
 
-Syntax highlighting for `.ty` files lives in [editors/vscode-tysor](editors/vscode-tysor). Link it into VS Code, Antigravity, or Cursor and reload the window:
-
-```bash
-ln -s "$(pwd)/editors/vscode-tysor" ~/.vscode/extensions/tysor
-# or ~/.antigravity/extensions/tysor / ~/.cursor/extensions/tysor
+```sh
+./build/tysor --metal-device
 ```
 
 ---
 
-## Repository Layout
+## Installation & Build
 
-```text
-core/          diagnostics, arena allocator, source spans
-frontend/      lexer, parser, semantic analyzer, op registry
-ir/            frontend IR, graph IR, execution plan scheduler
-runtime/       tensor storage, runtime utils, training loop
-backend/cpu/   CPU forward/backward kernels and control-flow evaluator
-backend/metal/ Metal executor and kernel dispatch
-cli/           CLI driver and pipeline runner
-tests/         13 unit, smoke, and end-to-end CLI/examples test suites (meson test -C build)
-bench/         runtime microbenchmarks (./build/cpptysor_runtime_bench)
-examples/      runnable .ty programs (01..16) + llama_sketch.ty
-docs/          language reference ([language.md](docs/language.md)), architecture ([architecture.md](docs/architecture.md)), and per-folder docs ([core](docs/core.md), [frontend](docs/frontend.md), [ir](docs/ir.md), [runtime](docs/runtime.md), [backend](docs/backend.md), [cli](docs/cli.md))
-editors/       VS Code / Antigravity / Cursor syntax extension
+Requirements: **Meson**, **Ninja**, and a **C++17** compiler (on macOS, `meson.build` links Apple `Foundation`/`Metal` and resolves `metal_bridge.mm`).
+
+```sh
+git clone https://github.com/TheRamarc/tysor.git
+cd tysor
+meson setup build --buildtype=release
+meson compile -C build
+meson test -C build
+```
+
+For debug builds and ASan/UBSan checks, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+---
+
+## Documentation
+
+- **[Language Reference](docs/language.md)** — `.ty` syntax, types, `->` pipelines, structs, enums, control flow, and built-in ops
+- **[Architecture Guide](docs/architecture.md)** — end-to-end compilation pipeline, dual host execution model, and how to add new ops
+- **Folder Internals (`docs/`):**
+  - [`core/`](docs/core.md) — `SourceSpan`, bump `Arena`, `DiagnosticCode` & error macros
+  - [`frontend/`](docs/frontend.md) — `Lexer`, `OpRegistry`, recursive-descent `Parser`, 7-pass `SemanticAnalyzer`
+  - [`ir/`](docs/ir.md) — `FrontendLowerer`, constant folding, `GraphBuilder`, parameter & shape inference, `scheduleGraphModule`
+  - [`runtime/`](docs/runtime.md) — 64-byte aligned CoW `TensorData`, `RuntimeTensorWorkspace` pool, `train_executor`
+  - [`backend/`](docs/backend.md) — CPU Graph forward, `FrontendInterpreter`, CPU kernels, reverse-mode autograd, Metal GPU & MSL shaders
+  - [`cli/`](docs/cli.md) — `parse_cli` / `--shape`, `compile_source`, and `run_entry_function` routing
+- **Editor Syntax Extension:** link [editors/vscode-tysor](editors/vscode-tysor) into `~/.vscode/extensions/tysor` (or Cursor / Antigravity) for `.ty` highlighting.
+
+---
+
+### Quick example comparing Tysor to PyTorch
+
+```tysor
+# Tysor: run `./build/tysor model.ty --backward --shape x=2x3`
+layer model(x: tensor[float32]): tensor[float32]:
+  y = rms_norm(x, 3)
+  loss = sum(y * x)
+  return loss
+
+config model:
+  objective = loss
+```
+
+The equivalent in PyTorch:
+
+```python
+import torch
+
+x = torch.randn(2, 3, requires_grad=True)
+y = x * torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + 1e-5)
+loss = (y * x).sum()
+loss.backward()
+
+print(x.grad)
 ```
 
 ---
 
-## Current Limits
+## Contributing
 
-- Codebase uses **C++17** (no C++20-only APIs).
-- Runtime tensors are backed by `float32` storage; dtype annotations act primarily as metadata.
-- Control flow (`if`/`elif`/`else`, `loop`/`break`), `struct`, `enum`, lists, and string utilities run on the host CPU (`--run`), while `--backward`, `--train`, and Metal require straight-line tensor functions.
-- Recursive function calls, module `import`s, and subscript indexing (`x[i]`) are not yet supported (strings/lists currently use `len`, `char_at`, `substr`, `int_to_str`, `list_get`, `list_append`, `list_pop`).
-- Training runs locally on CPU without external dataset loaders or checkpoint saving yet.
-- PyTorch, CUDA, and ROCm backends are planned/stubbed in capability enums only.
+Bug fixes (with regression tests), bounds/safety hardening, kernel speedups, and new op/backend implementations are welcome. See **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[CODESTYLE.md](CODESTYLE.md)** for full conventions.
+
+Key rules:
+
+- Keep everything **C++17** cleanly with zero new warnings under `warning_level=3`.
+- Propagate compiler/runtime failures through `Diagnostic` (`std::variant<T, Diagnostic>`) rather than throwing exceptions across module boundaries.
+- Validate shapes and indices with `checked_num_elements(ShapeView)` before buffer allocation or kernel dispatch.
+- Every bug fix or new feature should include tests across the relevant suites (`tests/`).
+
+### Running tests
+
+Run all 13 unit, smoke, and end-to-end CLI test suites:
+
+```sh
+meson test -C build
+```
+
+Run a single suite or the runtime microbenchmarks:
+
+```sh
+meson test -C build graph_executor_smoke -v
+./build/cpptysor_runtime_bench
+```
