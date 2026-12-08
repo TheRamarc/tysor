@@ -356,18 +356,18 @@ SemanticAnalyzer::visitBinary(const Expr &expr, const Expr &lhs, const Expr &rhs
     const auto *lhs_id = std::get_if<IdentifierExpr>(&lhs.kind);
     const auto *rhs_id = std::get_if<IdentifierExpr>(&rhs.kind);
     if (lhs_id && rhs_id) {
-      auto config = configs_.find(lhs_id->name);
-      if (config != configs_.end()) {
-        auto field = config->second.find(rhs_id->name);
-        if (field != config->second.end()) {
-          recordConfigFieldAccess(expr.id, span, lhs_id->name, rhs_id->name,
-                                  field->second);
-          return field->second;
-        }
-        return error(span, "Unknown field '" + rhs_id->name + "' on config '" +
-                               lhs_id->name + "'");
-      }
       if (!findVar(lhs_id->name)) {
+        auto config = configs_.find(lhs_id->name);
+        if (config != configs_.end()) {
+          auto field = config->second.find(rhs_id->name);
+          if (field != config->second.end()) {
+            recordConfigFieldAccess(expr.id, span, lhs_id->name, rhs_id->name,
+                                    field->second);
+            return field->second;
+          }
+          return error(span, "Unknown field '" + rhs_id->name + "' on config '" +
+                                 lhs_id->name + "'");
+        }
         auto enum_it = enums_.find(lhs_id->name);
         if (enum_it != enums_.end()) {
           auto variant_it = std::find(enum_it->second.begin(),

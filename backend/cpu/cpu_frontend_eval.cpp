@@ -111,6 +111,16 @@ private:
   RuntimeTensorWorkspace &workspace_;
   std::vector<std::map<std::string, RuntimeValue>> scopes_;
   std::set<std::string> active_calls_;
+  std::size_t eval_depth_ = 0;
+  std::size_t exec_steps_ = 0;
+  static constexpr std::size_t kMaxEvalDepth = 512;
+  static constexpr std::size_t kMaxExecSteps = 10'000'000;
+
+  struct EvalDepthGuard {
+    std::size_t &depth;
+    explicit EvalDepthGuard(std::size_t &d) : depth(d) { ++depth; }
+    ~EvalDepthGuard() { --depth; }
+  };
 
   void bind_var(const std::string &name, RuntimeValue value) {
     scopes_.back()[name] = std::move(value);
@@ -316,6 +326,13 @@ private:
   std::optional<Diagnostic> exec_stmt(const FeStmt &stmt,
                                       ControlFlowSignal &flow,
                                       std::optional<RuntimeValue> &ret) {
+    if (++exec_steps_ > kMaxExecSteps) {
+      return runtime_error("Execution step limit exceeded");
+    }
+    if (eval_depth_ >= kMaxEvalDepth) {
+      return runtime_error("Maximum statement nesting depth exceeded");
+    }
+    EvalDepthGuard depth_guard(eval_depth_);
     if (const auto *decl = std::get_if<FeVarDeclStmt>(&stmt.kind)) {
       if (decl->hasValue && decl->value) {
         TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_expr(decl->value));
@@ -407,6 +424,9 @@ private:
       TYSOR_ASSIGN_OR_RETURN(std::int64_t start, require_int(start_val));
       TYSOR_ASSIGN_OR_RETURN(std::int64_t end, require_int(end_val));
       for (std::int64_t i = start; i < end; ++i) {
+        if (++exec_steps_ > kMaxExecSteps) {
+          return runtime_error("Execution step limit exceeded");
+        }
         scopes_.push_back({});
         if (loop_stmt.iterVar) {
           bind_var(*loop_stmt.iterVar, RuntimeValue{i});
@@ -434,6 +454,9 @@ private:
     }
 
     while (true) {
+      if (++exec_steps_ > kMaxExecSteps) {
+        return runtime_error("Execution step limit exceeded");
+      }
       TYSOR_ASSIGN_OR_RETURN(RuntimeValue cond_val,
                              eval_expr(loop_stmt.condition));
       TYSOR_ASSIGN_OR_RETURN(bool cond, require_bool(cond_val));
@@ -458,6 +481,10 @@ private:
     if (!expr) {
       return runtime_error("Runtime interpreter expected expression");
     }
+    if (eval_depth_ >= kMaxEvalDepth) {
+      return runtime_error("Maximum expression evaluation depth exceeded");
+    }
+    EvalDepthGuard depth_guard(eval_depth_);
     if (const auto *constant = std::get_if<FeConstantExpr>(&expr->kind)) {
       return constant_to_runtime_value(constant->value);
     }
@@ -623,8 +650,14 @@ private:
     case FeBinaryOp::Mul:
       return RuntimeValue{l * r};
     case FeBinaryOp::Div:
+      if (r == 0.0) {
+        return runtime_error("Division by zero");
+      }
       return RuntimeValue{l / r};
     case FeBinaryOp::FloorDiv:
+      if (r == 0.0) {
+        return runtime_error("Division by zero");
+      }
       return RuntimeValue{std::floor(l / r)};
     case FeBinaryOp::Lt:
       return RuntimeValue{l < r};
@@ -720,6 +753,9 @@ private:
     }
 
     if (*op_id == OpId::Len) {
+      if (evaluated_args.size() != 1) {
+        return runtime_error("len() expects 1 argument");
+      }
       if (const auto *s = std::get_if<std::string>(&evaluated_args[0])) {
         return RuntimeValue{static_cast<std::int64_t>(s->size())};
       }
@@ -730,6 +766,9 @@ private:
       return runtime_error("len() expects a str or list argument");
     }
     if (*op_id == OpId::CharAt) {
+      if (evaluated_args.size() != 2) {
+        return runtime_error("char_at() expects 2 arguments");
+      }
       const auto *s = std::get_if<std::string>(&evaluated_args[0]);
       if (s == nullptr) {
         return runtime_error("char_at() expects a str first argument");
@@ -741,6 +780,9 @@ private:
       return RuntimeValue{std::string(1, (*s)[static_cast<std::size_t>(idx)])};
     }
     if (*op_id == OpId::Substr) {
+      if (evaluated_args.size() != 3) {
+        return runtime_error("substr() expects 3 arguments");
+      }
       const auto *s = std::get_if<std::string>(&evaluated_args[0]);
       if (s == nullptr) {
         return runtime_error("substr() expects a str first argument");
@@ -757,10 +799,16 @@ private:
                                     static_cast<std::size_t>(count))};
     }
     if (*op_id == OpId::IntToStr) {
+      if (evaluated_args.size() != 1) {
+        return runtime_error("int_to_str() expects 1 argument");
+      }
       TYSOR_ASSIGN_OR_RETURN(std::int64_t n, require_int(evaluated_args[0]));
       return RuntimeValue{std::to_string(n)};
     }
     if (*op_id == OpId::ListGet) {
+      if (evaluated_args.size() != 2) {
+        return runtime_error("list_get() expects 2 arguments");
+      }
       const auto *lst = std::get_if<RuntimeList>(&evaluated_args[0]);
       if (lst == nullptr || !lst->storage) {
         return runtime_error("list_get() expects a list first argument");
@@ -773,6 +821,9 @@ private:
       return lst->storage->elements[static_cast<std::size_t>(idx)];
     }
     if (*op_id == OpId::ListAppend) {
+      if (evaluated_args.size() != 2) {
+        return runtime_error("list_append() expects 2 arguments");
+      }
       auto *lst = std::get_if<RuntimeList>(&evaluated_args[0]);
       if (lst == nullptr || !lst->storage) {
         return runtime_error("list_append() expects a list first argument");
@@ -784,6 +835,9 @@ private:
       return RuntimeValue{std::move(*lst)};
     }
     if (*op_id == OpId::ListPop) {
+      if (evaluated_args.size() != 1) {
+        return runtime_error("list_pop() expects 1 argument");
+      }
       auto *lst = std::get_if<RuntimeList>(&evaluated_args[0]);
       if (lst == nullptr || !lst->storage || lst->storage->elements.empty()) {
         return runtime_error("list_pop() expects a non-empty list");

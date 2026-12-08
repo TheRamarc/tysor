@@ -92,6 +92,9 @@ std::optional<Diagnostic> FrontendLowerer::takeLastDiagnostic() {
 }
 
 FrontendResult FrontendLowerer::lower() {
+    if (!arena_) {
+        arena_ = std::make_unique<Arena>();
+    }
     LoweredModule module;
     for (const auto& config : program_.configs) {
         TYSOR_ASSIGN_OR_RETURN(FeConfig lowered_config, lowerConfig(config));
@@ -136,6 +139,7 @@ FrontendResult FrontendLowerer::lower() {
         TYSOR_ASSIGN_OR_RETURN(FeExecutionPlan plan, buildExecutionPlan(module));
         module.executionPlan = std::move(plan);
     }
+    module.arena = std::move(arena_);
     return module;
 }
 

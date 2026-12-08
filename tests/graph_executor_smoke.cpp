@@ -721,9 +721,12 @@ bool edge_cases_and_runtime_errors() {
         {"list_get([1, 2], 5)", "out of bounds"},
         {"list_pop([1])", ""},
         {"1 // 0", "Division by zero"},
+        {"1.0 / 0.0", "Division by zero"},
+        {"1.0 // 0.0", "Division by zero"},
     };
     for (std::size_t idx = 0; idx < error_cases.size(); ++idx) {
-        std::string body = "layer model(): int32:\n";
+        const bool is_float_case = idx >= 5;
+        std::string body = is_float_case ? "layer model(): float64:\n" : "layer model(): int32:\n";
         if (idx == 3) {
             body += "  xs: [int32] = []\n  xs = list_pop(xs)\n  return 0\n";
         } else if (idx < 2) {
@@ -746,6 +749,33 @@ bool edge_cases_and_runtime_errors() {
             std::get<Diagnostic>(exec).toString().find(error_cases[idx].second) == std::string::npos) {
             std::cerr << "executor-runtime-error[" << idx << "]: unexpected diagnostic: "
                       << std::get<Diagnostic>(exec).toString() << '\n';
+            return false;
+        }
+    }
+
+    // 3. Local struct variable shadows config of the same name
+    {
+        auto lowered = compile_to_fe(
+            "config cfg:\n"
+            "  val: int32 = 99\n"
+            "struct Box:\n"
+            "  val: int32 = 7\n"
+            "layer model(): int32:\n"
+            "  cfg = Box(42)\n"
+            "  return cfg.val\n"
+        );
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
+            std::cerr << "executor-config-shadow: compile failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
+            std::cerr << "executor-config-shadow: run failed: " << diagnostic->toString() << '\n';
+            return false;
+        }
+        const auto& outputs = std::get<GraphExecutionResult>(exec).outputs;
+        if (outputs.size() != 1 || std::get<std::int64_t>(outputs.begin()->second) != 42) {
+            std::cerr << "executor-config-shadow: expected 42\n";
             return false;
         }
     }

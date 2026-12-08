@@ -41,6 +41,7 @@ derive_rank_from_shape_expr(const std::string &shape_expr) {
 ExprPtr Parser::parseExpression() { return parseTupleExpression(); }
 
 ExprPtr Parser::parseTupleExpression() {
+  DepthGuard depth_guard(recursionDepth_, *this);
   auto first = parseConditionalExpression();
   if (peekKind(0) != TokenType::Comma) {
     return first;
@@ -56,6 +57,7 @@ ExprPtr Parser::parseTupleExpression() {
 }
 
 ExprPtr Parser::parseConditionalExpression() {
+  DepthGuard depth_guard(recursionDepth_, *this);
   auto expr = parsePipelineExpression();
   if (peekKind(0) != TokenType::If) {
     return expr;
@@ -152,6 +154,7 @@ ExprPtr Parser::parseMultiplicativeExpression() {
 }
 
 ExprPtr Parser::parseUnaryExpression() {
+  DepthGuard depth_guard(recursionDepth_, *this);
   if (peekKind(0) == TokenType::Bang || peekKind(0) == TokenType::Minus) {
     Token op = consume();
     auto operand = parseUnaryExpression();
@@ -179,6 +182,7 @@ ExprPtr Parser::parseMemberAccessExpression() {
 }
 
 ExprPtr Parser::parsePrimaryExpression() {
+  DepthGuard depth_guard(recursionDepth_, *this);
   auto kind = peekKind(0);
   if (!kind.has_value()) {
     failHere("Expected expression");
@@ -303,6 +307,7 @@ ExprPtr Parser::parseListExpression() {
 }
 
 Type Parser::parseType() {
+  DepthGuard depth_guard(recursionDepth_, *this);
   const Token *token = peek(0);
   if (token == nullptr) {
     failHere("Expected type");

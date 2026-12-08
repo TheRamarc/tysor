@@ -122,5 +122,36 @@ int main() {
         return 1;
     }
 
+    {
+        const std::string invalid_beta_source =
+            "layer model(): tensor[float32]:\n"
+            "  x = tensor([[1.0, 2.0]])\n"
+            "  target = tensor([[1.0, 0.0]])\n"
+            "  proj = linear(2, 2, true)\n"
+            "  loss = cross_entropy(proj(x), target)\n"
+            "  return loss\n"
+            "\n"
+            "config model:\n"
+            "  optimizer = \"adam\"\n"
+            "  beta1 = 1.0\n"
+            "  lr = 0.01\n"
+            "  iteration = 1\n"
+            "  objective = loss\n";
+        CliOptions opts;
+        opts.input_path = "invalid_beta.ty";
+        opts.train = true;
+        opts.backend = BackendKind::Host;
+        auto compiled = compile_source(invalid_beta_source, opts);
+        if (const auto* prog = std::get_if<CompiledProgram>(&compiled)) {
+            if (prog->graph && prog->graph->scheduled) {
+                auto diag = run_train_graph_module(prog->lowered, *prog->graph, "model", GraphExecutorOptions{});
+                if (!diag) {
+                    std::cerr << "invalid-beta: expected diagnostic for beta1 = 1.0\n";
+                    return 1;
+                }
+            }
+        }
+    }
+
     return 0;
 }

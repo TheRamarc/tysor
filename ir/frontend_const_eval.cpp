@@ -198,6 +198,9 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalBinary(TokenType op, cons
             if (op == TokenType::Star) {
                 return FeValue::intValue(left * right);
             }
+            if (right == 0) {
+                return Diagnostic::error(DiagnosticCode::FrontendIrError, "Division by zero").withSourceSpan(span);
+            }
             return FeValue::intValue(static_cast<std::int64_t>(std::floor(static_cast<double>(left) / static_cast<double>(right))));
         }
     }
@@ -214,8 +217,14 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalBinary(TokenType op, cons
             case TokenType::Star:
                 return FeValue::floatValue(l * r);
             case TokenType::Slash:
+                if (r == 0.0) {
+                    return Diagnostic::error(DiagnosticCode::FrontendIrError, "Division by zero").withSourceSpan(span);
+                }
                 return FeValue::floatValue(l / r);
             case TokenType::DoubleSlash:
+                if (r == 0.0) {
+                    return Diagnostic::error(DiagnosticCode::FrontendIrError, "Division by zero").withSourceSpan(span);
+                }
                 return FeValue::floatValue(std::floor(l / r));
             case TokenType::Lt:
                 return FeValue::boolValue(l < r);

@@ -154,5 +154,19 @@ int main() {
         return 1;
     }
 
+    const std::string ce_mean_source =
+        "layer model(): tensor[float32]:\n"
+        "  logits = tensor([[0.0, 0.0], [0.0, 0.0]])\n"
+        "  target = tensor([[1.0, 0.0], [0.0, 1.0]])\n"
+        "  loss = mean(cross_entropy(logits, target))\n"
+        "  return loss\n";
+    if (!verify_grad(
+            "cross_entropy_mean_backward",
+            ce_mean_source,
+            "logits",
+            {-0.25F, 0.25F, 0.25F, -0.25F})) {
+        return 1;
+    }
+
     return 0;
 }

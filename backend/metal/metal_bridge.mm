@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -169,6 +171,9 @@ template <typename ConfigureFn, typename DispatchFn>
 bool WithEncoder(Context* context, const char* kernel_name, ConfigureFn configure, DispatchFn dispatch) {
   @autoreleasepool {
     try {
+      if (!context || !context->device || !context->queue || !context->library) {
+        throw std::runtime_error("Metal bridge received uninitialized context");
+      }
       id<MTLComputePipelineState> pipeline = RequirePipeline(context, kernel_name);
       id<MTLCommandBuffer> command_buffer = [context->queue commandBuffer];
       if (!command_buffer) {
@@ -184,12 +189,27 @@ bool WithEncoder(Context* context, const char* kernel_name, ConfigureFn configur
       [encoder endEncoding];
       [command_buffer commit];
       [command_buffer waitUntilCompleted];
+      if ([command_buffer status] == MTLCommandBufferStatusError) {
+        NSError* cmd_err = [command_buffer error];
+        std::string message = cmd_err ? [[cmd_err localizedDescription] UTF8String]
+                                      : "unknown Metal command buffer error";
+        throw std::runtime_error("Metal bridge GPU execution failed: " + message);
+      }
       return true;
     } catch (const std::exception& err) {
       SetError(err.what());
       return false;
     }
   }
+}
+
+bool ValidateGridMul(uint32_t lhs, uint32_t rhs, uint32_t& out) {
+  if (rhs != 0 && lhs > std::numeric_limits<uint32_t>::max() / rhs) {
+    SetError("Metal bridge 2D grid dimension overflows uint32 range");
+    return false;
+  }
+  out = lhs * rhs;
+  return true;
 }
 
 }  // namespace
@@ -247,6 +267,15 @@ void* tysor_metal_buffer_new_with_data(void* context, const float* data, std::si
   @autoreleasepool {
     try {
       auto* metal = static_cast<Context*>(context);
+      if (!metal || !metal->device) {
+        throw std::runtime_error("Metal bridge received null context for upload buffer");
+      }
+      if (count == 0 || !data) {
+        throw std::runtime_error("Metal bridge upload buffer requires non-null data and count > 0");
+      }
+      if (count > std::numeric_limits<std::size_t>::max() / sizeof(float)) {
+        throw std::runtime_error("Metal bridge upload buffer size overflows");
+      }
       std::size_t bytes = count * sizeof(float);
       id<MTLBuffer> buffer =
           [metal->device newBufferWithBytes:data length:bytes options:MTLResourceStorageModeShared];
@@ -265,6 +294,15 @@ void* tysor_metal_buffer_new_with_f16_data(void* context, const float* data, std
   @autoreleasepool {
     try {
       auto* metal = static_cast<Context*>(context);
+      if (!metal || !metal->device) {
+        throw std::runtime_error("Metal bridge received null context for float16 upload buffer");
+      }
+      if (count == 0 || !data) {
+        throw std::runtime_error("Metal bridge float16 upload requires non-null data and count > 0");
+      }
+      if (count > std::numeric_limits<std::size_t>::max() / sizeof(uint16_t)) {
+        throw std::runtime_error("Metal bridge float16 upload buffer size overflows");
+      }
       std::vector<uint16_t> half_data(count);
       for (std::size_t i = 0; i < count; ++i) {
         half_data[i] = FloatToHalf(data[i]);
@@ -287,6 +325,12 @@ void* tysor_metal_buffer_new_zeroed(void* context, std::size_t count) {
   @autoreleasepool {
     try {
       auto* metal = static_cast<Context*>(context);
+      if (!metal || !metal->device) {
+        throw std::runtime_error("Metal bridge received null context for device buffer");
+      }
+      if (count == 0 || count > std::numeric_limits<std::size_t>::max() / sizeof(float)) {
+        throw std::runtime_error("Metal bridge device buffer count out of range");
+      }
       id<MTLBuffer> buffer =
           [metal->device newBufferWithLength:count * sizeof(float) options:MTLResourceStorageModeShared];
       if (!buffer) {
@@ -305,6 +349,12 @@ void* tysor_metal_buffer_new_f16_zeroed(void* context, std::size_t count) {
   @autoreleasepool {
     try {
       auto* metal = static_cast<Context*>(context);
+      if (!metal || !metal->device) {
+        throw std::runtime_error("Metal bridge received null context for float16 device buffer");
+      }
+      if (count == 0 || count > std::numeric_limits<std::size_t>::max() / sizeof(uint16_t)) {
+        throw std::runtime_error("Metal bridge float16 device buffer count out of range");
+      }
       id<MTLBuffer> buffer =
           [metal->device newBufferWithLength:count * sizeof(uint16_t) options:MTLResourceStorageModeShared];
       if (!buffer) {
@@ -324,10 +374,18 @@ void tysor_metal_buffer_free(void* buffer) { delete static_cast<Buffer*>(buffer)
 bool tysor_metal_buffer_read(void* buffer, float* out_data, std::size_t count) {
   try {
     auto* metal_buffer = static_cast<Buffer*>(buffer);
+    if (!metal_buffer || !metal_buffer->handle) {
+      throw std::runtime_error("Metal bridge read received null buffer");
+    }
+    if (count > 0 && !out_data) {
+      throw std::runtime_error("Metal bridge read received null output pointer");
+    }
     if (count > metal_buffer->count) {
       throw std::runtime_error("Metal bridge read exceeds buffer length");
     }
-    std::memcpy(out_data, [metal_buffer->handle contents], count * sizeof(float));
+    if (count > 0) {
+      std::memcpy(out_data, [metal_buffer->handle contents], count * sizeof(float));
+    }
     return true;
   } catch (const std::exception& err) {
     SetError(err.what());
@@ -338,12 +396,20 @@ bool tysor_metal_buffer_read(void* buffer, float* out_data, std::size_t count) {
 bool tysor_metal_buffer_read_f16(void* buffer, float* out_data, std::size_t count) {
   try {
     auto* metal_buffer = static_cast<Buffer*>(buffer);
+    if (!metal_buffer || !metal_buffer->handle) {
+      throw std::runtime_error("Metal bridge read received null float16 buffer");
+    }
+    if (count > 0 && !out_data) {
+      throw std::runtime_error("Metal bridge float16 read received null output pointer");
+    }
     if (count > metal_buffer->count) {
       throw std::runtime_error("Metal bridge read exceeds float16 buffer length");
     }
-    auto* half_data = static_cast<const uint16_t*>([metal_buffer->handle contents]);
-    for (std::size_t i = 0; i < count; ++i) {
-      out_data[i] = HalfToFloat(half_data[i]);
+    if (count > 0) {
+      auto* half_data = static_cast<const uint16_t*>([metal_buffer->handle contents]);
+      for (std::size_t i = 0; i < count; ++i) {
+        out_data[i] = HalfToFloat(half_data[i]);
+      }
     }
     return true;
   } catch (const std::exception& err) {
@@ -585,6 +651,10 @@ bool tysor_metal_dispatch_embedding(void* context, const char* kernel_name, void
 
 bool tysor_metal_dispatch_repeat_kv(void* context, const char* kernel_name, void* input, void* out,
                                     uint32_t outer, uint32_t out_heads, uint32_t inner, uint32_t repeats) {
+  uint32_t grid_height = 0;
+  if (!ValidateGridMul(outer, out_heads, grid_height)) {
+    return false;
+  }
   auto* metal = static_cast<Context*>(context);
   auto* in_buffer = static_cast<Buffer*>(input);
   auto* out_buffer = static_cast<Buffer*>(out);
@@ -603,7 +673,7 @@ bool tysor_metal_dispatch_repeat_kv(void* context, const char* kernel_name, void
         [encoder setBuffer:repeats_buf offset:0 atIndex:5];
       },
       [&](id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> pipeline) {
-        Dispatch2D(encoder, pipeline, inner, outer * out_heads);
+        Dispatch2D(encoder, pipeline, inner, grid_height);
       });
 }
 
@@ -629,6 +699,10 @@ bool tysor_metal_dispatch_transpose(void* context, const char* kernel_name, void
 
 bool tysor_metal_dispatch_causal_mask(void* context, const char* kernel_name, void* input, void* out,
                                       uint32_t outer, uint32_t q, uint32_t k) {
+  uint32_t grid_height = 0;
+  if (!ValidateGridMul(outer, q, grid_height)) {
+    return false;
+  }
   auto* metal = static_cast<Context*>(context);
   auto* in_buffer = static_cast<Buffer*>(input);
   auto* out_buffer = static_cast<Buffer*>(out);
@@ -645,12 +719,16 @@ bool tysor_metal_dispatch_causal_mask(void* context, const char* kernel_name, vo
         [encoder setBuffer:k_buf offset:0 atIndex:4];
       },
       [&](id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> pipeline) {
-        Dispatch2D(encoder, pipeline, k, outer * q);
+        Dispatch2D(encoder, pipeline, k, grid_height);
       });
 }
 
 bool tysor_metal_dispatch_rope(void* context, const char* kernel_name, void* input, void* out,
                                uint32_t outer, uint32_t seq_len, uint32_t half_dim) {
+  uint32_t grid_height = 0;
+  if (!ValidateGridMul(outer, seq_len, grid_height)) {
+    return false;
+  }
   auto* metal = static_cast<Context*>(context);
   auto* in_buffer = static_cast<Buffer*>(input);
   auto* out_buffer = static_cast<Buffer*>(out);
@@ -665,12 +743,16 @@ bool tysor_metal_dispatch_rope(void* context, const char* kernel_name, void* inp
         [encoder setBuffer:seq_buf offset:0 atIndex:3];
       },
       [&](id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> pipeline) {
-        Dispatch2D(encoder, pipeline, half_dim, outer * seq_len);
+        Dispatch2D(encoder, pipeline, half_dim, grid_height);
       });
 }
 
 bool tysor_metal_dispatch_rope_runtime(void* context, const char* kernel_name, void* input, void* out,
                                        uint32_t outer, uint32_t seq_len, uint32_t half_dim, float theta) {
+  uint32_t grid_height = 0;
+  if (!ValidateGridMul(outer, seq_len, grid_height)) {
+    return false;
+  }
   auto* metal = static_cast<Context*>(context);
   auto* in_buffer = static_cast<Buffer*>(input);
   auto* out_buffer = static_cast<Buffer*>(out);
@@ -689,7 +771,7 @@ bool tysor_metal_dispatch_rope_runtime(void* context, const char* kernel_name, v
         [encoder setBuffer:theta_buf offset:0 atIndex:5];
       },
       [&](id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> pipeline) {
-        Dispatch2D(encoder, pipeline, half_dim, outer * seq_len);
+        Dispatch2D(encoder, pipeline, half_dim, grid_height);
       });
 }
 

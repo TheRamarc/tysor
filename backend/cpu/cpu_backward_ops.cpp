@@ -337,20 +337,38 @@ backward_mean_axis_input(const SimpleTensor &grad, const SimpleTensor &input,
 }
 
 std::variant<SimpleTensor, Diagnostic>
-backward_cross_entropy_logits(const SimpleTensor &logits,
+backward_cross_entropy_logits(const SimpleTensor &grad,
+                              const SimpleTensor &logits,
                               const SimpleTensor &target) {
   if (logits.shape != target.shape) {
     return backward_error("backward_cross_entropy_logits shape mismatch");
+  }
+  const std::optional<std::size_t> logits_elements = checked_num_elements(logits.shape);
+  if (!logits_elements || logits.data.size() != *logits_elements ||
+      target.data.size() != logits.data.size()) {
+    return backward_error("backward_cross_entropy_logits data length mismatch");
+  }
+  const std::size_t width =
+      logits.shape.empty() ? 1 : static_cast<std::size_t>(logits.shape.back());
+  const std::size_t rows = logits.data.size() / width;
+  if (grad.data.size() != rows) {
+    return backward_error(
+        "backward_cross_entropy_logits upstream gradient shape mismatch");
   }
   auto softmax = apply_softmax(logits);
   if (const auto *diagnostic = std::get_if<Diagnostic>(&softmax)) {
     return *diagnostic;
   }
-  SimpleTensor grad = std::get<SimpleTensor>(std::move(softmax));
-  for (std::size_t index = 0; index < grad.data.size(); ++index) {
-    grad.data[index] -= target.data[index];
+  SimpleTensor result = std::get<SimpleTensor>(std::move(softmax));
+  for (std::size_t row = 0; row < rows; ++row) {
+    const float upstream = grad.data[row];
+    const std::size_t start = row * width;
+    for (std::size_t col = 0; col < width; ++col) {
+      const std::size_t idx = start + col;
+      result.data[idx] = (result.data[idx] - target.data[idx]) * upstream;
+    }
   }
-  return grad;
+  return result;
 }
 
 std::variant<SimpleTensor, Diagnostic>

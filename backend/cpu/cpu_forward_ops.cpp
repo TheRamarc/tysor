@@ -216,8 +216,14 @@ execute_binary(const GraphNode &op, const RuntimeValueStore &values,
   case FeBinaryOp::Mul:
     return RuntimeValue{lhs_number * rhs_number};
   case FeBinaryOp::Div:
+    if (rhs_number == 0.0) {
+      return runtime_error("Division by zero");
+    }
     return RuntimeValue{lhs_number / rhs_number};
   case FeBinaryOp::FloorDiv:
+    if (rhs_number == 0.0) {
+      return runtime_error("Division by zero");
+    }
     return RuntimeValue{std::floor(lhs_number / rhs_number)};
   case FeBinaryOp::Eq:
   case FeBinaryOp::NotEq:

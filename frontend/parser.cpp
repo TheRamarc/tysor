@@ -186,6 +186,7 @@ ParseResult Parser::parseProgram() {
 }
 
 Stmt Parser::parseScope() {
+  DepthGuard depth_guard(recursionDepth_, *this);
   while (peekKind(0) == TokenType::Newline) {
     consume();
   }

@@ -146,8 +146,15 @@ std::optional<Diagnostic> apply_optimizer_step(
     std::int64_t step_number,
     std::map<std::string, AdamMoments>& moments
 ) {
+    if (step_number <= 0) {
+        return train_error("Train step number must be positive");
+    }
     const double bias_correction1 = 1.0 - std::pow(config.beta1, static_cast<double>(step_number));
     const double bias_correction2 = 1.0 - std::pow(config.beta2, static_cast<double>(step_number));
+    if (config.kind != OptimizerKind::Sgd &&
+        (bias_correction1 == 0.0 || bias_correction2 == 0.0)) {
+        return train_error("Optimizer beta1 and beta2 must be strictly less than 1.0");
+    }
 
     for (const auto& [name, grad] : gradients) {
         auto parameter = parameters.find(name);
@@ -240,9 +247,26 @@ std::optional<Diagnostic> run_train_graph_module(
         optimizer_kind == OptimizerKind::AdamW ? 0.01 : 0.0
     );
 
+    const std::int64_t iterations = train_iterations(*run);
+    if (iterations <= 0) {
+        return train_error("Train iterations must be positive");
+    }
+    if (!std::isfinite(config.lr) || config.lr <= 0.0) {
+        return train_error("Train learning rate must be finite and positive");
+    }
+    if (!std::isfinite(config.beta1) || config.beta1 < 0.0 || config.beta1 >= 1.0 ||
+        !std::isfinite(config.beta2) || config.beta2 < 0.0 || config.beta2 >= 1.0) {
+        return train_error("Optimizer beta1 and beta2 must be in [0, 1)");
+    }
+    if (!std::isfinite(config.eps) || config.eps <= 0.0) {
+        return train_error("Optimizer eps must be finite and positive");
+    }
+    if (!std::isfinite(config.weight_decay) || config.weight_decay < 0.0) {
+        return train_error("Optimizer weight_decay must be finite and non-negative");
+    }
+
     std::map<std::string, SimpleTensor> parameters;
     std::map<std::string, AdamMoments> moments;
-    const std::int64_t iterations = train_iterations(*run);
 
     GraphExecutorOptions step_options = options;
     step_options.collect_intermediate_values = true;

@@ -80,7 +80,8 @@ backward_mean_axis_input(const SimpleTensor &grad, const SimpleTensor &input,
                          std::int64_t axis);
 
 std::variant<SimpleTensor, Diagnostic>
-backward_cross_entropy_logits(const SimpleTensor &logits,
+backward_cross_entropy_logits(const SimpleTensor &grad,
+                              const SimpleTensor &logits,
                               const SimpleTensor &target);
 
 std::variant<SimpleTensor, Diagnostic>

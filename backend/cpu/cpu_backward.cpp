@@ -393,8 +393,9 @@ compute_gradients_internal(
         TYSOR_ASSIGN_OR_RETURN(
             const SimpleTensor *target,
             require_tensor(execution, op.inputs[1], "cross_entropy target"));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor logits_grad,
-                               backward_cross_entropy_logits(*logits, *target));
+        TYSOR_ASSIGN_OR_RETURN(
+            SimpleTensor logits_grad,
+            backward_cross_entropy_logits(grad, *logits, *target));
         TYSOR_ASSIGN_OR_RETURN(SimpleTensor target_grad,
                                backward_cross_entropy_target(*target));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], logits_grad));

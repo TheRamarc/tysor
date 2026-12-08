@@ -9,9 +9,18 @@ Arena::Arena(std::size_t blockSize) : blockSize_(blockSize) {
   blocks_.emplace_back(blockSize_);
 }
 
-Arena::~Arena() = default;
+Arena::~Arena() {
+  for (auto it = destructors_.rbegin(); it != destructors_.rend(); ++it) {
+    it->destroy(it->object);
+  }
+  destructors_.clear();
+  blocks_.clear();
+}
 
 void *Arena::allocateBytes(std::size_t size, std::size_t alignment) {
+  if (alignment == 0) {
+    alignment = 1;
+  }
   if (blocks_.empty()) {
     blocks_.emplace_back(std::max(blockSize_, size));
   }

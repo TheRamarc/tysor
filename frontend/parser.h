@@ -544,6 +544,18 @@ private:
   void record(Diagnostic diagnostic);
 
   std::uint32_t nextNodeId_ = 1;
+  std::size_t recursionDepth_ = 0;
+
+  struct DepthGuard {
+    std::size_t &depth;
+    DepthGuard(std::size_t &d, Parser &parser) : depth(d) {
+      if (depth >= 256) {
+        parser.failHere("Maximum parser nesting depth exceeded");
+      }
+      ++depth;
+    }
+    ~DepthGuard() { --depth; }
+  };
 };
 
 std::string typeToString(const Type &type);

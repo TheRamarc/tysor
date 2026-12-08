@@ -200,6 +200,12 @@ int main() {
             "  Point(1.0).x = 2.0\n",
             "Expected ';' or newline"
         ),
+        parse_fails(
+            "deep-nesting-rejected",
+            "layer model(): int32:\n"
+            "  return " + std::string(300, '(') + "1" + std::string(300, ')') + "\n",
+            "Maximum parser nesting depth exceeded"
+        ),
         diagnostic_format_with_source(),
     };
 

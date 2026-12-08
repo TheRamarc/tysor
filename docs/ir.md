@@ -21,7 +21,7 @@
 
 ## 1. Frontend IR & `FrontendLowerer` (`frontend_ir.*`, `frontend_const_eval.cpp`)
 
-`LoweredModule` contains `configs`, `enums`, `structs` (`FeStructDecl`), `trains` (`FeTrain`), `functions` (`FeFunction`), `layers` (`FeLayer`), `globals`, and an optional `FeExecutionPlan`.
+`LoweredModule` contains `arena` (owning all `FeExpr` nodes), `configs`, `enums`, `structs` (`FeStructDecl`), `trains` (`FeTrain`), `functions` (`FeFunction`), `layers` (`FeLayer`), `globals`, and an optional `FeExecutionPlan`.
 
 ### Key Lowering Transformations (`FrontendLowerer::lower`)
 - **Pipeline `->` desugaring (`lowerArrowExpr` / `lowerArrowStageExpr`):** Threads `current` left-to-right across stages:
