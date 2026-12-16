@@ -49,16 +49,15 @@ void print_runtime_value_inline(const RuntimeValue &val) {
     std::cout << "]>";
   } else if (const auto *s = std::get_if<RuntimeStruct>(&val)) {
     std::cout << s->type_name << '(';
-    if (s->storage) {
-      for (std::size_t i = 0; i < s->storage->field_order.size(); ++i) {
+    if (s->storage && s->storage->field_order) {
+      const auto &order = *s->storage->field_order;
+      for (std::size_t i = 0; i < order.size(); ++i) {
         if (i > 0) {
           std::cout << ", ";
         }
-        const std::string &fname = s->storage->field_order[i];
-        std::cout << fname << ": ";
-        auto it = s->storage->fields.find(fname);
-        if (it != s->storage->fields.end()) {
-          print_runtime_value_inline(it->second);
+        std::cout << order[i] << ": ";
+        if (i < s->storage->field_values.size()) {
+          print_runtime_value_inline(s->storage->field_values[i]);
         } else {
           std::cout << "None";
         }

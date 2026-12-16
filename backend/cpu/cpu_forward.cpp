@@ -130,12 +130,13 @@ to_graph_value(const RuntimeValue &value) {
     GraphRuntimeStruct out;
     out.type_name = item->type_name;
     out.storage = std::make_shared<GraphRuntimeStructStorage>();
-    if (item->storage) {
-      out.storage->field_order = item->storage->field_order;
-      for (const auto &kv : item->storage->fields) {
+    if (item->storage && item->storage->field_order) {
+      const auto &order = *item->storage->field_order;
+      out.storage->field_order = order;
+      for (std::size_t i = 0; i < order.size() && i < item->storage->field_values.size(); ++i) {
         TYSOR_ASSIGN_OR_RETURN(GraphRuntimeValue converted,
-                               to_graph_value(kv.second));
-        out.storage->fields[kv.first] = std::move(converted);
+                               to_graph_value(item->storage->field_values[i]));
+        out.storage->fields[order[i]] = std::move(converted);
       }
     }
     return GraphRuntimeValue{std::move(out)};
@@ -204,14 +205,14 @@ make_tensor_argument(const GraphValue &value,
     return runtime_error(
         "Local executor requires host-resident tensor parameters");
   }
-  auto shape =
-      resolve_tensor_argument_shape(value, options, DiagnosticCode::RuntimeError);
+  auto shape = resolve_tensor_argument_shape(value, options,
+                                             DiagnosticCode::RuntimeError);
   if (const auto *diagnostic = std::get_if<Diagnostic>(&shape)) {
     return *diagnostic;
   }
-  return make_synthetic_tensor(
-      std::get<std::vector<std::int64_t>>(shape),
-      value.type.tensorDtype.value_or("float32"), workspace);
+  return make_synthetic_tensor(std::get<std::vector<std::int64_t>>(shape),
+                               value.type.tensorDtype.value_or("float32"),
+                               workspace);
 }
 
 bool starts_with(const std::string &value, const std::string &prefix) {
@@ -395,8 +396,8 @@ std::variant<RuntimeExecutionState, Diagnostic> execute_graph_internal(
       }
 
       std::optional<std::variant<RuntimeValue, Diagnostic>> result;
-      if (op.kind == GraphNodeKind::LibraryCall && module != nullptr && !op.opId &&
-          !op.resolvedOp) {
+      if (op.kind == GraphNodeKind::LibraryCall && module != nullptr &&
+          !op.opId && !op.resolvedOp) {
         const Graph *callee = find_graph(*module, op.op);
         if (callee != nullptr) {
           std::vector<RuntimeValue> call_args;
@@ -419,7 +420,8 @@ std::variant<RuntimeExecutionState, Diagnostic> execute_graph_internal(
           if (callee->returnType.kind == FeTypeKind::None &&
               callee->outputs.empty()) {
             result = RuntimeValue{std::monostate{}};
-          } else if (callee->outputs.size() != 1 || child_state.outputs.empty()) {
+          } else if (callee->outputs.size() != 1 ||
+                     child_state.outputs.empty()) {
             return runtime_error("Runtime interpreter currently supports a "
                                  "single function-call return value");
           } else {
@@ -522,9 +524,8 @@ public_result_from_state(RuntimeExecutionState state,
 
 } // namespace
 
-GraphExecutionResultVariant
-execute_graph(const Graph &plan,
-              const GraphExecutorOptions &options) {
+GraphExecutionResultVariant execute_graph(const Graph &plan,
+                                          const GraphExecutorOptions &options) {
   std::set<std::string> active_calls;
   RuntimeTensorWorkspace local_workspace;
   RuntimeTensorWorkspace &workspace = options.tensor_workspace != nullptr
@@ -659,7 +660,8 @@ void print_graph_runtime_value(const GraphRuntimeValue &value) {
   } else if (const auto *item = std::get_if<std::string>(&value)) {
     std::cout << "value=" << *item << '\n';
   } else if (const auto *item = std::get_if<GraphRuntimeEnum>(&value)) {
-    std::cout << "value=" << item->type_name << '.' << item->variant_name << '\n';
+    std::cout << "value=" << item->type_name << '.' << item->variant_name
+              << '\n';
   } else if (const auto *item = std::get_if<GraphRuntimeStruct>(&value)) {
     std::cout << "value=";
     print_graph_value_inline(*item, std::cout);

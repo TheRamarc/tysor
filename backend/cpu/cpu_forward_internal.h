@@ -45,8 +45,8 @@ using RuntimeValue =
                  ActivationClosure, RuntimeEnum, RuntimeStruct, RuntimeList>;
 
 struct RuntimeStructStorage {
-  std::vector<std::string> field_order;
-  std::map<std::string, RuntimeValue> fields;
+  std::shared_ptr<const std::vector<std::string>> field_order;
+  std::vector<RuntimeValue> field_values;
 };
 
 struct RuntimeListStorage {

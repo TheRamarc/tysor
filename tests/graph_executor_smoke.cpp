@@ -837,6 +837,37 @@ bool tensor_safety_bounds_and_overflow_checks() {
     return true;
 }
 
+bool vm_cow_list_append_and_dyn_tensor_execute() {
+    auto lowered = compile_to_fe(
+        "layer model(): int32:\n"
+        "  a = [1, 2]\n"
+        "  b = a\n"
+        "  b = list_append(b, 3)\n"
+        "  b = list_append(b, 4)\n"
+        "  x = 5\n"
+        "  t = tensor([[x, x + 1], [x + 2, x + 3]])\n"
+        "  s = sum(t)\n"
+        "  print(s)\n"
+        "  return len(a) * 100 + len(b)\n"
+    );
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
+        std::cerr << "vm-cow-dyn: compile failed: " << diagnostic->toString() << '\n';
+        return false;
+    }
+    auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
+        std::cerr << "vm-cow-dyn: run failed: " << diagnostic->toString() << '\n';
+        return false;
+    }
+    const auto& outputs = std::get<GraphExecutionResult>(exec).outputs;
+    // len(a) = 2, len(b) = 4 => 204
+    if (outputs.size() != 1 || std::get<std::int64_t>(outputs.begin()->second) != 204) {
+        std::cerr << "vm-cow-dyn: expected 204\n";
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -855,6 +886,7 @@ int main() {
         strings_and_lists_execute(),
         edge_cases_and_runtime_errors(),
         tensor_safety_bounds_and_overflow_checks(),
+        vm_cow_list_append_and_dyn_tensor_execute(),
     };
 
     for (bool check : checks) {
