@@ -322,6 +322,19 @@ int main(int argc, char **argv) {
       {"p1.hp = 80 p2.hp = 105 role = Role.Guardian",
        "eq before = true eq after = false ne after = true",
        "short-circuit hits = 103", "nested break sum = 140"}));
+  checks.push_back(assert_ok(
+      "ex25-llvm", bin,
+      {ex("25_arrow_transformer_pipeline.ty"), "--backend", "llvm"},
+      {"--- Execution Output ---", "shape=[1] dtype=float32"}));
+  checks.push_back(assert_ok(
+      "ex25-train", bin,
+      {ex("25_arrow_transformer_pipeline.ty"), "--train"},
+      {"--- Training Output ---", "step=10 loss="}));
+  checks.push_back(assert_ok(
+      "ex26-llvm", bin,
+      {ex("26_arrow_cpu_pipelines.ty"), "--backend", "llvm"},
+      {"num = 42", "vec x = -6 y = 5 steps = 5",
+       "label = ok(ans(42)) list len = 5 last = 4"}));
 
   for (bool ok : checks) {
     if (!ok) {

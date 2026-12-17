@@ -1,0 +1,58 @@
+# Runnable transformer-style arrow pipeline (`->`) modeled after llama_sketch.ty.
+# Demonstrates config constants, linear/Embedding/Dropout/SiLU/Softmax layers,
+# and left-to-right `->` chaining across reshape, RoPE, repeat_kv, and loss.
+# Run:      ./build_release/tysor examples/25_arrow_transformer_pipeline.ty
+# Run LLVM: ./build_release/tysor examples/25_arrow_transformer_pipeline.ty --backend llvm
+# Train:    ./build_release/tysor examples/25_arrow_transformer_pipeline.ty --train
+
+config attn_cfg:
+  hidden_dim : int32   = 8
+  n_heads    : int32   = 2
+  n_kv_heads : int32   = 1
+  head_dim   : int32   = 4
+  kv_dim     : int32   = 4
+  rope_theta : float32 = 10000.0
+  dropout    : float32 = 0.0
+
+layer model(): tensor[float32]:
+  idx = tensor([1, 4, 7])
+  target = tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+
+  tok = Embedding(16, 8)
+  q_proj = linear(attn_cfg.hidden_dim, attn_cfg.hidden_dim, false)
+  k_proj = linear(attn_cfg.hidden_dim, attn_cfg.kv_dim, false)
+  v_proj = linear(attn_cfg.hidden_dim, attn_cfg.kv_dim, false)
+  o_proj = linear(attn_cfg.hidden_dim, attn_cfg.hidden_dim, false)
+
+  gate_proj = linear(8, 16, true)
+  up_proj   = linear(8, 16, true)
+  down_proj = linear(16, 8, true)
+  head_proj = linear(8, 3, false)
+
+  # Input embedding -> RMSNorm
+  x = idx -> tok() -> rms_norm(attn_cfg.hidden_dim)
+
+  # Multi-head / GQA attention pipeline with RoPE and repeat_kv
+  q = x -> q_proj() -> reshape(3, 2, 4) -> rope(attn_cfg.head_dim, attn_cfg.rope_theta)
+  k = x -> k_proj() -> reshape(3, 1, 4) -> rope(attn_cfg.head_dim, attn_cfg.rope_theta) -> repeat_kv(2)
+  v = x -> v_proj() -> reshape(3, 1, 4) -> repeat_kv(2)
+
+  attn = (q + k) -> scale(0.5) -> causal_mask() -> Softmax() -> Dropout(attn_cfg.dropout)
+  attn_out = (attn * v) -> flatten_heads() -> o_proj()
+  h = x + attn_out
+
+  # SwiGLU FFN + output projection + cross-entropy loss via arrow chains
+  normed = h -> rms_norm(attn_cfg.hidden_dim)
+  gate = normed -> gate_proj() -> SiLU()
+  up   = normed -> up_proj()
+  ffn_out = h + ((gate * up) -> down_proj())
+
+  logits = ffn_out -> rms_norm(attn_cfg.hidden_dim) -> head_proj()
+  loss = logits -> cross_entropy(target) -> mean()
+  return loss
+
+config model:
+  optimizer = "adamw"
+  lr = 0.05
+  iteration = 10
+  objective = loss

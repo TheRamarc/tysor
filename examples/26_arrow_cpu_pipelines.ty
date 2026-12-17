@@ -1,0 +1,57 @@
+# Pure CPU arrow-operator (`->`) pipelines for structs, ints, strings, and lists.
+# Shows left-to-right data flow without temporary variables on pure CPU code.
+# Run:      ./build_release/tysor examples/26_arrow_cpu_pipelines.ty
+# Run LLVM: ./build_release/tysor examples/26_arrow_cpu_pipelines.ty --backend llvm
+
+struct Vec2:
+  x: int32 = 0
+  y: int32 = 0
+  steps: int32 = 0
+
+fn add_i32(n: int32, d: int32): int32:
+  return n + d
+
+fn mul_i32(n: int32, k: int32): int32:
+  return n * k
+
+fn clamp_i32(n: int32, lo: int32, hi: int32): int32:
+  if n < lo:
+    return lo
+  if n > hi:
+    return hi
+  return n
+
+fn translate(p: Vec2, dx: int32, dy: int32): Vec2:
+  p.x = p.x + dx
+  p.y = p.y + dy
+  p.steps = p.steps + 1
+  return p
+
+fn reflect_x(p: Vec2): Vec2:
+  p.x = -p.x
+  p.steps = p.steps + 1
+  return p
+
+fn wrap_parens(s: str, prefix: str): str:
+  return prefix + "(" + s + ")"
+
+fn append_val(xs: [int32], v: int32): [int32]:
+  return list_append(xs, v)
+
+layer model(): None:
+  # 1. Integer pipeline: ((5 + 3) * 4) -> clamp -> +10 = 42
+  num = 5 -> add_i32(3) -> mul_i32(4) -> clamp_i32(0, 32) -> add_i32(10)
+
+  # 2. Value-type struct pipeline with repeated stage `[3]`
+  p = Vec2(x: 1, y: 2)
+        -> translate(2, 3)
+        -> translate(1, 0)[3]
+        -> reflect_x()
+
+  # 3. String + list pipeline
+  label = 42 -> int_to_str() -> wrap_parens("ans") -> wrap_parens("ok")
+  nums = [1, 2] -> append_val(3) -> append_val(4)[2]
+
+  print("num =", num)
+  print("vec x =", p.x, "y =", p.y, "steps =", p.steps)
+  print("label =", label, "list len =", len(nums), "last =", list_get(nums, len(nums) - 1))
