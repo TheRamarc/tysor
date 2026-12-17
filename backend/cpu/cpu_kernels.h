@@ -1,5 +1,6 @@
 #pragma once
 
+#include "frontend_ir.h"
 #include "runtime_tensor.h"
 
 #include <cstdint>

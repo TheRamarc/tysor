@@ -1,6 +1,8 @@
 #include "cli_pipeline.h"
+#include "optimizer.h"
 #include "train_executor.h"
 
+#include <cmath>
 #include <iostream>
 #include <map>
 #include <string>
@@ -150,6 +152,30 @@ int main() {
                     return 1;
                 }
             }
+        }
+    }
+
+    {
+        std::map<std::string, SimpleTensor> params{{"w", SimpleTensor{{1}, {2.0F}}}};
+        std::map<std::string, SimpleTensor> grads{{"w", SimpleTensor{{1}, {1.0F}}}};
+        OptimizerState state;
+        OptimizerConfig sgd{OptimizerKind::Sgd, 0.1, 0.9, 0.999, 1e-8, 0.0};
+        if (auto diag = apply_optimizer_step(params, grads, sgd, 1, state)) {
+            std::cerr << "sgd step failed: " << diag->toString() << '\n';
+            return 1;
+        }
+        if (std::abs(params.at("w").data[0] - 1.9F) > 1e-5F) {
+            std::cerr << "sgd step mismatch\n";
+            return 1;
+        }
+        OptimizerConfig adamw{OptimizerKind::AdamW, 0.1, 0.9, 0.999, 1e-8, 0.1};
+        if (auto diag = apply_optimizer_step(params, grads, adamw, 1, state)) {
+            std::cerr << "adamw step failed: " << diag->toString() << '\n';
+            return 1;
+        }
+        if (!std::isfinite(params.at("w").data[0]) || state.moments.count("w") == 0) {
+            std::cerr << "adamw state mismatch\n";
+            return 1;
         }
     }
 

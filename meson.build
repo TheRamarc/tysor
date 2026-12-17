@@ -141,17 +141,27 @@ llvm_lib = static_library(
   cpp_args: cpp_args,
 )
 
+train_lib = static_library(
+  'tysor_train',
+  files(
+    'runtime/optimizer.cpp',
+    'runtime/train_executor.cpp',
+  ),
+  include_directories: include_dirs,
+  cpp_args: cpp_args,
+)
+
 tysor = executable(
   'tysor',
   files(
     'cli/main.cpp',
     'cli/cli_driver.cpp',
-    'runtime/train_executor.cpp',
   ),
   include_directories: include_dirs,
   cpp_args: cpp_args,
   link_with: [
     cli_common_lib,
+    train_lib,
     llvm_lib,
     metal_lib,
     cpu_backward_lib,
@@ -255,14 +265,12 @@ backward_smoke = executable(
 
 train_smoke = executable(
   'tysor_train_smoke',
-  files(
-    'tests/train_smoke.cpp',
-    'runtime/train_executor.cpp',
-  ),
+  files('tests/train_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
   link_with: [
     cli_common_lib,
+    train_lib,
     cpu_backward_lib,
     cpu_forward_lib,
     frontend_lib,

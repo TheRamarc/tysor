@@ -1,8 +1,8 @@
 #pragma once
 
 #include "cpu_executor.h"
-#include "graph_ir.h"
 #include "frontend_ir.h"
+#include "graph_ir.h"
 
 #include <string>
 

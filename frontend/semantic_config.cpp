@@ -251,9 +251,8 @@ SemanticAnalyzer::validateDeclaredType(const Type &type,
     return validateDeclaredType(*type.callableReturn, span);
   }
   if (type.base == TypeBase::Struct || type.base == TypeBase::Enum) {
-    if (!type.structName ||
-        (structs_.count(*type.structName) == 0 &&
-         enums_.count(*type.structName) == 0)) {
+    if (!type.structName || (structs_.count(*type.structName) == 0 &&
+                             enums_.count(*type.structName) == 0)) {
       return error(span, "Unknown type '" + type.structName.value_or("") + "'");
     }
   }
@@ -321,14 +320,15 @@ void SemanticAnalyzer::recordSymbol(SemanticSymbol symbol) {
 
 void SemanticAnalyzer::recordExprType(const Expr &expr, Type type) {
   std::size_t idx = semanticInfo_.exprs.size();
-  semanticInfo_.exprs.push_back(
-      SemanticExprInfo{expr.id, expr.span, std::move(type), currentCallableName_});
+  semanticInfo_.exprs.push_back(SemanticExprInfo{
+      expr.id, expr.span, std::move(type), currentCallableName_});
   if (expr.id != 0) {
     semanticInfo_.expr_index[expr.id] = idx;
   }
 }
 
-void SemanticAnalyzer::recordIdentifier(std::uint32_t nodeId, const SourceSpan &span,
+void SemanticAnalyzer::recordIdentifier(std::uint32_t nodeId,
+                                        const SourceSpan &span,
                                         const std::string &name,
                                         SemanticSymbolKind target, Type type) {
   std::size_t idx = semanticInfo_.identifiers.size();
@@ -339,7 +339,8 @@ void SemanticAnalyzer::recordIdentifier(std::uint32_t nodeId, const SourceSpan &
   }
 }
 
-void SemanticAnalyzer::recordAssignment(std::uint32_t nodeId, const SourceSpan &span,
+void SemanticAnalyzer::recordAssignment(std::uint32_t nodeId,
+                                        const SourceSpan &span,
                                         const std::string &name,
                                         SemanticSymbolKind target,
                                         Type targetType, Type valueType) {
@@ -358,32 +359,36 @@ void SemanticAnalyzer::recordAssignment(std::uint32_t nodeId, const SourceSpan &
   }
 }
 
-void SemanticAnalyzer::recordConfigFieldAccess(std::uint32_t nodeId, const SourceSpan &span,
+void SemanticAnalyzer::recordConfigFieldAccess(std::uint32_t nodeId,
+                                               const SourceSpan &span,
                                                const std::string &configName,
                                                const std::string &fieldName,
                                                Type fieldType) {
   std::size_t idx = semanticInfo_.configFieldAccesses.size();
   semanticInfo_.configFieldAccesses.push_back(SemanticConfigFieldAccessInfo{
-      nodeId, span, configName, fieldName, std::move(fieldType), currentCallableName_});
+      nodeId, span, configName, fieldName, std::move(fieldType),
+      currentCallableName_});
   if (nodeId != 0) {
     semanticInfo_.config_access_index[nodeId] = idx;
   }
 }
 
-void SemanticAnalyzer::recordEnumAccess(std::uint32_t nodeId, const SourceSpan &span,
+void SemanticAnalyzer::recordEnumAccess(std::uint32_t nodeId,
+                                        const SourceSpan &span,
                                         const std::string &enumName,
                                         const std::string &variantName,
                                         std::size_t ordinal, Type enumType) {
   std::size_t idx = semanticInfo_.enumAccesses.size();
-  semanticInfo_.enumAccesses.push_back(SemanticEnumAccessInfo{
-      nodeId, span, enumName, variantName, ordinal, std::move(enumType),
-      currentCallableName_});
+  semanticInfo_.enumAccesses.push_back(
+      SemanticEnumAccessInfo{nodeId, span, enumName, variantName, ordinal,
+                             std::move(enumType), currentCallableName_});
   if (nodeId != 0) {
     semanticInfo_.enum_access_index[nodeId] = idx;
   }
 }
 
-void SemanticAnalyzer::recordDeclaration(std::uint32_t nodeId, const SourceSpan &span,
+void SemanticAnalyzer::recordDeclaration(std::uint32_t nodeId,
+                                         const SourceSpan &span,
                                          const std::string &name,
                                          SemanticSymbolKind kind,
                                          Type finalType) {
