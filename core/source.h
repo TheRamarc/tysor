@@ -32,6 +32,7 @@ struct SourceSpan {
 
 enum class BackendKind {
   Host,
+  Llvm,
   Metal,
   PyTorch,
   Cuda,

@@ -77,8 +77,9 @@ std::variant<std::uint32_t, Diagnostic> to_metal_u32(std::int64_t value,
   return static_cast<std::uint32_t>(value);
 }
 
-std::variant<std::uint32_t, Diagnostic> checked_metal_count(ShapeView shape,
-                                                            const char *label) {
+std::variant<std::uint32_t, Diagnostic> checked_metal_count(
+    const std::vector<std::int64_t>& shape,
+    const char *label) {
   const std::optional<std::size_t> count = checked_num_elements(shape);
   if (!count || *count > std::numeric_limits<std::uint32_t>::max()) {
     return metal_error(std::string("Metal element count for '") + label +

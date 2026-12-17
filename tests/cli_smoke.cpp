@@ -99,9 +99,25 @@ bool backend_and_shape_flags() {
     return false;
   }
 
+  CliOptions llvm_opts;
+  if (!parse_ok("backend-llvm", {"model.ty", "--backend", "llvm"}, llvm_opts) ||
+      llvm_opts.backend != BackendKind::Llvm || !llvm_opts.run) {
+    std::cerr << "backend-llvm: expected Llvm with default run\n";
+    return false;
+  }
+
+  CliOptions emit_llvm_opts;
+  if (!parse_ok("emit-llvm", {"model.ty", "--emit-llvm"}, emit_llvm_opts) ||
+      !emit_llvm_opts.emit_llvm || emit_llvm_opts.run) {
+    std::cerr << "emit-llvm: expected emit_llvm=true and run=false\n";
+    return false;
+  }
+
   if (std::string(backend_name(BackendKind::Host)) != "host" ||
-      usage().find("--backend <host|") == std::string::npos) {
-    std::cerr << "usage/backend_name: expected 'host'\n";
+      std::string(backend_name(BackendKind::Llvm)) != "llvm" ||
+      usage().find("--backend <host|") == std::string::npos ||
+      usage().find("--emit-llvm") == std::string::npos) {
+    std::cerr << "usage/backend_name: expected 'host' and 'llvm'\n";
     return false;
   }
   return true;

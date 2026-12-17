@@ -17,6 +17,7 @@ endif
 
 include_dirs = include_directories(
   'backend/cpu',
+  'backend/llvm',
   'backend/metal',
   'cli',
   'core',
@@ -63,6 +64,14 @@ cli_common_lib = static_library(
   cpp_args: cpp_args,
 )
 
+accelerate_deps = []
+cpu_cpp_args = cpp_args
+
+if host_machine.system() == 'darwin'
+  accelerate_deps += dependency('appleframeworks', modules: ['Accelerate'])
+  cpu_cpp_args += ['-DTYSOR_HAS_ACCELERATE=1', '-DACCELERATE_NEW_LAPACK']
+endif
+
 cpu_forward_lib = static_library(
   'tysor_cpu_forward',
   files(
@@ -71,9 +80,11 @@ cpu_forward_lib = static_library(
     'backend/cpu/cpu_frontend_eval.cpp',
     'backend/cpu/cpu_kernels.cpp',
     'runtime/runtime_tensor.cpp',
+    'runtime/tysor_c_abi.cpp',
   ),
   include_directories: include_dirs,
-  cpp_args: cpp_args,
+  cpp_args: cpu_cpp_args,
+  dependencies: accelerate_deps,
 )
 
 cpu_backward_lib = static_library(
@@ -123,6 +134,13 @@ metal_lib = static_library(
   dependencies: metal_deps,
 )
 
+llvm_lib = static_library(
+  'tysor_llvm',
+  files('backend/llvm/llvm_codegen.cpp'),
+  include_directories: include_dirs,
+  cpp_args: cpp_args,
+)
+
 tysor = executable(
   'tysor',
   files(
@@ -134,6 +152,7 @@ tysor = executable(
   cpp_args: cpp_args,
   link_with: [
     cli_common_lib,
+    llvm_lib,
     metal_lib,
     cpu_backward_lib,
     cpu_forward_lib,
@@ -258,6 +277,14 @@ metal_executor_smoke = executable(
   link_with: [metal_lib, cpu_forward_lib, frontend_lib],
 )
 
+llvm_codegen_smoke = executable(
+  'tysor_llvm_codegen_smoke',
+  files('tests/llvm_codegen_smoke.cpp'),
+  include_directories: include_dirs,
+  cpp_args: cpp_args,
+  link_with: [llvm_lib, cli_common_lib, cpu_forward_lib, frontend_lib],
+)
+
 e2e_cli_examples = executable(
   'tysor_e2e_cli_examples',
   files('tests/e2e_cli_examples.cpp'),
@@ -276,6 +303,7 @@ test('graph_executor_smoke', graph_executor_smoke)
 test('backward_smoke', backward_smoke)
 test('train_smoke', train_smoke)
 test('metal_executor_smoke', metal_executor_smoke)
+test('llvm_codegen_smoke', llvm_codegen_smoke)
 test(
   'e2e_cli_examples',
   e2e_cli_examples,

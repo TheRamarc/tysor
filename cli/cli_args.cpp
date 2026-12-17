@@ -18,6 +18,9 @@ std::variant<BackendKind, Diagnostic> parse_backend(const std::string &value) {
   if (value == "host" || value == "Host" || value == "cpu") {
     return BackendKind::Host;
   }
+  if (value == "llvm") {
+    return BackendKind::Llvm;
+  }
   if (value == "metal") {
     return BackendKind::Metal;
   }
@@ -92,6 +95,8 @@ const char *backend_name(BackendKind backend) {
   switch (backend) {
   case BackendKind::Host:
     return "host";
+  case BackendKind::Llvm:
+    return "llvm";
   case BackendKind::Metal:
     return "metal";
   case BackendKind::PyTorch:
@@ -117,10 +122,11 @@ std::string usage() {
          "model)\n"
          "  --shape <name=dimxdim>        Supply input tensor shape, "
          "repeatable\n"
-         "  --backend <host|metal|pytorch|cuda|rocm>\n"
+         "  --backend <host|llvm|metal|pytorch|cuda|rocm>\n"
          "                                Execution backend (default: host)\n"
          "\n"
          "Inspect & Debug:\n"
+         "  --emit-llvm                   Emit textual LLVM IR (.ll) to stdout\n"
          "  --tokens                      Print lexer tokens\n"
          "  --ast                         Print parsed AST\n"
          "  --semantics                   Print semantic analysis summary\n"
@@ -151,6 +157,8 @@ CliParseResult parse_cli(const std::vector<std::string> &raw_args) {
       options.emit_pytorch = true;
     } else if (arg == "--emit-cuda") {
       options.emit_cuda = true;
+    } else if (arg == "--emit-llvm") {
+      options.emit_llvm = true;
     } else if (arg == "--run") {
       options.run = true;
     } else if (arg == "--backward") {
@@ -220,7 +228,7 @@ CliParseResult parse_cli(const std::vector<std::string> &raw_args) {
       options.run || options.backward || options.train || options.tokens ||
       options.ast || options.semantics || options.ir || options.graph ||
       options.plan || options.emit_metal || options.emit_pytorch ||
-      options.emit_cuda;
+      options.emit_cuda || options.emit_llvm;
   if (!has_explicit_action) {
     options.run = true;
   }

@@ -14,6 +14,8 @@ const char* backend_name(BackendKind backend) {
     switch (backend) {
         case BackendKind::Host:
             return "host";
+        case BackendKind::Llvm:
+            return "llvm";
         case BackendKind::Metal:
             return "metal";
         case BackendKind::PyTorch:
@@ -324,6 +326,12 @@ BackendCapabilitySummary backendCapabilitySummary(BackendKind backend) {
             summary.notes = {
                 "Runs through the host graph executor.",
                 "Training and backward paths use additional runtime support outside the graph plan.",
+            };
+            break;
+        case BackendKind::Llvm:
+            summary.notes = {
+                "Generates LLVM IR and compiles natively with -O3 against the Tysor C runtime ABI.",
+                "Uses native stack value-type structs and unboxed scalar arithmetic.",
             };
             break;
         case BackendKind::PyTorch:

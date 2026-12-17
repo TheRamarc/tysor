@@ -67,7 +67,7 @@ std::variant<SimpleTensor, Diagnostic> apply_dropout(
 );
 std::variant<SimpleTensor, Diagnostic> apply_reshape(
     const SimpleTensor& input,
-    ShapeView shape,
+    std::vector<std::int64_t> shape,
     RuntimeTensorWorkspace* workspace = nullptr
 );
 std::variant<SimpleTensor, Diagnostic> apply_transpose(

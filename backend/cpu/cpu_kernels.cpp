@@ -1,5 +1,9 @@
 #include "cpu_kernels.h"
 
+#if defined(__APPLE__) && defined(TYSOR_HAS_ACCELERATE)
+#include <Accelerate/Accelerate.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -27,15 +31,6 @@ std::variant<std::size_t, Diagnostic> checked_tensor_elements(
         return runtime_error(label + " data length does not match tensor shape");
     }
     return *expected;
-}
-
-std::vector<std::int64_t> copy_shape(ShapeView shape) {
-    std::vector<std::int64_t> copied;
-    copied.reserve(shape.size());
-    for (const auto dim : shape) {
-        copied.push_back(dim);
-    }
-    return copied;
 }
 
 TensorData data_with_capacity(std::size_t element_count, RuntimeTensorWorkspace* workspace) {
@@ -152,6 +147,25 @@ std::variant<SimpleTensor, Diagnostic> matmul_impl(
     const float* lhs_data = lhs.data.data();
     const float* rhs_data = rhs.data.data();
     float* output_data = output.data();
+#if defined(__APPLE__) && defined(TYSOR_HAS_ACCELERATE)
+    constexpr std::size_t kBlasThreshold = 8;
+    constexpr std::size_t kIntMax = static_cast<std::size_t>(std::numeric_limits<int>::max());
+    if (m > 0 && n > 0 && k > 0 && m <= kIntMax && n <= kIntMax && k <= kIntMax &&
+        (m >= kBlasThreshold || n >= kBlasThreshold || k >= kBlasThreshold)) {
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                    static_cast<int>(m), static_cast<int>(n), static_cast<int>(k),
+                    1.0F, lhs_data, static_cast<int>(k),
+                    rhs_data, static_cast<int>(n),
+                    0.0F, output_data, static_cast<int>(n));
+        if (apply_relu_to_output) {
+            const std::size_t count = m * n;
+            for (std::size_t idx = 0; idx < count; ++idx) {
+                output_data[idx] = std::max(output_data[idx], 0.0F);
+            }
+        }
+        return SimpleTensor{{static_cast<std::int64_t>(m), static_cast<std::int64_t>(n)}, std::move(output), lhs.dtype};
+    }
+#endif
     for (std::size_t row = 0; row < m; ++row) {
         for (std::size_t col = 0; col < n; ++col) {
             float acc = 0.0F;
@@ -456,7 +470,7 @@ std::variant<SimpleTensor, Diagnostic> apply_dropout(
 
 std::variant<SimpleTensor, Diagnostic> apply_reshape(
     const SimpleTensor& input,
-    ShapeView shape,
+    std::vector<std::int64_t> shape,
     RuntimeTensorWorkspace* workspace
 ) {
     (void)workspace;
@@ -464,7 +478,7 @@ std::variant<SimpleTensor, Diagnostic> apply_reshape(
     if (!expected || input.data.size() != *expected) {
         return runtime_error("reshape requires valid shape with matching element counts");
     }
-    return SimpleTensor{copy_shape(shape), TensorData::shared_view(input.data), input.dtype};
+    return SimpleTensor{std::move(shape), TensorData::shared_view(input.data), input.dtype};
 }
 
 std::variant<SimpleTensor, Diagnostic> apply_transpose(const SimpleTensor& input, RuntimeTensorWorkspace* workspace) {

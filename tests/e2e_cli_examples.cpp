@@ -264,6 +264,25 @@ int main(int argc, char **argv) {
        "--- Semantic Analysis Step ---", "--- Lowered Frontend IR ---",
        "--- Lowered Graph IR ---", "--- Execution Plan ---"}));
 
+  // 4. LLVM backend IR emission & native execution
+  checks.push_back(assert_ok(
+      "cli-emit-llvm", bin, {ex("10_loops_and_break.ty"), "--emit-llvm"},
+      {"define i32 @main()", "@tysor_fn_"}));
+  checks.push_back(assert_ok(
+      "ex10-llvm", bin,
+      {ex("10_loops_and_break.ty"), "--backend", "llvm"},
+      {"sum 1..5 = 15", "ticks = 3", "breaking at step 3"}));
+  checks.push_back(assert_ok(
+      "ex15-llvm", bin,
+      {ex("15_struct_enum_ml_state.ty"), "--backend", "llvm"},
+      {"step 1 split = Split.Train", "step 40 split = Split.Train",
+       "final train split = Split.Train eval split = Split.Eval"}));
+  checks.push_back(assert_ok(
+      "ex16-llvm", bin,
+      {ex("16_tysor_lexer.ty"), "--backend", "llvm"},
+      {"Tokenized sample into 78 tokens:",
+       "bad_str ok? false msg: Unterminated string literal at 1 18"}));
+
   for (bool ok : checks) {
     if (!ok) {
       return 1;

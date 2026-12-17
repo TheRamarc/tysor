@@ -1896,23 +1896,40 @@ private:
   std::variant<RuntimeValue, Diagnostic>
   execute_frame(const CompiledFunction &fn, std::size_t fp) {
     // Runs on already-allocated [fp .. fp + fn.total_slots] frame without resizing fp away.
-    const auto &code = fn.code;
+    RuntimeValue *locals = stack_.data() + fp;
+    const RuntimeValue *globals = globals_.data();
+    const RuntimeValue *consts = consts_.data();
+    auto read_local = [&](const Operand &op) -> const RuntimeValue & {
+      switch (op.kind) {
+      case OperandKind::Local:
+      case OperandKind::Temp:
+        return locals[op.index];
+      case OperandKind::Global:
+        return globals[op.index];
+      case OperandKind::Const:
+        return consts[op.index];
+      }
+      return consts[op.index];
+    };
+    const Instruction *code = fn.code.data();
+    const std::size_t code_len = fn.code.size();
     std::size_t ip = 0;
-    while (ip < code.size()) {
+    while (ip < code_len) {
       const Instruction &inst = code[ip];
       switch (inst.opcode) {
       case OpCode::Move: {
-        stack_[fp + inst.dst] = read_op(fp, inst.a);
+        locals[inst.dst] = read_local(inst.a);
         ++ip;
         break;
       }
       case OpCode::AssignGlobal: {
-        globals_[inst.dst] = read_op(fp, inst.a);
+        globals_[inst.dst] = read_local(inst.a);
+        globals = globals_.data();
         ++ip;
         break;
       }
       case OpCode::SetNone: {
-        stack_[fp + inst.dst] = std::monostate{};
+        locals[inst.dst] = std::monostate{};
         ++ip;
         break;
       }
@@ -1924,12 +1941,24 @@ private:
         break;
       }
       case OpCode::JumpIfFalse: {
-        TYSOR_ASSIGN_OR_RETURN(bool cond, require_bool(read_op(fp, inst.a)));
+        const RuntimeValue &cv = read_local(inst.a);
+        bool cond = false;
+        if (const auto *b = std::get_if<bool>(&cv)) {
+          cond = *b;
+        } else {
+          return runtime_error("Expected bool value");
+        }
         ip = cond ? (ip + 1) : inst.aux;
         break;
       }
       case OpCode::JumpIfTrue: {
-        TYSOR_ASSIGN_OR_RETURN(bool cond, require_bool(read_op(fp, inst.a)));
+        const RuntimeValue &cv = read_local(inst.a);
+        bool cond = false;
+        if (const auto *b = std::get_if<bool>(&cv)) {
+          cond = *b;
+        } else {
+          return runtime_error("Expected bool value");
+        }
         ip = cond ? inst.aux : (ip + 1);
         break;
       }
@@ -1942,17 +1971,17 @@ private:
       }
       case OpCode::LoopInit: {
         TYSOR_ASSIGN_OR_RETURN(std::int64_t start,
-                               require_int(read_op(fp, inst.a)));
+                               require_int(read_local(inst.a)));
         TYSOR_ASSIGN_OR_RETURN(std::int64_t end,
-                               require_int(read_op(fp, inst.b)));
+                               require_int(read_local(inst.b)));
         if (start >= end) {
           ip = inst.aux;
         } else {
           if (++exec_steps_ > kMaxExecSteps) {
             return runtime_error("Execution step limit exceeded");
           }
-          stack_[fp + inst.dst] = start;
-          stack_[fp + inst.dst + 1] = end;
+          locals[inst.dst] = start;
+          locals[inst.dst + 1] = end;
           ++ip;
         }
         break;
@@ -1961,18 +1990,151 @@ private:
         if (++exec_steps_ > kMaxExecSteps) {
           return runtime_error("Execution step limit exceeded");
         }
-        auto &iter = std::get<std::int64_t>(stack_[fp + inst.dst]);
-        const auto limit = std::get<std::int64_t>(stack_[fp + inst.b.index]);
+        auto &iter = std::get<std::int64_t>(locals[inst.dst]);
+        const auto limit = std::get<std::int64_t>(locals[inst.b.index]);
         ++iter;
         ip = (iter < limit) ? inst.aux : (ip + 1);
         break;
       }
       case OpCode::Binary: {
-        TYSOR_ASSIGN_OR_RETURN(
-            RuntimeValue val,
-            eval_binary_fast(static_cast<FeBinaryOp>(inst.flag),
-                             read_op(fp, inst.a), read_op(fp, inst.b)));
-        stack_[fp + inst.dst] = std::move(val);
+        const RuntimeValue &lhs = read_local(inst.a);
+        const RuntimeValue &rhs = read_local(inst.b);
+        const FeBinaryOp bop = static_cast<FeBinaryOp>(inst.flag);
+        if (const auto *li = std::get_if<std::int64_t>(&lhs)) {
+          if (const auto *ri = std::get_if<std::int64_t>(&rhs)) {
+            const std::int64_t l = *li;
+            const std::int64_t r = *ri;
+            switch (bop) {
+            case FeBinaryOp::Add: {
+              const std::int64_t res = l + r;
+              if (auto *p = std::get_if<std::int64_t>(&locals[inst.dst])) {
+                *p = res;
+              } else {
+                locals[inst.dst] = res;
+              }
+              ++ip;
+              continue;
+            }
+            case FeBinaryOp::Sub: {
+              const std::int64_t res = l - r;
+              if (auto *p = std::get_if<std::int64_t>(&locals[inst.dst])) {
+                *p = res;
+              } else {
+                locals[inst.dst] = res;
+              }
+              ++ip;
+              continue;
+            }
+            case FeBinaryOp::Mul: {
+              const std::int64_t res = l * r;
+              if (auto *p = std::get_if<std::int64_t>(&locals[inst.dst])) {
+                *p = res;
+              } else {
+                locals[inst.dst] = res;
+              }
+              ++ip;
+              continue;
+            }
+            case FeBinaryOp::FloorDiv: {
+              if (r == 0) {
+                return runtime_error("Division by zero");
+              }
+              const std::int64_t res =
+                  (l == std::numeric_limits<std::int64_t>::min() && r == -1)
+                      ? std::numeric_limits<std::int64_t>::min()
+                      : ((l / r) - ((l ^ r) < 0 && l % r != 0 ? 1 : 0));
+              if (auto *p = std::get_if<std::int64_t>(&locals[inst.dst])) {
+                *p = res;
+              } else {
+                locals[inst.dst] = res;
+              }
+              ++ip;
+              continue;
+            }
+            case FeBinaryOp::Lt:
+              locals[inst.dst] = (l < r);
+              ++ip;
+              continue;
+            case FeBinaryOp::Gt:
+              locals[inst.dst] = (l > r);
+              ++ip;
+              continue;
+            case FeBinaryOp::LtEq:
+              locals[inst.dst] = (l <= r);
+              ++ip;
+              continue;
+            case FeBinaryOp::GtEq:
+              locals[inst.dst] = (l >= r);
+              ++ip;
+              continue;
+            case FeBinaryOp::Eq:
+              locals[inst.dst] = (l == r);
+              ++ip;
+              continue;
+            case FeBinaryOp::NotEq:
+              locals[inst.dst] = (l != r);
+              ++ip;
+              continue;
+            default:
+              break;
+            }
+          }
+        }
+        if (const auto *ld = std::get_if<double>(&lhs)) {
+          if (const auto *rd = std::get_if<double>(&rhs)) {
+            const double l = *ld;
+            const double r = *rd;
+            switch (bop) {
+            case FeBinaryOp::Add: {
+              const double res = l + r;
+              if (auto *p = std::get_if<double>(&locals[inst.dst])) {
+                *p = res;
+              } else {
+                locals[inst.dst] = res;
+              }
+              ++ip;
+              continue;
+            }
+            case FeBinaryOp::Sub: {
+              const double res = l - r;
+              if (auto *p = std::get_if<double>(&locals[inst.dst])) {
+                *p = res;
+              } else {
+                locals[inst.dst] = res;
+              }
+              ++ip;
+              continue;
+            }
+            case FeBinaryOp::Mul: {
+              const double res = l * r;
+              if (auto *p = std::get_if<double>(&locals[inst.dst])) {
+                *p = res;
+              } else {
+                locals[inst.dst] = res;
+              }
+              ++ip;
+              continue;
+            }
+            case FeBinaryOp::Div: {
+              if (r == 0.0) {
+                return runtime_error("Division by zero");
+              }
+              const double res = l / r;
+              if (auto *p = std::get_if<double>(&locals[inst.dst])) {
+                *p = res;
+              } else {
+                locals[inst.dst] = res;
+              }
+              ++ip;
+              continue;
+            }
+            default:
+              break;
+            }
+          }
+        }
+        TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, eval_binary_fast(bop, lhs, rhs));
+        locals[inst.dst] = std::move(val);
         ++ip;
         break;
       }
@@ -2055,6 +2217,7 @@ private:
         if (auto diag = ensure_compiled(meta.fn_id)) {
           return *diag;
         }
+        consts = consts_.data();
         const CompiledFunction &callee = compiled_fns_[meta.fn_id];
         if (meta.arg_count != callee.param_count) {
           return runtime_error("Call to '" + callee.name + "' expected " +
@@ -2068,16 +2231,20 @@ private:
           stack_.reserve(std::max(needed, stack_.capacity() * 2));
         }
         stack_.resize(needed);
+        locals = stack_.data() + fp;
         for (std::uint32_t i = 0; i < meta.arg_count; ++i) {
           stack_[child_fp + i] =
-              read_op(fp, fn.extra_operands[meta.arg_start + i]);
+              read_local(fn.extra_operands[meta.arg_start + i]);
         }
         in_call_[meta.fn_id] = 1;
         auto call_res = execute_frame(callee, child_fp);
         in_call_[meta.fn_id] = 0;
         stack_.resize(child_fp);
+        locals = stack_.data() + fp;
+        globals = globals_.data();
+        consts = consts_.data();
         TYSOR_ASSIGN_OR_RETURN(RuntimeValue val, std::move(call_res));
-        stack_[fp + inst.dst] = std::move(val);
+        locals[inst.dst] = std::move(val);
         ++ip;
         break;
       }

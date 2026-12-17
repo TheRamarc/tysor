@@ -59,6 +59,11 @@ struct CliOptions {
   bool emit_cuda = false;
 
   /**
+   * @brief Flag to emit LLVM IR for the entry module.
+   */
+  bool emit_llvm = false;
+
+  /**
    * @brief Flag to execute the compiled program immediately.
    * 1. Why it exists: Enables a JIT-like or immediate execution mode directly
    * from the CLI.

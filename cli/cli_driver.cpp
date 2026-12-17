@@ -3,6 +3,7 @@
 #include "cli_args.h"
 #include "cli_pipeline.h"
 #include "cpu_executor.h"
+#include "llvm_codegen.h"
 #include "metal_executor.h"
 #include "runtime_utils.h"
 #include "train_executor.h"
@@ -102,6 +103,19 @@ std::optional<Diagnostic> unsupported_requested_actions(const CliOptions& option
 
 // Executes the compiled entry function using the appropriate backend runtime
 std::optional<Diagnostic> run_entry_function(const CompiledProgram& compiled, const CliOptions& options) {
+    if (options.backend == BackendKind::Llvm) {
+        auto res = execute_llvm_module(compiled.lowered, options.entry, options.tensor_shapes);
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&res)) {
+            return *diagnostic;
+        }
+        if (std::get<int>(res) != 0) {
+            return Diagnostic::error(
+                DiagnosticCode::RuntimeError,
+                "LLVM native binary exited with code " + std::to_string(std::get<int>(res)));
+        }
+        return std::nullopt;
+    }
+
     if (!compiled.graph || !compiled.graph->scheduled) {
         return Diagnostic::error(DiagnosticCode::RuntimeError, "scheduled graph was not built for --run");
     }
@@ -188,6 +202,14 @@ int run_program(CliOptions options) {
         print_compile_summary(compiled);
     }
     print_requested_dumps(compiled);
+
+    if (options.emit_llvm) {
+        auto ll_result = generate_llvm_ir(compiled.lowered, options.entry, options.tensor_shapes);
+        if (const auto* diagnostic = std::get_if<Diagnostic>(&ll_result)) {
+            return fail_with_diagnostic(*options.input_path, source, *diagnostic);
+        }
+        std::cout << std::get<std::string>(ll_result);
+    }
 
     // Validate that the requested actions are supported
     if (const auto unsupported = unsupported_requested_actions(options)) {

@@ -13,15 +13,6 @@
 
 namespace {
 
-std::vector<std::int64_t> copy_shape(ShapeView shape) {
-    std::vector<std::int64_t> copied;
-    copied.reserve(shape.size());
-    for (const auto dim : shape) {
-        copied.push_back(dim);
-    }
-    return copied;
-}
-
 TensorData data_with_capacity(std::size_t element_count, RuntimeTensorWorkspace* workspace) {
     TensorData data = workspace != nullptr ? workspace->acquire(element_count) : TensorData{};
     data.reserve(element_count);
@@ -112,29 +103,7 @@ SimpleTensor::SimpleTensor(
 )
     : shape(std::move(tensor_shape)), data(tensor_data.begin(), tensor_data.end()), dtype(std::move(tensorDtype)) {}
 
-ShapeView::ShapeView(const std::vector<std::int64_t>& shape)
-    : values_(shape.data()), size_(shape.size()) {}
-
-ShapeView::ShapeView(const std::int64_t* values, std::size_t count)
-    : values_(values), size_(count) {}
-
-const std::int64_t* ShapeView::begin() const {
-    return values_;
-}
-
-const std::int64_t* ShapeView::end() const {
-    return values_ == nullptr ? nullptr : values_ + size_;
-}
-
-std::size_t ShapeView::size() const {
-    return size_;
-}
-
-bool ShapeView::empty() const {
-    return size_ == 0;
-}
-
-std::optional<std::size_t> checked_num_elements(ShapeView shape) {
+std::optional<std::size_t> checked_num_elements(const std::vector<std::int64_t>& shape) {
     std::size_t product = 1;
     constexpr std::size_t max_floats = std::numeric_limits<std::size_t>::max() / sizeof(float);
     for (const auto dim : shape) {
@@ -150,7 +119,7 @@ std::optional<std::size_t> checked_num_elements(ShapeView shape) {
     return product;
 }
 
-std::size_t numElements(ShapeView shape) {
+std::size_t numElements(const std::vector<std::int64_t>& shape) {
     return checked_num_elements(shape).value_or(0);
 }
 
@@ -172,7 +141,7 @@ bool tensor_data_shares_storage(const SimpleTensor& lhs, const SimpleTensor& rhs
     return lhs.data.shares_storage_with(rhs.data);
 }
 
-SimpleTensor make_synthetic_tensor(ShapeView shape, std::string dtype, RuntimeTensorWorkspace* workspace) {
+SimpleTensor make_synthetic_tensor(std::vector<std::int64_t> shape, std::string dtype, RuntimeTensorWorkspace* workspace) {
     const std::optional<std::size_t> element_count = checked_num_elements(shape);
     if (!element_count) {
         return SimpleTensor{};
@@ -183,20 +152,20 @@ SimpleTensor make_synthetic_tensor(ShapeView shape, std::string dtype, RuntimeTe
     for (std::size_t index = 0; index < *element_count; ++index) {
         data.push_back(static_cast<float>((index % 17) + 1) / 8.0F);
     }
-    return SimpleTensor{copy_shape(shape), std::move(data), std::move(dtype)};
+    return SimpleTensor{std::move(shape), std::move(data), std::move(dtype)};
 }
 
-SimpleTensor make_filled_tensor(ShapeView shape, float value, std::string dtype, RuntimeTensorWorkspace* workspace) {
+SimpleTensor make_filled_tensor(std::vector<std::int64_t> shape, float value, std::string dtype, RuntimeTensorWorkspace* workspace) {
     const std::optional<std::size_t> element_count = checked_num_elements(shape);
     if (!element_count) {
         return SimpleTensor{};
     }
     TensorData data = data_with_capacity(*element_count, workspace);
     data.assign(*element_count, value);
-    return SimpleTensor{copy_shape(shape), std::move(data), std::move(dtype)};
+    return SimpleTensor{std::move(shape), std::move(data), std::move(dtype)};
 }
 
-SimpleTensor make_randn_tensor(ShapeView shape, std::string dtype, RuntimeTensorWorkspace* workspace) {
+SimpleTensor make_randn_tensor(std::vector<std::int64_t> shape, std::string dtype, RuntimeTensorWorkspace* workspace) {
     const std::optional<std::size_t> element_count = checked_num_elements(shape);
     if (!element_count) {
         return SimpleTensor{};
@@ -207,7 +176,7 @@ SimpleTensor make_randn_tensor(ShapeView shape, std::string dtype, RuntimeTensor
     for (std::size_t index = 0; index < *element_count; ++index) {
         data.push_back(dist(rng));
     }
-    return SimpleTensor{copy_shape(shape), std::move(data), std::move(dtype)};
+    return SimpleTensor{std::move(shape), std::move(data), std::move(dtype)};
 }
 
 std::string format_tensor(const SimpleTensor& tensor) {
