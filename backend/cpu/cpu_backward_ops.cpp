@@ -11,24 +11,24 @@ namespace cpu_backward_detail {
 
 namespace {
 
-bool is_trailing_vector_broadcast(const SimpleTensor &lhs,
-                                  const SimpleTensor &rhs) {
+bool is_trailing_vector_broadcast(const Tensor &lhs,
+                                  const Tensor &rhs) {
   return lhs.shape.size() == 2 && rhs.shape.size() == 1 &&
          lhs.shape[1] == rhs.shape[0];
 }
 
 } // namespace
 
-std::variant<SimpleTensor, Diagnostic>
-backward_reshape_input(const SimpleTensor &grad, const SimpleTensor &input) {
+std::variant<Tensor, Diagnostic>
+backward_reshape_input(const Tensor &grad, const Tensor &input) {
   if (grad.data.size() != input.data.size()) {
     return backward_error("reshape backward requires matching element counts");
   }
-  return SimpleTensor{input.shape, grad.data, grad.dtype};
+  return Tensor{input.shape, grad.data, grad.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_repeat_kv_input(const SimpleTensor &grad, const SimpleTensor &input,
+std::variant<Tensor, Diagnostic>
+backward_repeat_kv_input(const Tensor &grad, const Tensor &input,
                          std::int64_t repeats) {
   if (repeats <= 0) {
     return backward_error("repeat_kv backward requires repeats > 0");
@@ -51,7 +51,7 @@ backward_repeat_kv_input(const SimpleTensor &grad, const SimpleTensor &input,
                       std::int64_t{1}, std::multiplies<>()));
   const auto outer = static_cast<std::size_t>(input.shape[0]);
   const auto heads = static_cast<std::size_t>(input.shape[1]);
-  SimpleTensor result = zeros_like(input);
+  Tensor result = zeros_like(input);
   for (std::size_t outer_index = 0; outer_index < outer; ++outer_index) {
     for (std::size_t head = 0; head < heads; ++head) {
       const std::size_t out_base = (outer_index * heads + head) * inner;
@@ -72,8 +72,8 @@ backward_repeat_kv_input(const SimpleTensor &grad, const SimpleTensor &input,
   return result;
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_causal_mask_input(const SimpleTensor &grad) {
+std::variant<Tensor, Diagnostic>
+backward_causal_mask_input(const Tensor &grad) {
   if (grad.shape.size() < 2) {
     return backward_error("causal_mask backward expects rank >= 2");
   }
@@ -81,7 +81,7 @@ backward_causal_mask_input(const SimpleTensor &grad) {
   if (!grad_elements || grad.data.size() != *grad_elements) {
     return backward_error("causal_mask backward tensor shape/data mismatch");
   }
-  SimpleTensor result = grad;
+  Tensor result = grad;
   const auto q = static_cast<std::size_t>(grad.shape[grad.shape.size() - 2]);
   const auto k = static_cast<std::size_t>(grad.shape.back());
   const std::size_t inner_stride = q * k;
@@ -98,8 +98,8 @@ backward_causal_mask_input(const SimpleTensor &grad) {
   return result;
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_rope_input(const SimpleTensor &grad, std::int64_t head_dim,
+std::variant<Tensor, Diagnostic>
+backward_rope_input(const Tensor &grad, std::int64_t head_dim,
                     double theta) {
   if (head_dim <= 0) {
     return backward_error("rope backward requires positive head_dim");
@@ -119,7 +119,7 @@ backward_rope_input(const SimpleTensor &grad, std::int64_t head_dim,
       grad.shape.size() >= 2 ? grad.shape[grad.shape.size() - 2] : 1);
   const std::size_t outer =
       grad.data.size() / (seq_len * static_cast<std::size_t>(head_dim));
-  SimpleTensor result = zeros_like(grad);
+  Tensor result = zeros_like(grad);
   std::vector<float> inv_freq(half, 0.0F);
   for (std::size_t index = 0; index < half; ++index) {
     inv_freq[index] =
@@ -146,8 +146,8 @@ backward_rope_input(const SimpleTensor &grad, std::int64_t head_dim,
   return result;
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_embedding_weight(const SimpleTensor &grad, const SimpleTensor &indices,
+std::variant<Tensor, Diagnostic>
+backward_embedding_weight(const Tensor &grad, const Tensor &indices,
                           std::int64_t num_embeddings,
                           std::int64_t embedding_dim) {
   if (num_embeddings <= 0 || embedding_dim <= 0) {
@@ -165,7 +165,7 @@ backward_embedding_weight(const SimpleTensor &grad, const SimpleTensor &indices,
   }
   TensorData weight_grad_data;
   weight_grad_data.assign(*weight_elements, 0.0F);
-  SimpleTensor weight_grad{
+  Tensor weight_grad{
       {num_embeddings, embedding_dim},
       std::move(weight_grad_data),
       grad.dtype};
@@ -187,12 +187,12 @@ backward_embedding_weight(const SimpleTensor &grad, const SimpleTensor &indices,
   return weight_grad;
 }
 
-std::variant<SimpleTensor, Diagnostic> backward_silu(const SimpleTensor &input,
-                                                     const SimpleTensor &grad) {
+std::variant<Tensor, Diagnostic> backward_silu(const Tensor &input,
+                                                     const Tensor &grad) {
   if (input.shape != grad.shape) {
     return backward_error("backward_silu shape mismatch");
   }
-  SimpleTensor output = input;
+  Tensor output = input;
   for (std::size_t index = 0; index < output.data.size(); ++index) {
     const float x = input.data[index];
     const float sigmoid = 1.0F / (1.0F + std::exp(-x));
@@ -202,12 +202,12 @@ std::variant<SimpleTensor, Diagnostic> backward_silu(const SimpleTensor &input,
   return output;
 }
 
-std::variant<SimpleTensor, Diagnostic> backward_gelu(const SimpleTensor &input,
-                                                     const SimpleTensor &grad) {
+std::variant<Tensor, Diagnostic> backward_gelu(const Tensor &input,
+                                                     const Tensor &grad) {
   if (input.shape != grad.shape) {
     return backward_error("backward_gelu shape mismatch");
   }
-  SimpleTensor output = input;
+  Tensor output = input;
   for (std::size_t index = 0; index < output.data.size(); ++index) {
     const float x = input.data[index];
     const float inner = 0.7978846F * (x + 0.044715F * x * x * x);
@@ -220,12 +220,12 @@ std::variant<SimpleTensor, Diagnostic> backward_gelu(const SimpleTensor &input,
   return output;
 }
 
-std::variant<SimpleTensor, Diagnostic> backward_tanh(const SimpleTensor &input,
-                                                     const SimpleTensor &grad) {
+std::variant<Tensor, Diagnostic> backward_tanh(const Tensor &input,
+                                                     const Tensor &grad) {
   if (input.shape != grad.shape) {
     return backward_error("backward_tanh shape mismatch");
   }
-  SimpleTensor output = input;
+  Tensor output = input;
   for (std::size_t index = 0; index < output.data.size(); ++index) {
     const float y = std::tanh(input.data[index]);
     output.data[index] = grad.data[index] * (1.0F - y * y);
@@ -233,12 +233,12 @@ std::variant<SimpleTensor, Diagnostic> backward_tanh(const SimpleTensor &input,
   return output;
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_sigmoid(const SimpleTensor &input, const SimpleTensor &grad) {
+std::variant<Tensor, Diagnostic>
+backward_sigmoid(const Tensor &input, const Tensor &grad) {
   if (input.shape != grad.shape) {
     return backward_error("backward_sigmoid shape mismatch");
   }
-  SimpleTensor output = input;
+  Tensor output = input;
   for (std::size_t index = 0; index < output.data.size(); ++index) {
     const float y = 1.0F / (1.0F + std::exp(-input.data[index]));
     output.data[index] = grad.data[index] * y * (1.0F - y);
@@ -246,12 +246,12 @@ backward_sigmoid(const SimpleTensor &input, const SimpleTensor &grad) {
   return output;
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_softmax(const SimpleTensor &output, const SimpleTensor &grad) {
+std::variant<Tensor, Diagnostic>
+backward_softmax(const Tensor &output, const Tensor &grad) {
   if (output.shape != grad.shape) {
     return backward_error("backward_softmax shape mismatch");
   }
-  SimpleTensor result = output;
+  Tensor result = output;
   for (std::size_t index = 0; index < result.data.size(); ++index) {
     result.data[index] =
         output.data[index] * (1.0F - output.data[index]) * grad.data[index];
@@ -259,18 +259,18 @@ backward_softmax(const SimpleTensor &output, const SimpleTensor &grad) {
   return result;
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_sum_input(const SimpleTensor &grad, const SimpleTensor &input) {
+std::variant<Tensor, Diagnostic>
+backward_sum_input(const Tensor &grad, const Tensor &input) {
   if (grad.data.size() != 1) {
     return backward_error("backward_sum_input expects a single gradient value");
   }
-  return SimpleTensor{input.shape,
+  return Tensor{input.shape,
                       std::vector<float>(input.data.size(), grad.data[0]),
                       input.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_sum_axis_input(const SimpleTensor &grad, const SimpleTensor &input,
+std::variant<Tensor, Diagnostic>
+backward_sum_axis_input(const Tensor &grad, const Tensor &input,
                         std::int64_t axis) {
   if (input.shape.size() != 2) {
     return backward_error("backward_sum_axis_input expects rank-2 input");
@@ -281,7 +281,7 @@ backward_sum_axis_input(const SimpleTensor &grad, const SimpleTensor &input,
   }
   const auto rows = static_cast<std::size_t>(input.shape[0]);
   const auto cols = static_cast<std::size_t>(input.shape[1]);
-  SimpleTensor output = zeros_like(input);
+  Tensor output = zeros_like(input);
   if (axis == 0) {
     if (grad.data.size() != cols) {
       return backward_error(
@@ -309,25 +309,25 @@ backward_sum_axis_input(const SimpleTensor &grad, const SimpleTensor &input,
   return backward_error("backward_sum_axis_input supports axis 0 or 1");
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_mean_input(const SimpleTensor &grad, const SimpleTensor &input) {
+std::variant<Tensor, Diagnostic>
+backward_mean_input(const Tensor &grad, const Tensor &input) {
   if (grad.data.size() != 1) {
     return backward_error(
         "backward_mean_input expects a single gradient value");
   }
   const float value = grad.data[0] / static_cast<float>(input.data.size());
-  return SimpleTensor{input.shape, std::vector<float>(input.data.size(), value),
+  return Tensor{input.shape, std::vector<float>(input.data.size(), value),
                       input.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_mean_axis_input(const SimpleTensor &grad, const SimpleTensor &input,
+std::variant<Tensor, Diagnostic>
+backward_mean_axis_input(const Tensor &grad, const Tensor &input,
                          std::int64_t axis) {
   auto summed = backward_sum_axis_input(grad, input, axis);
   if (const auto *diagnostic = std::get_if<Diagnostic>(&summed)) {
     return *diagnostic;
   }
-  SimpleTensor output = std::get<SimpleTensor>(std::move(summed));
+  Tensor output = std::get<Tensor>(std::move(summed));
   const float divisor =
       static_cast<float>(axis == 0 ? input.shape[0] : input.shape[1]);
   for (auto &value : output.data) {
@@ -336,10 +336,10 @@ backward_mean_axis_input(const SimpleTensor &grad, const SimpleTensor &input,
   return output;
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_cross_entropy_logits(const SimpleTensor &grad,
-                              const SimpleTensor &logits,
-                              const SimpleTensor &target) {
+std::variant<Tensor, Diagnostic>
+backward_cross_entropy_logits(const Tensor &grad,
+                              const Tensor &logits,
+                              const Tensor &target) {
   if (logits.shape != target.shape) {
     return backward_error("backward_cross_entropy_logits shape mismatch");
   }
@@ -359,7 +359,7 @@ backward_cross_entropy_logits(const SimpleTensor &grad,
   if (const auto *diagnostic = std::get_if<Diagnostic>(&softmax)) {
     return *diagnostic;
   }
-  SimpleTensor result = std::get<SimpleTensor>(std::move(softmax));
+  Tensor result = std::get<Tensor>(std::move(softmax));
   for (std::size_t row = 0; row < rows; ++row) {
     const float upstream = grad.data[row];
     const std::size_t start = row * width;
@@ -371,13 +371,13 @@ backward_cross_entropy_logits(const SimpleTensor &grad,
   return result;
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_cross_entropy_target(const SimpleTensor &target) {
+std::variant<Tensor, Diagnostic>
+backward_cross_entropy_target(const Tensor &target) {
   return zeros_like(target);
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_rms_norm_input(const SimpleTensor &grad, const SimpleTensor &input,
+std::variant<Tensor, Diagnostic>
+backward_rms_norm_input(const Tensor &grad, const Tensor &input,
                         std::int64_t hidden_size) {
   if (input.shape != grad.shape) {
     return backward_error("backward_rms_norm_input shape mismatch");
@@ -388,7 +388,7 @@ backward_rms_norm_input(const SimpleTensor &grad, const SimpleTensor &input,
   }
   const auto width = static_cast<std::size_t>(hidden_size);
   const std::size_t rows = input.data.size() / width;
-  SimpleTensor output = zeros_like(input);
+  Tensor output = zeros_like(input);
   for (std::size_t row = 0; row < rows; ++row) {
     const std::size_t start = row * width;
     float mean_square = 0.0F;
@@ -409,12 +409,12 @@ backward_rms_norm_input(const SimpleTensor &grad, const SimpleTensor &input,
   return output;
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_sqrt_input(const SimpleTensor &grad, const SimpleTensor &input) {
+std::variant<Tensor, Diagnostic>
+backward_sqrt_input(const Tensor &grad, const Tensor &input) {
   if (input.shape != grad.shape) {
     return backward_error("backward_sqrt_input shape mismatch");
   }
-  SimpleTensor output = zeros_like(input);
+  Tensor output = zeros_like(input);
   for (std::size_t index = 0; index < output.data.size(); ++index) {
     const float denom = 2.0F * std::sqrt(input.data[index]);
     output.data[index] = denom == 0.0F ? 0.0F : (grad.data[index] / denom);
@@ -422,12 +422,12 @@ backward_sqrt_input(const SimpleTensor &grad, const SimpleTensor &input) {
   return output;
 }
 
-std::variant<SimpleTensor, Diagnostic>
-backward_rsqrt_input(const SimpleTensor &grad, const SimpleTensor &input) {
+std::variant<Tensor, Diagnostic>
+backward_rsqrt_input(const Tensor &grad, const Tensor &input) {
   if (input.shape != grad.shape) {
     return backward_error("backward_rsqrt_input shape mismatch");
   }
-  SimpleTensor output = zeros_like(input);
+  Tensor output = zeros_like(input);
   for (std::size_t index = 0; index < output.data.size(); ++index) {
     const float x = input.data[index];
     const float denom = x * std::sqrt(x);
@@ -439,8 +439,8 @@ backward_rsqrt_input(const SimpleTensor &grad, const SimpleTensor &input) {
 namespace {
 
 std::optional<Diagnostic>
-accumulate_rhs_maybe_broadcast(std::map<std::size_t, SimpleTensor> &gradients,
-                               std::size_t input_id, SimpleTensor rhs_grad,
+accumulate_rhs_maybe_broadcast(std::map<std::size_t, Tensor> &gradients,
+                               std::size_t input_id, Tensor rhs_grad,
                                bool rhs_broadcast) {
   if (rhs_broadcast) {
     TYSOR_ASSIGN_OR_RETURN(rhs_grad, reduce_trailing_vector_gradient(rhs_grad));
@@ -452,16 +452,16 @@ accumulate_rhs_maybe_broadcast(std::map<std::size_t, SimpleTensor> &gradients,
 
 std::optional<Diagnostic>
 backward_binary(const GraphNode &op, const GraphExecutionResult &execution,
-                const SimpleTensor &grad,
-                std::map<std::size_t, SimpleTensor> &gradients) {
+                const Tensor &grad,
+                std::map<std::size_t, Tensor> &gradients) {
   auto lhs_found = execution.values.find(op.inputs[0]);
   auto rhs_found = execution.values.find(op.inputs[1]);
   if (lhs_found == execution.values.end() ||
       rhs_found == execution.values.end()) {
     return backward_error("Missing binary runtime value");
   }
-  const auto *lhs_tensor = std::get_if<SimpleTensor>(&lhs_found->second);
-  const auto *rhs_tensor = std::get_if<SimpleTensor>(&rhs_found->second);
+  const auto *lhs_tensor = std::get_if<Tensor>(&lhs_found->second);
+  const auto *rhs_tensor = std::get_if<Tensor>(&rhs_found->second);
   if (lhs_tensor != nullptr && rhs_tensor != nullptr) {
     const bool rhs_broadcast =
         is_trailing_vector_broadcast(*lhs_tensor, *rhs_tensor);
@@ -475,21 +475,21 @@ backward_binary(const GraphNode &op, const GraphExecutionResult &execution,
       return accumulate_rhs_maybe_broadcast(gradients, op.inputs[1],
                                             negate(grad), rhs_broadcast);
     case FeBinaryOp::Mul: {
-      TYSOR_ASSIGN_OR_RETURN(SimpleTensor lhs_grad,
+      TYSOR_ASSIGN_OR_RETURN(Tensor lhs_grad,
                              multiply(grad, *rhs_tensor));
-      TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_grad,
+      TYSOR_ASSIGN_OR_RETURN(Tensor rhs_grad,
                              multiply(grad, *lhs_tensor));
       TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], lhs_grad));
       return accumulate_rhs_maybe_broadcast(
           gradients, op.inputs[1], std::move(rhs_grad), rhs_broadcast);
     }
     case FeBinaryOp::Div: {
-      TYSOR_ASSIGN_OR_RETURN(SimpleTensor lhs_grad, divide(grad, *rhs_tensor));
-      TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_sq,
+      TYSOR_ASSIGN_OR_RETURN(Tensor lhs_grad, divide(grad, *rhs_tensor));
+      TYSOR_ASSIGN_OR_RETURN(Tensor rhs_sq,
                              multiply(*rhs_tensor, *rhs_tensor));
-      TYSOR_ASSIGN_OR_RETURN(SimpleTensor numerator,
+      TYSOR_ASSIGN_OR_RETURN(Tensor numerator,
                              multiply(grad, *lhs_tensor));
-      TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_grad, divide(numerator, rhs_sq));
+      TYSOR_ASSIGN_OR_RETURN(Tensor rhs_grad, divide(numerator, rhs_sq));
       TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], lhs_grad));
       return accumulate(gradients, op.inputs[1], negate(rhs_grad));
     }
@@ -505,7 +505,7 @@ backward_binary(const GraphNode &op, const GraphExecutionResult &execution,
     }
     if (op.binaryOp == FeBinaryOp::Mul || op.binaryOp == FeBinaryOp::Div) {
       TYSOR_ASSIGN_OR_RETURN(
-          SimpleTensor lhs_grad,
+          Tensor lhs_grad,
           tensor_scalar_binary(op.binaryOp, grad, scalar));
       return accumulate(gradients, op.inputs[0], lhs_grad);
     }
@@ -522,17 +522,17 @@ backward_binary(const GraphNode &op, const GraphExecutionResult &execution,
     }
     if (op.binaryOp == FeBinaryOp::Mul) {
       TYSOR_ASSIGN_OR_RETURN(
-          SimpleTensor rhs_grad,
+          Tensor rhs_grad,
           tensor_scalar_binary(FeBinaryOp::Mul, grad, scalar));
       return accumulate(gradients, op.inputs[1], rhs_grad);
     }
     if (op.binaryOp == FeBinaryOp::Div) {
-      TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_sq,
+      TYSOR_ASSIGN_OR_RETURN(Tensor rhs_sq,
                              multiply(*rhs_tensor, *rhs_tensor));
       TYSOR_ASSIGN_OR_RETURN(
-          SimpleTensor scaled_grad,
+          Tensor scaled_grad,
           tensor_scalar_binary(FeBinaryOp::Mul, grad, scalar));
-      TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_grad, divide(scaled_grad, rhs_sq));
+      TYSOR_ASSIGN_OR_RETURN(Tensor rhs_grad, divide(scaled_grad, rhs_sq));
       return accumulate(gradients, op.inputs[1], negate(rhs_grad));
     }
     return backward_error("Unsupported scalar/tensor binary op in backward");

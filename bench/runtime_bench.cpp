@@ -1,7 +1,7 @@
 #include "cli_pipeline.h"
 #include "cpu_executor.h"
 #include "cpu_kernels.h"
-#include "runtime_tensor.h"
+#include "tensor.h"
 
 #include <chrono>
 #include <iomanip>
@@ -23,13 +23,13 @@ struct BenchResult {
   double avg_us = 0.0;
 };
 
-void consume_tensor(const SimpleTensor &tensor) {
+void consume_tensor(const Tensor &tensor) {
   if (!tensor.data.empty()) {
     benchmark_sink += tensor.data[tensor.data.size() / 2];
   }
 }
 
-void consume_and_release(SimpleTensor tensor,
+void consume_and_release(Tensor tensor,
                          RuntimeTensorWorkspace &workspace) {
   consume_tensor(tensor);
   workspace.release(std::move(tensor));
@@ -37,7 +37,7 @@ void consume_and_release(SimpleTensor tensor,
 
 void consume_execution(const GraphExecutionResult &execution) {
   for (const auto &item : execution.outputs) {
-    if (const auto *tensor = std::get_if<SimpleTensor>(&item.second)) {
+    if (const auto *tensor = std::get_if<Tensor>(&item.second)) {
       consume_tensor(*tensor);
       return;
     }
@@ -55,24 +55,24 @@ void consume_execution(const GraphExecutionResult &execution) {
 void release_execution(GraphExecutionResult &&execution,
                        RuntimeTensorWorkspace &workspace) {
   for (auto &item : execution.outputs) {
-    if (auto *tensor = std::get_if<SimpleTensor>(&item.second)) {
+    if (auto *tensor = std::get_if<Tensor>(&item.second)) {
       workspace.release(std::move(*tensor));
     }
   }
   for (auto &item : execution.values) {
-    if (auto *tensor = std::get_if<SimpleTensor>(&item.second)) {
+    if (auto *tensor = std::get_if<Tensor>(&item.second)) {
       workspace.release(std::move(*tensor));
     }
   }
 }
 
-SimpleTensor
-require_tensor_result(std::variant<SimpleTensor, Diagnostic> result,
+Tensor
+require_tensor_result(std::variant<Tensor, Diagnostic> result,
                       const std::string &name) {
   if (const auto *diagnostic = std::get_if<Diagnostic>(&result)) {
     throw std::runtime_error(name + ": " + diagnostic->toString());
   }
-  return std::get<SimpleTensor>(std::move(result));
+  return std::get<Tensor>(std::move(result));
 }
 
 template <typename Function>
@@ -144,13 +144,13 @@ int main() {
     const std::vector<std::int64_t> softmax_shape{128, 128};
     const std::vector<std::int64_t> linear_input_shape{32, 128};
 
-    const SimpleTensor lhs = make_synthetic_tensor(square_shape, "float32");
-    const SimpleTensor rhs = make_synthetic_tensor(square_shape, "float32");
-    const SimpleTensor flatten_input =
+    const Tensor lhs = make_synthetic_tensor(square_shape, "float32");
+    const Tensor rhs = make_synthetic_tensor(square_shape, "float32");
+    const Tensor flatten_input =
         make_synthetic_tensor(flatten_shape, "float32");
-    const SimpleTensor softmax_input =
+    const Tensor softmax_input =
         make_synthetic_tensor(softmax_shape, "float32");
-    const SimpleTensor linear_input =
+    const Tensor linear_input =
         make_synthetic_tensor(linear_input_shape, "float32");
     RuntimeTensorWorkspace direct_workspace;
     RuntimeTensorWorkspace graph_workspace;

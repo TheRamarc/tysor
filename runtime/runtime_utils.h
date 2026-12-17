@@ -2,8 +2,9 @@
 
 #include "diagnostic.h"
 #include "graph_ir.h"
+#include "closures.h"
 #include "cpu_executor.h"
-#include "runtime_tensor.h"
+#include "tensor.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -124,27 +125,27 @@ inline std::optional<std::int64_t> known_graph_dim(
     return dim.value;
 }
 
-inline SimpleTensor zeros_like(const SimpleTensor& tensor) {
+inline Tensor zeros_like(const Tensor& tensor) {
     TensorData data;
     data.assign(tensor.data.size(), 0.0F);
-    return SimpleTensor{
+    return Tensor{
         tensor.shape,
         std::move(data),
         tensor.dtype
     };
 }
 
-inline SimpleTensor ones_like(const SimpleTensor& tensor) {
+inline Tensor ones_like(const Tensor& tensor) {
     TensorData data;
     data.assign(tensor.data.size(), 1.0F);
-    return SimpleTensor{
+    return Tensor{
         tensor.shape,
         std::move(data),
         tensor.dtype
     };
 }
 
-inline std::variant<const SimpleTensor*, Diagnostic> require_tensor(
+inline std::variant<const Tensor*, Diagnostic> require_tensor(
     const GraphExecutionResult& execution,
     std::size_t value_id,
     const std::string& label,
@@ -154,7 +155,7 @@ inline std::variant<const SimpleTensor*, Diagnostic> require_tensor(
     if (found == execution.values.end()) {
         return Diagnostic::error(code, "Missing " + label);
     }
-    const auto* tensor = std::get_if<SimpleTensor>(&found->second);
+    const auto* tensor = std::get_if<Tensor>(&found->second);
     if (tensor == nullptr) {
         return Diagnostic::error(code, "Expected tensor value for " + label);
     }
@@ -275,7 +276,7 @@ inline std::variant<std::vector<std::int64_t>, Diagnostic> resolve_tensor_argume
         .withHelp("Pass --shape " + value.name + "=<dim0>x<dim1> on the command line.");
 }
 
-inline std::variant<SimpleTensor, Diagnostic> build_tensor_from_plan_constant(
+inline std::variant<Tensor, Diagnostic> build_tensor_from_plan_constant(
     const GraphNode& op,
     const GraphValue& output,
     RuntimeTensorWorkspace* workspace = nullptr,
@@ -311,7 +312,7 @@ inline std::variant<SimpleTensor, Diagnostic> build_tensor_from_plan_constant(
         }
     }
     std::string dtype = output.tensorType->dtype.value_or(output.type.tensorDtype.value_or("float32"));
-    return SimpleTensor{std::move(shape), std::move(data), std::move(dtype)};
+    return Tensor{std::move(shape), std::move(data), std::move(dtype)};
 }
 
 inline std::optional<OpId> resolved_op_id(const GraphNode& op) {

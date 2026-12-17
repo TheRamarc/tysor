@@ -1,4 +1,4 @@
-#include "runtime_tensor.h"
+#include "tensor.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -53,7 +53,7 @@ TensorData RuntimeTensorWorkspace::acquire(std::size_t element_count) {
     return data;
 }
 
-void RuntimeTensorWorkspace::release(SimpleTensor&& tensor) {
+void RuntimeTensorWorkspace::release(Tensor&& tensor) {
     release(std::move(tensor.data));
 }
 
@@ -82,12 +82,12 @@ RuntimeTensorWorkspaceStats RuntimeTensorWorkspace::stats() const {
     return result;
 }
 
-SimpleTensor::SimpleTensor(std::vector<std::int64_t> tensor_shape, TensorData tensor_data, std::string tensorDtype)
+Tensor::Tensor(std::vector<std::int64_t> tensor_shape, TensorData tensor_data, std::string tensorDtype)
     : shape(std::move(tensor_shape)), data(std::move(tensor_data)), dtype(std::move(tensorDtype)) {}
 
 // Keep existing vector-based construction sites working while normalizing the
 // stored tensor data into TensorData's aligned allocation policy.
-SimpleTensor::SimpleTensor(
+Tensor::Tensor(
     std::vector<std::int64_t> tensor_shape,
     std::vector<float> tensor_data,
     std::string tensorDtype
@@ -96,7 +96,7 @@ SimpleTensor::SimpleTensor(
       data(tensor_data.begin(), tensor_data.end()),
       dtype(std::move(tensorDtype)) {}
 
-SimpleTensor::SimpleTensor(
+Tensor::Tensor(
     std::vector<std::int64_t> tensor_shape,
     std::initializer_list<float> tensor_data,
     std::string tensorDtype
@@ -133,18 +133,18 @@ bool is_aligned_to(const void* pointer, std::size_t alignment) {
     return reinterpret_cast<std::uintptr_t>(pointer) % alignment == 0;
 }
 
-bool tensor_data_is_aligned(const SimpleTensor& tensor) {
+bool tensor_data_is_aligned(const Tensor& tensor) {
     return is_aligned_to(tensor.data.data(), tensor_data_alignment);
 }
 
-bool tensor_data_shares_storage(const SimpleTensor& lhs, const SimpleTensor& rhs) {
+bool tensor_data_shares_storage(const Tensor& lhs, const Tensor& rhs) {
     return lhs.data.shares_storage_with(rhs.data);
 }
 
-SimpleTensor make_synthetic_tensor(std::vector<std::int64_t> shape, std::string dtype, RuntimeTensorWorkspace* workspace) {
+Tensor make_synthetic_tensor(std::vector<std::int64_t> shape, std::string dtype, RuntimeTensorWorkspace* workspace) {
     const std::optional<std::size_t> element_count = checked_num_elements(shape);
     if (!element_count) {
-        return SimpleTensor{};
+        return Tensor{};
     }
     // Synthetic parameters are created through TensorData so executor inputs
     // get the same alignment guarantees as intermediate tensors.
@@ -152,23 +152,23 @@ SimpleTensor make_synthetic_tensor(std::vector<std::int64_t> shape, std::string 
     for (std::size_t index = 0; index < *element_count; ++index) {
         data.push_back(static_cast<float>((index % 17) + 1) / 8.0F);
     }
-    return SimpleTensor{std::move(shape), std::move(data), std::move(dtype)};
+    return Tensor{std::move(shape), std::move(data), std::move(dtype)};
 }
 
-SimpleTensor make_filled_tensor(std::vector<std::int64_t> shape, float value, std::string dtype, RuntimeTensorWorkspace* workspace) {
+Tensor make_filled_tensor(std::vector<std::int64_t> shape, float value, std::string dtype, RuntimeTensorWorkspace* workspace) {
     const std::optional<std::size_t> element_count = checked_num_elements(shape);
     if (!element_count) {
-        return SimpleTensor{};
+        return Tensor{};
     }
     TensorData data = data_with_capacity(*element_count, workspace);
     data.assign(*element_count, value);
-    return SimpleTensor{std::move(shape), std::move(data), std::move(dtype)};
+    return Tensor{std::move(shape), std::move(data), std::move(dtype)};
 }
 
-SimpleTensor make_randn_tensor(std::vector<std::int64_t> shape, std::string dtype, RuntimeTensorWorkspace* workspace) {
+Tensor make_randn_tensor(std::vector<std::int64_t> shape, std::string dtype, RuntimeTensorWorkspace* workspace) {
     const std::optional<std::size_t> element_count = checked_num_elements(shape);
     if (!element_count) {
-        return SimpleTensor{};
+        return Tensor{};
     }
     TensorData data = data_with_capacity(*element_count, workspace);
     std::normal_distribution<float> dist(0.0F, 1.0F);
@@ -176,10 +176,10 @@ SimpleTensor make_randn_tensor(std::vector<std::int64_t> shape, std::string dtyp
     for (std::size_t index = 0; index < *element_count; ++index) {
         data.push_back(dist(rng));
     }
-    return SimpleTensor{std::move(shape), std::move(data), std::move(dtype)};
+    return Tensor{std::move(shape), std::move(data), std::move(dtype)};
 }
 
-std::string format_tensor(const SimpleTensor& tensor) {
+std::string format_tensor(const Tensor& tensor) {
     std::ostringstream out;
     out << "shape=[";
     for (std::size_t index = 0; index < tensor.shape.size(); ++index) {
@@ -201,13 +201,13 @@ std::string format_tensor(const SimpleTensor& tensor) {
     return out.str();
 }
 
-void print_tensor(const SimpleTensor& tensor) {
+void print_tensor(const Tensor& tensor) {
     std::cout << "\n--- Execution Output ---\n";
     std::cout << format_tensor(tensor) << '\n';
     std::cout << "------------------------\n";
 }
 
-SimpleTensor make_linear_weight(
+Tensor make_linear_weight(
     std::int64_t in_features,
     std::int64_t out_features,
     const std::string& dtype,
@@ -216,7 +216,7 @@ SimpleTensor make_linear_weight(
     const std::vector<std::int64_t> shape{in_features, out_features};
     const std::optional<std::size_t> element_count = checked_num_elements(shape);
     if (!element_count) {
-        return SimpleTensor{};
+        return Tensor{};
     }
     TensorData data = data_with_capacity(*element_count, workspace);
     const float stddev = 1.0F / std::sqrt(static_cast<float>(std::max<std::int64_t>(in_features, 1)));
@@ -225,14 +225,14 @@ SimpleTensor make_linear_weight(
     for (std::size_t index = 0; index < *element_count; ++index) {
         data.push_back(dist(rng));
     }
-    return SimpleTensor{{in_features, out_features}, std::move(data), dtype};
+    return Tensor{{in_features, out_features}, std::move(data), dtype};
 }
 
-SimpleTensor make_linear_bias(std::int64_t out_features, const std::string& dtype, RuntimeTensorWorkspace* workspace) {
+Tensor make_linear_bias(std::int64_t out_features, const std::string& dtype, RuntimeTensorWorkspace* workspace) {
     return make_filled_tensor(std::vector<std::int64_t>{out_features}, 0.0F, dtype, workspace);
 }
 
-SimpleTensor make_embedding_weight(
+Tensor make_embedding_weight(
     std::int64_t num_embeddings,
     std::int64_t embedding_dim,
     const std::string& dtype,
@@ -241,7 +241,7 @@ SimpleTensor make_embedding_weight(
     const std::vector<std::int64_t> shape{num_embeddings, embedding_dim};
     const std::optional<std::size_t> element_count = checked_num_elements(shape);
     if (!element_count) {
-        return SimpleTensor{};
+        return Tensor{};
     }
     TensorData data = data_with_capacity(*element_count, workspace);
     const float stddev = 1.0F / std::sqrt(static_cast<float>(std::max<std::int64_t>(embedding_dim, 1)));
@@ -250,5 +250,5 @@ SimpleTensor make_embedding_weight(
     for (std::size_t index = 0; index < *element_count; ++index) {
         data.push_back(dist(rng));
     }
-    return SimpleTensor{{num_embeddings, embedding_dim}, std::move(data), dtype};
+    return Tensor{{num_embeddings, embedding_dim}, std::move(data), dtype};
 }

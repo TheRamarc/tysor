@@ -79,7 +79,7 @@ cpu_forward_lib = static_library(
     'backend/cpu/cpu_forward_ops.cpp',
     'backend/cpu/cpu_frontend_eval.cpp',
     'backend/cpu/cpu_kernels.cpp',
-    'runtime/runtime_tensor.cpp',
+    'runtime/tensor.cpp',
     'runtime/tysor_c_abi.cpp',
   ),
   include_directories: include_dirs,

@@ -243,10 +243,10 @@ runtime_values_equal(const RuntimeValue &lhs, const RuntimeValue &rhs) {
     }
     return true;
   }
-  if (std::holds_alternative<SimpleTensor>(lhs) &&
-      std::holds_alternative<SimpleTensor>(rhs)) {
-    const auto &lt = std::get<SimpleTensor>(lhs);
-    const auto &rt = std::get<SimpleTensor>(rhs);
+  if (std::holds_alternative<Tensor>(lhs) &&
+      std::holds_alternative<Tensor>(rhs)) {
+    const auto &lt = std::get<Tensor>(lhs);
+    const auto &rt = std::get<Tensor>(rhs);
     if (lt.shape != rt.shape || lt.dtype != rt.dtype ||
         lt.data.size() != rt.data.size()) {
       return false;
@@ -1559,8 +1559,8 @@ private:
       TYSOR_ASSIGN_OR_RETURN(bool value, require_bool(lhs));
       return RuntimeValue{!value};
     }
-    if (std::holds_alternative<SimpleTensor>(lhs) ||
-        std::holds_alternative<SimpleTensor>(rhs)) {
+    if (std::holds_alternative<Tensor>(lhs) ||
+        std::holds_alternative<Tensor>(rhs)) {
       scratch_store_.set(0, lhs);
       scratch_store_.set(1, rhs);
       GraphNode node{GraphNodeKind::Binary, 2,         std::string{},
@@ -1815,10 +1815,10 @@ private:
   std::variant<RuntimeValue, Diagnostic>
   eval_apply_fast(const RuntimeValue &callee, const RuntimeValue &input_val,
                   const std::string &result_dtype) {
-    TYSOR_ASSIGN_OR_RETURN(const SimpleTensor *tensor,
+    TYSOR_ASSIGN_OR_RETURN(const Tensor *tensor,
                            require_tensor_ref(input_val));
     if (const auto *closure = std::get_if<LinearClosure>(&callee)) {
-      TYSOR_ASSIGN_OR_RETURN(SimpleTensor out,
+      TYSOR_ASSIGN_OR_RETURN(Tensor out,
                              apply_linear(*closure, *tensor, &workspace_));
       return RuntimeValue{std::move(out)};
     }
@@ -1833,14 +1833,14 @@ private:
       }
       const std::string &dtype =
           result_dtype.empty() ? closure->dtype : result_dtype;
-      SimpleTensor weight =
+      Tensor weight =
           make_embedding_weight(closure->num_embeddings, closure->embedding_dim,
                                 dtype, &workspace_);
       auto result = apply_embedding_with_parameters(
           *tensor, weight, closure->num_embeddings, closure->embedding_dim,
           &workspace_);
       workspace_.release(std::move(weight));
-      TYSOR_ASSIGN_OR_RETURN(SimpleTensor out, std::move(result));
+      TYSOR_ASSIGN_OR_RETURN(Tensor out, std::move(result));
       return RuntimeValue{std::move(out)};
     }
     if (const auto *closure = std::get_if<ActivationClosure>(&callee)) {
@@ -1854,13 +1854,13 @@ private:
       case OpId::Sigmoid:
         return RuntimeValue{apply_sigmoid(*tensor, &workspace_)};
       case OpId::Softmax: {
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor out,
+        TYSOR_ASSIGN_OR_RETURN(Tensor out,
                                apply_softmax(*tensor, &workspace_));
         return RuntimeValue{std::move(out)};
       }
       case OpId::Dropout: {
         TYSOR_ASSIGN_OR_RETURN(
-            SimpleTensor out,
+            Tensor out,
             apply_dropout(*tensor, closure->probability, &workspace_));
         return RuntimeValue{std::move(out)};
       }
@@ -2263,7 +2263,7 @@ private:
         storage.insert(storage.end(), meta.flat_values.begin(),
                        meta.flat_values.end());
         stack_[fp + inst.dst] = RuntimeValue{
-            SimpleTensor{meta.shape, std::move(data), meta.dtype}};
+            Tensor{meta.shape, std::move(data), meta.dtype}};
         ++ip;
         break;
       }
@@ -2279,7 +2279,7 @@ private:
           storage.push_back(static_cast<float>(number));
         }
         stack_[fp + inst.dst] = RuntimeValue{
-            SimpleTensor{meta.shape, std::move(data), meta.dtype}};
+            Tensor{meta.shape, std::move(data), meta.dtype}};
         ++ip;
         break;
       }

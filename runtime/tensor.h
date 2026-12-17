@@ -1,7 +1,5 @@
 #pragma once
 
-#include "ops.h"
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -229,7 +227,7 @@ inline bool operator!=(const TensorData &lhs, const TensorData &rhs) {
   return !(lhs == rhs);
 }
 
-struct SimpleTensor;
+struct Tensor;
 
 struct RuntimeTensorWorkspaceStats {
   // Why it exists: To track performance metrics of the pool.
@@ -249,13 +247,13 @@ struct RuntimeTensorWorkspaceStats {
 };
 
 // RuntimeTensorWorkspace is a small C++17 tensor buffer pool. Kernels still
-// return owning SimpleTensor values, but temporary tensors can return their
+// return owning Tensor values, but temporary tensors can return their
 // aligned buffers to this workspace once the executor knows they are dead.
 // This significantly reduces memory allocations during inference.
 class RuntimeTensorWorkspace {
 public:
   TensorData acquire(std::size_t element_count);
-  void release(SimpleTensor &&tensor);
+  void release(Tensor &&tensor);
   void release(TensorData &&data);
   void clear();
   RuntimeTensorWorkspaceStats stats() const;
@@ -284,7 +282,7 @@ private:
 // Shape stays ordinary vector metadata; data uses TensorData for aligned
 // floats. Provides a straightforward CPU-backed multi-dimensional array
 // representation.
-struct SimpleTensor {
+struct Tensor {
   // Why it exists: To define the mathematical geometry of the data.
   // What it tracks: The sequence of dimension sizes for this tensor.
   // What mutates it: Assigned on creation or changed via reshape operations.
@@ -296,76 +294,44 @@ struct SimpleTensor {
   TensorData data;
   std::string dtype = "float32";
 
-  SimpleTensor() = default;
-  SimpleTensor(std::vector<std::int64_t> tensor_shape, TensorData tensor_data,
+  Tensor() = default;
+  Tensor(std::vector<std::int64_t> tensor_shape, TensorData tensor_data,
                std::string tensorDtype = "float32");
-  SimpleTensor(std::vector<std::int64_t> tensor_shape,
+  Tensor(std::vector<std::int64_t> tensor_shape,
                std::vector<float> tensor_data,
                std::string tensorDtype = "float32");
-  SimpleTensor(std::vector<std::int64_t> tensor_shape,
+  Tensor(std::vector<std::int64_t> tensor_shape,
                std::initializer_list<float> tensor_data,
                std::string tensorDtype = "float32");
 };
 
-struct LinearClosure {
-  // Why it exists: To define the input size expected by the linear layer.
-  // What it tracks: The innermost dimension of the incoming tensor.
-  // What mutates it: Parsed from model architecture definitions.
-  std::optional<std::int64_t> in_features;
-  // Why it exists: To define the output size produced by the linear layer.
-  // What it tracks: The size of the newly projected dimension.
-  // What mutates it: Parsed from model architecture definitions.
-  std::int64_t out_features = 0;
-  // Why it exists: To control whether an additive bias is applied.
-  // What it tracks: True if a bias parameter should be added after matmul.
-  // What mutates it: Configured by layer properties.
-  bool with_bias = true;
-  std::string dtype = "float32";
-};
-
-struct EmbeddingClosure {
-  // Why it exists: To define the vocabulary size for the embedding table.
-  // What it tracks: The number of discrete indices this embedding can map.
-  // What mutates it: Defined at model instantiation.
-  std::int64_t num_embeddings = 0;
-  // Why it exists: To specify the size of the continuous vector space.
-  // What it tracks: The size of the vector assigned to each index.
-  // What mutates it: Defined at model instantiation.
-  std::int64_t embedding_dim = 0;
-  std::string dtype = "float32";
-};
-
-struct ActivationClosure {
-  OpId op = OpId::Silu;
-  double probability = 0.0;
-};
 
 std::optional<std::size_t>
 checked_num_elements(const std::vector<std::int64_t> &shape);
 std::size_t numElements(const std::vector<std::int64_t> &shape);
 bool is_aligned_to(const void *pointer, std::size_t alignment);
-bool tensor_data_is_aligned(const SimpleTensor &tensor);
-bool tensor_data_shares_storage(const SimpleTensor &lhs,
-                                const SimpleTensor &rhs);
-SimpleTensor make_synthetic_tensor(std::vector<std::int64_t> shape,
+bool tensor_data_is_aligned(const Tensor &tensor);
+bool tensor_data_shares_storage(const Tensor &lhs,
+                                const Tensor &rhs);
+Tensor make_synthetic_tensor(std::vector<std::int64_t> shape,
                                    std::string dtype,
                                    RuntimeTensorWorkspace *workspace = nullptr);
-SimpleTensor make_filled_tensor(std::vector<std::int64_t> shape, float value,
+Tensor make_filled_tensor(std::vector<std::int64_t> shape, float value,
                                 std::string dtype,
                                 RuntimeTensorWorkspace *workspace = nullptr);
-SimpleTensor make_randn_tensor(std::vector<std::int64_t> shape,
+Tensor make_randn_tensor(std::vector<std::int64_t> shape,
                                std::string dtype,
                                RuntimeTensorWorkspace *workspace = nullptr);
-SimpleTensor make_linear_weight(std::int64_t in_features,
+Tensor make_linear_weight(std::int64_t in_features,
                                 std::int64_t out_features,
                                 const std::string &dtype,
                                 RuntimeTensorWorkspace *workspace = nullptr);
-SimpleTensor make_linear_bias(std::int64_t out_features,
+Tensor make_linear_bias(std::int64_t out_features,
                               const std::string &dtype,
                               RuntimeTensorWorkspace *workspace = nullptr);
-SimpleTensor make_embedding_weight(std::int64_t num_embeddings,
+Tensor make_embedding_weight(std::int64_t num_embeddings,
                                    std::int64_t embedding_dim,
                                    const std::string &dtype,
                                    RuntimeTensorWorkspace *workspace = nullptr);
-std::string format_tensor(const SimpleTensor &tensor);
-void print_tensor(const SimpleTensor &tensor);
+std::string format_tensor(const Tensor &tensor);
+void print_tensor(const Tensor &tensor);

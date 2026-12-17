@@ -26,7 +26,7 @@ std::string last_metal_error() {
 
 // Allocates a Metal buffer and copies the host tensor data to the device
 std::variant<DeviceTensor, Diagnostic> upload_tensor(void *context,
-                                                     SimpleTensor tensor) {
+                                                     Tensor tensor) {
   const std::optional<std::size_t> expected = checked_num_elements(tensor.shape);
   if (!expected) {
     return metal_error("Metal upload rejected invalid or overflowing tensor shape");
@@ -55,7 +55,7 @@ allocate_device_tensor(void *context, std::vector<std::int64_t> shape,
     return metal_error("Metal allocation failed: " + last_metal_error());
   }
   return DeviceTensor{
-      SimpleTensor{std::move(shape), std::vector<float>{}, std::move(dtype)},
+      Tensor{std::move(shape), std::vector<float>{}, std::move(dtype)},
       MetalBufferPtr(buffer)};
 }
 
@@ -146,7 +146,7 @@ using namespace metal_detail;
 #if defined(__APPLE__)
 
 // Synthesizes a tensor with specific shape and type using CLI shapes or static annotations
-std::variant<SimpleTensor, Diagnostic> make_tensor_argument(
+std::variant<Tensor, Diagnostic> make_tensor_argument(
     const GraphValue& value,
     const GraphExecutorOptions& options
 ) {
@@ -192,7 +192,7 @@ std::variant<GraphRuntimeValue, Diagnostic> host_to_graph_value(const HostValue&
     if (const auto* value = std::get_if<bool>(&host.value)) {
         return GraphRuntimeValue{*value};
     }
-    if (const auto* value = std::get_if<SimpleTensor>(&host.value)) {
+    if (const auto* value = std::get_if<Tensor>(&host.value)) {
         return GraphRuntimeValue{*value};
     }
     return metal_error("Metal runtime cannot materialize callable host values");
@@ -397,7 +397,7 @@ std::variant<DeviceTensor, Diagnostic> dispatch_node(
             }
             case OpId::Tensor: {
                 TYSOR_ASSIGN_OR_RETURN(
-                    SimpleTensor host_tensor,
+                    Tensor host_tensor,
                     build_tensor_from_plan_constant(op, plan.values[op.output], nullptr, DiagnosticCode::RuntimeExecutionError));
                 return upload_tensor(context, std::move(host_tensor));
             }
@@ -417,7 +417,7 @@ std::variant<DeviceTensor, Diagnostic> dispatch_node(
                     return metal_error(op.op + " shape overflows element limit");
                 }
                 const std::string dtype = plan.values[op.output].type.tensorDtype.value_or("float32");
-                SimpleTensor host_tensor = *op_id == OpId::Zeros
+                Tensor host_tensor = *op_id == OpId::Zeros
                     ? make_filled_tensor(shape, 0.0F, dtype)
                     : (*op_id == OpId::Ones ? make_filled_tensor(shape, 1.0F, dtype)
                                             : make_randn_tensor(shape, dtype));
@@ -480,7 +480,7 @@ std::variant<GraphExecutionResult, Diagnostic> execute_graph_native(
                     if (value.type.kind != FeTypeKind::Tensor) {
                         return metal_error("Metal executor currently supports tensor parameters only");
                     }
-                    TYSOR_ASSIGN_OR_RETURN(SimpleTensor tensor, make_tensor_argument(value, options));
+                    TYSOR_ASSIGN_OR_RETURN(Tensor tensor, make_tensor_argument(value, options));
                     values[value.id] = HostValue{std::move(tensor)};
                 }
                 break;
@@ -494,7 +494,7 @@ std::variant<GraphExecutionResult, Diagnostic> execute_graph_native(
                 if (host == nullptr) {
                     break;
                 }
-                auto* tensor = std::get_if<SimpleTensor>(&host->value);
+                auto* tensor = std::get_if<Tensor>(&host->value);
                 if (tensor == nullptr) {
                     return metal_error("Metal upload currently supports tensor values only");
                 }
@@ -545,7 +545,7 @@ std::variant<GraphExecutionResult, Diagnostic> execute_graph_native(
                 if (device == nullptr) {
                     return metal_error("Metal download requires a device tensor value");
                 }
-                SimpleTensor host = device->tensor;
+                Tensor host = device->tensor;
                 const std::optional<std::size_t> expected = checked_num_elements(host.shape);
                 if (!expected) {
                     return metal_error("Metal download encountered invalid or overflowing tensor shape");

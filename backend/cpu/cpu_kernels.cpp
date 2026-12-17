@@ -20,7 +20,7 @@ Diagnostic runtime_error(std::string message) {
 }
 
 std::variant<std::size_t, Diagnostic> checked_tensor_elements(
-    const SimpleTensor& tensor,
+    const Tensor& tensor,
     const std::string& label
 ) {
     const std::optional<std::size_t> expected = checked_num_elements(tensor.shape);
@@ -45,11 +45,11 @@ TensorData zeroed_data(std::size_t element_count, RuntimeTensorWorkspace* worksp
     return data;
 }
 
-SimpleTensor copy_tensor(const SimpleTensor& tensor, RuntimeTensorWorkspace* workspace) {
+Tensor copy_tensor(const Tensor& tensor, RuntimeTensorWorkspace* workspace) {
     TensorData data = data_with_capacity(tensor.data.size(), workspace);
     auto& out = data.writable_storage();
     out.insert(out.end(), tensor.data.begin(), tensor.data.end());
-    return SimpleTensor{tensor.shape, std::move(data), tensor.dtype};
+    return Tensor{tensor.shape, std::move(data), tensor.dtype};
 }
 
 float apply_binary_scalar(FeBinaryOp op, float lhs, float rhs, std::optional<Diagnostic>& error) {
@@ -80,23 +80,23 @@ float apply_binary_scalar(FeBinaryOp op, float lhs, float rhs, std::optional<Dia
     return 0.0F;
 }
 
-bool is_trailing_vector_broadcast(const SimpleTensor& lhs, const SimpleTensor& rhs) {
+bool is_trailing_vector_broadcast(const Tensor& lhs, const Tensor& rhs) {
     return lhs.shape.size() == 2 &&
            rhs.shape.size() == 1 &&
            lhs.shape[1] == rhs.shape[0];
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_linear_with_parameters(
-    const SimpleTensor& input,
-    const SimpleTensor& weight,
-    const std::optional<SimpleTensor>& bias,
+std::variant<Tensor, Diagnostic> apply_linear_with_parameters(
+    const Tensor& input,
+    const Tensor& weight,
+    const std::optional<Tensor>& bias,
     RuntimeTensorWorkspace* workspace
 ) {
     auto multiplied = matmul(input, weight, workspace);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&multiplied)) {
         return *diagnostic;
     }
-    SimpleTensor output = std::get<SimpleTensor>(std::move(multiplied));
+    Tensor output = std::get<Tensor>(std::move(multiplied));
     if (bias) {
         if (bias->shape.size() != 1 || output.shape.size() != 2 || bias->shape[0] != output.shape[1]) {
             return runtime_error("linear bias shape mismatch");
@@ -114,9 +114,9 @@ std::variant<SimpleTensor, Diagnostic> apply_linear_with_parameters(
     return output;
 }
 
-std::variant<SimpleTensor, Diagnostic> matmul_impl(
-    const SimpleTensor& lhs,
-    const SimpleTensor& rhs,
+std::variant<Tensor, Diagnostic> matmul_impl(
+    const Tensor& lhs,
+    const Tensor& rhs,
     RuntimeTensorWorkspace* workspace,
     bool apply_relu_to_output
 ) {
@@ -163,7 +163,7 @@ std::variant<SimpleTensor, Diagnostic> matmul_impl(
                 output_data[idx] = std::max(output_data[idx], 0.0F);
             }
         }
-        return SimpleTensor{{static_cast<std::int64_t>(m), static_cast<std::int64_t>(n)}, std::move(output), lhs.dtype};
+        return Tensor{{static_cast<std::int64_t>(m), static_cast<std::int64_t>(n)}, std::move(output), lhs.dtype};
     }
 #endif
     for (std::size_t row = 0; row < m; ++row) {
@@ -175,15 +175,15 @@ std::variant<SimpleTensor, Diagnostic> matmul_impl(
             output_data[row * n + col] = apply_relu_to_output ? std::max(acc, 0.0F) : acc;
         }
     }
-    return SimpleTensor{{static_cast<std::int64_t>(m), static_cast<std::int64_t>(n)}, std::move(output), lhs.dtype};
+    return Tensor{{static_cast<std::int64_t>(m), static_cast<std::int64_t>(n)}, std::move(output), lhs.dtype};
 }
 
 } // namespace
 
-std::variant<SimpleTensor, Diagnostic> elementwise_binary(
+std::variant<Tensor, Diagnostic> elementwise_binary(
     FeBinaryOp op,
-    const SimpleTensor& lhs,
-    const SimpleTensor& rhs,
+    const Tensor& lhs,
+    const Tensor& rhs,
     RuntimeTensorWorkspace* workspace
 ) {
     if (lhs.shape != rhs.shape && !is_trailing_vector_broadcast(lhs, rhs)) {
@@ -211,7 +211,7 @@ std::variant<SimpleTensor, Diagnostic> elementwise_binary(
                 }
             }
         }
-        return SimpleTensor{lhs.shape, std::move(data), lhs.dtype};
+        return Tensor{lhs.shape, std::move(data), lhs.dtype};
     }
     for (std::size_t index = 0; index < lhs.data.size(); ++index) {
         out.push_back(apply_binary_scalar(op, lhs_data[index], rhs_data[index], error));
@@ -219,12 +219,12 @@ std::variant<SimpleTensor, Diagnostic> elementwise_binary(
             return *error;
         }
     }
-    return SimpleTensor{lhs.shape, std::move(data), lhs.dtype};
+    return Tensor{lhs.shape, std::move(data), lhs.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic> tensor_scalar_binary(
+std::variant<Tensor, Diagnostic> tensor_scalar_binary(
     FeBinaryOp op,
-    const SimpleTensor& lhs,
+    const Tensor& lhs,
     double rhs,
     RuntimeTensorWorkspace* workspace
 ) {
@@ -238,13 +238,13 @@ std::variant<SimpleTensor, Diagnostic> tensor_scalar_binary(
             return *error;
         }
     }
-    return SimpleTensor{lhs.shape, std::move(data), lhs.dtype};
+    return Tensor{lhs.shape, std::move(data), lhs.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic> scalar_tensor_binary(
+std::variant<Tensor, Diagnostic> scalar_tensor_binary(
     FeBinaryOp op,
     double lhs,
-    const SimpleTensor& rhs,
+    const Tensor& rhs,
     RuntimeTensorWorkspace* workspace
 ) {
     TensorData data = data_with_capacity(rhs.data.size(), workspace);
@@ -257,26 +257,26 @@ std::variant<SimpleTensor, Diagnostic> scalar_tensor_binary(
             return *error;
         }
     }
-    return SimpleTensor{rhs.shape, std::move(data), rhs.dtype};
+    return Tensor{rhs.shape, std::move(data), rhs.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic> matmul(
-    const SimpleTensor& lhs,
-    const SimpleTensor& rhs,
+std::variant<Tensor, Diagnostic> matmul(
+    const Tensor& lhs,
+    const Tensor& rhs,
     RuntimeTensorWorkspace* workspace
 ) {
     return matmul_impl(lhs, rhs, workspace, false);
 }
 
-std::variant<SimpleTensor, Diagnostic> matmul_relu(
-    const SimpleTensor& lhs,
-    const SimpleTensor& rhs,
+std::variant<Tensor, Diagnostic> matmul_relu(
+    const Tensor& lhs,
+    const Tensor& rhs,
     RuntimeTensorWorkspace* workspace
 ) {
     return matmul_impl(lhs, rhs, workspace, true);
 }
 
-std::variant<SimpleTensor, Diagnostic> transpose_2d(const SimpleTensor& tensor, RuntimeTensorWorkspace* workspace) {
+std::variant<Tensor, Diagnostic> transpose_2d(const Tensor& tensor, RuntimeTensorWorkspace* workspace) {
     if (tensor.shape.size() != 2) {
         return runtime_error("transpose_2d currently requires rank-2 tensors");
     }
@@ -294,27 +294,27 @@ std::variant<SimpleTensor, Diagnostic> transpose_2d(const SimpleTensor& tensor, 
             output_data[col * rows + row] = input_data[row * cols + col];
         }
     }
-    return SimpleTensor{{static_cast<std::int64_t>(cols), static_cast<std::int64_t>(rows)}, std::move(output), tensor.dtype};
+    return Tensor{{static_cast<std::int64_t>(cols), static_cast<std::int64_t>(rows)}, std::move(output), tensor.dtype};
 }
 
-SimpleTensor apply_relu(const SimpleTensor& tensor, RuntimeTensorWorkspace* workspace) {
-    SimpleTensor output = copy_tensor(tensor, workspace);
+Tensor apply_relu(const Tensor& tensor, RuntimeTensorWorkspace* workspace) {
+    Tensor output = copy_tensor(tensor, workspace);
     for (auto& value : output.data) {
         value = std::max(value, 0.0F);
     }
     return output;
 }
 
-SimpleTensor apply_silu(const SimpleTensor& tensor, RuntimeTensorWorkspace* workspace) {
-    SimpleTensor output = copy_tensor(tensor, workspace);
+Tensor apply_silu(const Tensor& tensor, RuntimeTensorWorkspace* workspace) {
+    Tensor output = copy_tensor(tensor, workspace);
     for (auto& value : output.data) {
         value = value / (1.0F + std::exp(-value));
     }
     return output;
 }
 
-SimpleTensor apply_gelu(const SimpleTensor& tensor, RuntimeTensorWorkspace* workspace) {
-    SimpleTensor output = copy_tensor(tensor, workspace);
+Tensor apply_gelu(const Tensor& tensor, RuntimeTensorWorkspace* workspace) {
+    Tensor output = copy_tensor(tensor, workspace);
     for (auto& value : output.data) {
         const float x = value;
         value = 0.5F * x * (1.0F + std::tanh(0.7978846F * (x + 0.044715F * x * x * x)));
@@ -322,23 +322,23 @@ SimpleTensor apply_gelu(const SimpleTensor& tensor, RuntimeTensorWorkspace* work
     return output;
 }
 
-SimpleTensor apply_tanh(const SimpleTensor& tensor, RuntimeTensorWorkspace* workspace) {
-    SimpleTensor output = copy_tensor(tensor, workspace);
+Tensor apply_tanh(const Tensor& tensor, RuntimeTensorWorkspace* workspace) {
+    Tensor output = copy_tensor(tensor, workspace);
     for (auto& value : output.data) {
         value = std::tanh(value);
     }
     return output;
 }
 
-SimpleTensor apply_sigmoid(const SimpleTensor& tensor, RuntimeTensorWorkspace* workspace) {
-    SimpleTensor output = copy_tensor(tensor, workspace);
+Tensor apply_sigmoid(const Tensor& tensor, RuntimeTensorWorkspace* workspace) {
+    Tensor output = copy_tensor(tensor, workspace);
     for (auto& value : output.data) {
         value = 1.0F / (1.0F + std::exp(-value));
     }
     return output;
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_softmax(const SimpleTensor& tensor, RuntimeTensorWorkspace* workspace) {
+std::variant<Tensor, Diagnostic> apply_softmax(const Tensor& tensor, RuntimeTensorWorkspace* workspace) {
     if (tensor.shape.empty()) {
         return runtime_error("softmax requires a tensor with at least one dimension");
     }
@@ -346,7 +346,7 @@ std::variant<SimpleTensor, Diagnostic> apply_softmax(const SimpleTensor& tensor,
     if (axis == 0 || tensor.data.size() % axis != 0) {
         return runtime_error("softmax requires the last dimension to divide the data length");
     }
-    SimpleTensor output = copy_tensor(tensor, workspace);
+    Tensor output = copy_tensor(tensor, workspace);
     const float* input_data = tensor.data.data();
     float* output_data = output.data.data();
     const std::size_t rows = tensor.data.size() / axis;
@@ -368,9 +368,9 @@ std::variant<SimpleTensor, Diagnostic> apply_softmax(const SimpleTensor& tensor,
     return output;
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_linear(
+std::variant<Tensor, Diagnostic> apply_linear(
     const LinearClosure& closure,
-    const SimpleTensor& input,
+    const Tensor& input,
     RuntimeTensorWorkspace* workspace
 ) {
     if (input.shape.size() != 2) {
@@ -388,7 +388,7 @@ std::variant<SimpleTensor, Diagnostic> apply_linear(
     if (!checked_num_elements(weight_shape)) {
         return runtime_error("linear weight shape overflows element limit");
     }
-    SimpleTensor weight = make_linear_weight(in_features, closure.out_features, closure.dtype, workspace);
+    Tensor weight = make_linear_weight(in_features, closure.out_features, closure.dtype, workspace);
     if (!closure.with_bias) {
         auto result = matmul(input, weight, workspace);
         if (workspace != nullptr) {
@@ -396,7 +396,7 @@ std::variant<SimpleTensor, Diagnostic> apply_linear(
         }
         return result;
     }
-    SimpleTensor bias = make_linear_bias(closure.out_features, closure.dtype, workspace);
+    Tensor bias = make_linear_bias(closure.out_features, closure.dtype, workspace);
     auto result = apply_linear_with_parameters(input, weight, bias, workspace);
     if (workspace != nullptr) {
         workspace->release(std::move(weight));
@@ -405,9 +405,9 @@ std::variant<SimpleTensor, Diagnostic> apply_linear(
     return result;
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_embedding_with_parameters(
-    const SimpleTensor& indices,
-    const SimpleTensor& weight,
+std::variant<Tensor, Diagnostic> apply_embedding_with_parameters(
+    const Tensor& indices,
+    const Tensor& weight,
     std::int64_t num_embeddings,
     std::int64_t embedding_dim,
     RuntimeTensorWorkspace* workspace
@@ -449,18 +449,18 @@ std::variant<SimpleTensor, Diagnostic> apply_embedding_with_parameters(
                 weight.data[static_cast<std::size_t>(embedding_index) * u_emb_dim + dim];
         }
     }
-    return SimpleTensor{std::move(shape), std::move(data), weight.dtype};
+    return Tensor{std::move(shape), std::move(data), weight.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_dropout(
-    const SimpleTensor& input,
+std::variant<Tensor, Diagnostic> apply_dropout(
+    const Tensor& input,
     double probability,
     RuntimeTensorWorkspace* workspace
 ) {
     if (probability < 0.0 || probability >= 1.0) {
         return runtime_error("dropout probability must be in [0, 1)");
     }
-    SimpleTensor output = copy_tensor(input, workspace);
+    Tensor output = copy_tensor(input, workspace);
     const float keep_scale = static_cast<float>(1.0 - probability);
     for (auto& value : output.data) {
         value *= keep_scale;
@@ -468,8 +468,8 @@ std::variant<SimpleTensor, Diagnostic> apply_dropout(
     return output;
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_reshape(
-    const SimpleTensor& input,
+std::variant<Tensor, Diagnostic> apply_reshape(
+    const Tensor& input,
     std::vector<std::int64_t> shape,
     RuntimeTensorWorkspace* workspace
 ) {
@@ -478,21 +478,21 @@ std::variant<SimpleTensor, Diagnostic> apply_reshape(
     if (!expected || input.data.size() != *expected) {
         return runtime_error("reshape requires valid shape with matching element counts");
     }
-    return SimpleTensor{std::move(shape), TensorData::shared_view(input.data), input.dtype};
+    return Tensor{std::move(shape), TensorData::shared_view(input.data), input.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_transpose(const SimpleTensor& input, RuntimeTensorWorkspace* workspace) {
+std::variant<Tensor, Diagnostic> apply_transpose(const Tensor& input, RuntimeTensorWorkspace* workspace) {
     return transpose_2d(input, workspace);
 }
 
-SimpleTensor apply_sum(const SimpleTensor& input, RuntimeTensorWorkspace* workspace) {
+Tensor apply_sum(const Tensor& input, RuntimeTensorWorkspace* workspace) {
     TensorData data = data_with_capacity(1, workspace);
     data.push_back(std::accumulate(input.data.begin(), input.data.end(), 0.0F));
-    return SimpleTensor{{1}, std::move(data), input.dtype};
+    return Tensor{{1}, std::move(data), input.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_sum_axis(
-    const SimpleTensor& input,
+std::variant<Tensor, Diagnostic> apply_sum_axis(
+    const Tensor& input,
     std::int64_t axis,
     RuntimeTensorWorkspace* workspace
 ) {
@@ -512,7 +512,7 @@ std::variant<SimpleTensor, Diagnostic> apply_sum_axis(
                 data[col] += input.data[row * cols + col];
             }
         }
-        return SimpleTensor{{input.shape[1]}, std::move(data), input.dtype};
+        return Tensor{{input.shape[1]}, std::move(data), input.dtype};
     }
     if (axis == 1) {
         TensorData data = zeroed_data(rows, workspace);
@@ -523,20 +523,20 @@ std::variant<SimpleTensor, Diagnostic> apply_sum_axis(
                 0.0F
             );
         }
-        return SimpleTensor{{input.shape[0]}, std::move(data), input.dtype};
+        return Tensor{{input.shape[0]}, std::move(data), input.dtype};
     }
     return runtime_error("sum axis currently supports axis 0 or 1");
 }
 
-SimpleTensor apply_mean(const SimpleTensor& input, RuntimeTensorWorkspace* workspace) {
+Tensor apply_mean(const Tensor& input, RuntimeTensorWorkspace* workspace) {
     const float sum = std::accumulate(input.data.begin(), input.data.end(), 0.0F);
     TensorData data = data_with_capacity(1, workspace);
     data.push_back(sum / static_cast<float>(input.data.size()));
-    return SimpleTensor{{1}, std::move(data), input.dtype};
+    return Tensor{{1}, std::move(data), input.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_mean_axis(
-    const SimpleTensor& input,
+std::variant<Tensor, Diagnostic> apply_mean_axis(
+    const Tensor& input,
     std::int64_t axis,
     RuntimeTensorWorkspace* workspace
 ) {
@@ -544,7 +544,7 @@ std::variant<SimpleTensor, Diagnostic> apply_mean_axis(
     if (const auto* diagnostic = std::get_if<Diagnostic>(&summed)) {
         return *diagnostic;
     }
-    SimpleTensor output = std::get<SimpleTensor>(std::move(summed));
+    Tensor output = std::get<Tensor>(std::move(summed));
     const float divisor = static_cast<float>(axis == 0 ? input.shape[0] : input.shape[1]);
     for (auto& value : output.data) {
         value /= divisor;
@@ -552,24 +552,24 @@ std::variant<SimpleTensor, Diagnostic> apply_mean_axis(
     return output;
 }
 
-SimpleTensor apply_sqrt(const SimpleTensor& input, RuntimeTensorWorkspace* workspace) {
-    SimpleTensor output = copy_tensor(input, workspace);
+Tensor apply_sqrt(const Tensor& input, RuntimeTensorWorkspace* workspace) {
+    Tensor output = copy_tensor(input, workspace);
     for (auto& value : output.data) {
         value = std::sqrt(value);
     }
     return output;
 }
 
-SimpleTensor apply_rsqrt(const SimpleTensor& input, RuntimeTensorWorkspace* workspace) {
-    SimpleTensor output = copy_tensor(input, workspace);
+Tensor apply_rsqrt(const Tensor& input, RuntimeTensorWorkspace* workspace) {
+    Tensor output = copy_tensor(input, workspace);
     for (auto& value : output.data) {
         value = 1.0F / std::sqrt(value);
     }
     return output;
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_repeat_kv(
-    const SimpleTensor& input,
+std::variant<Tensor, Diagnostic> apply_repeat_kv(
+    const Tensor& input,
     std::int64_t repeats,
     RuntimeTensorWorkspace* workspace
 ) {
@@ -610,20 +610,20 @@ std::variant<SimpleTensor, Diagnostic> apply_repeat_kv(
             }
         }
     }
-    return SimpleTensor{std::move(output_shape), std::move(data), input.dtype};
+    return Tensor{std::move(output_shape), std::move(data), input.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_flatten_heads(const SimpleTensor& input, RuntimeTensorWorkspace* workspace) {
+std::variant<Tensor, Diagnostic> apply_flatten_heads(const Tensor& input, RuntimeTensorWorkspace* workspace) {
     (void)workspace;
     if (input.shape.size() < 3) {
-        return SimpleTensor{input.shape, TensorData::shared_view(input.data), input.dtype};
+        return Tensor{input.shape, TensorData::shared_view(input.data), input.dtype};
     }
     std::vector<std::int64_t> shape(input.shape.begin(), input.shape.end() - 2);
     shape.push_back(input.shape[input.shape.size() - 2] * input.shape[input.shape.size() - 1]);
-    return SimpleTensor{std::move(shape), TensorData::shared_view(input.data), input.dtype};
+    return Tensor{std::move(shape), TensorData::shared_view(input.data), input.dtype};
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_causal_mask(const SimpleTensor& input, RuntimeTensorWorkspace* workspace) {
+std::variant<Tensor, Diagnostic> apply_causal_mask(const Tensor& input, RuntimeTensorWorkspace* workspace) {
     if (input.shape.size() < 2) {
         return runtime_error("causal_mask expects rank >= 2");
     }
@@ -631,7 +631,7 @@ std::variant<SimpleTensor, Diagnostic> apply_causal_mask(const SimpleTensor& inp
         std::holds_alternative<Diagnostic>(checked)) {
         return std::get<Diagnostic>(checked);
     }
-    SimpleTensor output = copy_tensor(input, workspace);
+    Tensor output = copy_tensor(input, workspace);
     const auto q = static_cast<std::size_t>(input.shape[input.shape.size() - 2]);
     const auto k = static_cast<std::size_t>(input.shape[input.shape.size() - 1]);
     const std::size_t inner_stride = q * k;
@@ -647,8 +647,8 @@ std::variant<SimpleTensor, Diagnostic> apply_causal_mask(const SimpleTensor& inp
     return output;
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_rope(
-    const SimpleTensor& input,
+std::variant<Tensor, Diagnostic> apply_rope(
+    const Tensor& input,
     std::int64_t head_dim,
     double theta,
     RuntimeTensorWorkspace* workspace
@@ -671,7 +671,7 @@ std::variant<SimpleTensor, Diagnostic> apply_rope(
     const auto seq_len = static_cast<std::size_t>(seq_dim);
     const std::size_t width = static_cast<std::size_t>(head_dim);
     const std::size_t outer = input.data.size() / (seq_len * width);
-    SimpleTensor output = copy_tensor(input, workspace);
+    Tensor output = copy_tensor(input, workspace);
     std::vector<float> inv_freq(half, 0.0F);
     for (std::size_t index = 0; index < half; ++index) {
         inv_freq[index] = std::pow(static_cast<float>(theta), -static_cast<float>(index) / static_cast<float>(half));
@@ -694,8 +694,8 @@ std::variant<SimpleTensor, Diagnostic> apply_rope(
     return output;
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_rms_norm(
-    const SimpleTensor& input,
+std::variant<Tensor, Diagnostic> apply_rms_norm(
+    const Tensor& input,
     std::int64_t hidden_size,
     RuntimeTensorWorkspace* workspace
 ) {
@@ -708,7 +708,7 @@ std::variant<SimpleTensor, Diagnostic> apply_rms_norm(
     }
     const auto width = static_cast<std::size_t>(hidden_size);
     const std::size_t rows = input.data.size() / width;
-    SimpleTensor output = copy_tensor(input, workspace);
+    Tensor output = copy_tensor(input, workspace);
     for (std::size_t row = 0; row < rows; ++row) {
         const std::size_t start = row * width;
         float mean_square = 0.0F;
@@ -724,9 +724,9 @@ std::variant<SimpleTensor, Diagnostic> apply_rms_norm(
     return output;
 }
 
-std::variant<SimpleTensor, Diagnostic> apply_cross_entropy(
-    const SimpleTensor& logits,
-    const SimpleTensor& target,
+std::variant<Tensor, Diagnostic> apply_cross_entropy(
+    const Tensor& logits,
+    const Tensor& target,
     RuntimeTensorWorkspace* workspace
 ) {
     if (logits.shape != target.shape) {
@@ -747,7 +747,7 @@ std::variant<SimpleTensor, Diagnostic> apply_cross_entropy(
     if (const auto* diagnostic = std::get_if<Diagnostic>(&probabilities_result)) {
         return *diagnostic;
     }
-    SimpleTensor probabilities = std::get<SimpleTensor>(std::move(probabilities_result));
+    Tensor probabilities = std::get<Tensor>(std::move(probabilities_result));
     const auto width = static_cast<std::size_t>(logits.shape.empty() ? 1 : logits.shape.back());
     const std::size_t rows = logits.data.size() / std::max<std::size_t>(width, 1);
     TensorData losses = zeroed_data(rows, workspace);
@@ -760,5 +760,5 @@ std::variant<SimpleTensor, Diagnostic> apply_cross_entropy(
     if (workspace != nullptr) {
         workspace->release(std::move(probabilities));
     }
-    return SimpleTensor{{static_cast<std::int64_t>(rows), 1}, std::move(losses), logits.dtype};
+    return Tensor{{static_cast<std::int64_t>(rows), 1}, std::move(losses), logits.dtype};
 }

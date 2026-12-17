@@ -40,8 +40,8 @@ double train_learning_rate(const FeExecutionRun& run) {
 }
 
 void apply_sgd_update(
-    SimpleTensor& parameter,
-    const SimpleTensor& grad,
+    Tensor& parameter,
+    const Tensor& grad,
     const OptimizerConfig& config
 ) {
     const std::size_t count = parameter.data.size();
@@ -56,8 +56,8 @@ void apply_sgd_update(
 }
 
 void apply_adam_update(
-    SimpleTensor& parameter,
-    const SimpleTensor& grad,
+    Tensor& parameter,
+    const Tensor& grad,
     const OptimizerConfig& config,
     double bias_correction1,
     double bias_correction2,
@@ -153,8 +153,8 @@ std::variant<OptimizerConfig, Diagnostic> build_optimizer_config(
 }
 
 std::optional<Diagnostic> apply_optimizer_step(
-    std::map<std::string, SimpleTensor>& parameters,
-    const std::map<std::string, SimpleTensor>& gradients,
+    std::map<std::string, Tensor>& parameters,
+    const std::map<std::string, Tensor>& gradients,
     const OptimizerConfig& config,
     std::int64_t step_number,
     OptimizerState& state

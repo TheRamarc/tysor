@@ -38,9 +38,9 @@ std::variant<bool, Diagnostic> require_bool(const RuntimeValue &value) {
   return runtime_error("Graph executor expected bool value");
 }
 
-std::variant<const SimpleTensor *, Diagnostic>
+std::variant<const Tensor *, Diagnostic>
 require_tensor_ref(const RuntimeValue &value) {
-  if (const auto *item = std::get_if<SimpleTensor>(&value)) {
+  if (const auto *item = std::get_if<Tensor>(&value)) {
     return item;
   }
   return runtime_error("Graph executor expected tensor value");
@@ -66,7 +66,7 @@ require_value_ref(const RuntimeValueStore &values, std::size_t id,
   return found;
 }
 
-std::variant<const SimpleTensor *, Diagnostic>
+std::variant<const Tensor *, Diagnostic>
 require_tensor_input(const RuntimeValueStore &values, std::size_t id,
                      std::string label) {
   TYSOR_ASSIGN_OR_RETURN(const RuntimeValue *val,
@@ -119,7 +119,7 @@ to_graph_value(const RuntimeValue &value) {
   if (const auto *item = std::get_if<std::string>(&value)) {
     return *item;
   }
-  if (const auto *item = std::get_if<SimpleTensor>(&value)) {
+  if (const auto *item = std::get_if<Tensor>(&value)) {
     return *item;
   }
   if (const auto *item = std::get_if<RuntimeEnum>(&value)) {
@@ -197,7 +197,7 @@ struct RuntimeExecutionState {
   std::map<std::size_t, RuntimeValue> outputs;
 };
 
-std::variant<SimpleTensor, Diagnostic>
+std::variant<Tensor, Diagnostic>
 make_tensor_argument(const GraphValue &value,
                      const GraphExecutorOptions &options,
                      RuntimeTensorWorkspace *workspace) {
@@ -220,7 +220,7 @@ bool starts_with(const std::string &value, const std::string &prefix) {
          value.compare(0, prefix.size(), prefix) == 0;
 }
 
-std::variant<SimpleTensor, Diagnostic>
+std::variant<Tensor, Diagnostic>
 make_model_parameter_tensor(const GraphValue &value,
                             const GraphParameter &parameter,
                             RuntimeTensorWorkspace *workspace) {
@@ -281,7 +281,7 @@ void release_value_slot(RuntimeValueStore &values, std::size_t id,
   if (value == nullptr) {
     return;
   }
-  if (auto *tensor = std::get_if<SimpleTensor>(value)) {
+  if (auto *tensor = std::get_if<Tensor>(value)) {
     workspace.release(std::move(*tensor));
   }
   values.reset(id);
@@ -344,7 +344,7 @@ std::variant<RuntimeExecutionState, Diagnostic> execute_graph_internal(
           if (const auto *diagnostic = std::get_if<Diagnostic>(&tensor)) {
             return *diagnostic;
           }
-          state.values.set(value.id, std::get<SimpleTensor>(std::move(tensor)));
+          state.values.set(value.id, std::get<Tensor>(std::move(tensor)));
         }
       }
       if (value.isModelParameter) {
@@ -368,7 +368,7 @@ std::variant<RuntimeExecutionState, Diagnostic> execute_graph_internal(
           if (const auto *diagnostic = std::get_if<Diagnostic>(&tensor)) {
             return *diagnostic;
           }
-          SimpleTensor materialized = std::get<SimpleTensor>(std::move(tensor));
+          Tensor materialized = std::get<Tensor>(std::move(tensor));
           options.persistent_parameters->emplace(parameter->name, materialized);
           state.values.set(value.id, std::move(materialized));
         } else {
@@ -377,7 +377,7 @@ std::variant<RuntimeExecutionState, Diagnostic> execute_graph_internal(
           if (const auto *diagnostic = std::get_if<Diagnostic>(&tensor)) {
             return *diagnostic;
           }
-          state.values.set(value.id, std::get<SimpleTensor>(std::move(tensor)));
+          state.values.set(value.id, std::get<Tensor>(std::move(tensor)));
         }
       }
       break;
@@ -602,7 +602,7 @@ static void print_graph_value_inline(const GraphRuntimeValue &value,
     os << *item;
   } else if (const auto *e = std::get_if<GraphRuntimeEnum>(&value)) {
     os << e->type_name << '.' << e->variant_name;
-  } else if (const auto *tensor = std::get_if<SimpleTensor>(&value)) {
+  } else if (const auto *tensor = std::get_if<Tensor>(&value)) {
     os << "tensor<shape=[";
     for (std::size_t i = 0; i < tensor->shape.size(); ++i) {
       if (i > 0) {
@@ -644,7 +644,7 @@ static void print_graph_value_inline(const GraphRuntimeValue &value,
 }
 
 void print_graph_runtime_value(const GraphRuntimeValue &value) {
-  if (const auto *tensor = std::get_if<SimpleTensor>(&value)) {
+  if (const auto *tensor = std::get_if<Tensor>(&value)) {
     print_tensor(*tensor);
     return;
   }

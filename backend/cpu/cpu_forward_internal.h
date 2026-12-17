@@ -3,10 +3,11 @@
 #include "cpu_executor.h"
 #include "cpu_kernels.h"
 
+#include "closures.h"
 #include "diagnostic.h"
 #include "ops.h"
-#include "runtime_tensor.h"
 #include "runtime_utils.h"
+#include "tensor.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -41,7 +42,7 @@ struct RuntimeList {
 // layer constructors and later application as separate graph operations.
 using RuntimeValue =
     std::variant<std::monostate, std::int64_t, double, bool, std::string,
-                 SimpleTensor, LinearClosure, EmbeddingClosure,
+                 Tensor, LinearClosure, EmbeddingClosure,
                  ActivationClosure, RuntimeEnum, RuntimeStruct, RuntimeList>;
 
 struct RuntimeStructStorage {
@@ -93,7 +94,7 @@ Diagnostic runtime_error(std::string message);
 std::variant<double, Diagnostic> require_number(const RuntimeValue &value);
 std::variant<std::int64_t, Diagnostic> require_int(const RuntimeValue &value);
 std::variant<bool, Diagnostic> require_bool(const RuntimeValue &value);
-std::variant<const SimpleTensor *, Diagnostic>
+std::variant<const Tensor *, Diagnostic>
 require_tensor_ref(const RuntimeValue &value);
 
 std::variant<RuntimeValue, Diagnostic>
@@ -103,7 +104,7 @@ std::variant<const RuntimeValue *, Diagnostic>
 require_value_ref(const RuntimeValueStore &values, std::size_t id,
                   std::string label);
 
-std::variant<const SimpleTensor *, Diagnostic>
+std::variant<const Tensor *, Diagnostic>
 require_tensor_input(const RuntimeValueStore &values, std::size_t id,
                      std::string label);
 std::variant<std::int64_t, Diagnostic>

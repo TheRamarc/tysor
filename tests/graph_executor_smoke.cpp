@@ -54,11 +54,11 @@ std::variant<GraphModule, Diagnostic> plan_module(const std::string& source) {
     return std::get<GraphModule>(std::move(plan_result));
 }
 
-const SimpleTensor* single_tensor_output(const GraphExecutionResult& result) {
+const Tensor* single_tensor_output(const GraphExecutionResult& result) {
     if (result.outputs.size() != 1) {
         return nullptr;
     }
-    return std::get_if<SimpleTensor>(&result.outputs.begin()->second);
+    return std::get_if<Tensor>(&result.outputs.begin()->second);
 }
 
 bool matmul_relu_executes() {
@@ -79,7 +79,7 @@ bool matmul_relu_executes() {
         std::cerr << "executor-matmul: reference execution failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    const SimpleTensor* reference_output = single_tensor_output(std::get<GraphExecutionResult>(reference_execution));
+    const Tensor* reference_output = single_tensor_output(std::get<GraphExecutionResult>(reference_execution));
     if (reference_output == nullptr) {
         std::cerr << "executor-matmul: missing reference output\n";
         return false;
@@ -94,7 +94,7 @@ bool matmul_relu_executes() {
         return false;
     }
 
-    const SimpleTensor* output = single_tensor_output(std::get<GraphExecutionResult>(execution));
+    const Tensor* output = single_tensor_output(std::get<GraphExecutionResult>(execution));
     if (output == nullptr || output->shape != std::vector<std::int64_t>{8, 8} || output->data.size() != 64) {
         std::cerr << "executor-matmul: unexpected output shape\n";
         return false;
@@ -115,7 +115,7 @@ bool matmul_relu_executes() {
 }
 
 bool runtime_tensor_data_is_aligned() {
-    SimpleTensor tensor = make_synthetic_tensor(std::vector<std::int64_t>{2, 3}, "float32");
+    Tensor tensor = make_synthetic_tensor(std::vector<std::int64_t>{2, 3}, "float32");
     if (!tensor_data_is_aligned(tensor)) {
         std::cerr << "executor-alignment: synthetic tensor data is not aligned\n";
         return false;
@@ -125,42 +125,42 @@ bool runtime_tensor_data_is_aligned() {
         std::cerr << "executor-alignment: reshape failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    SimpleTensor reshaped_tensor = std::get<SimpleTensor>(std::move(reshaped));
+    Tensor reshaped_tensor = std::get<Tensor>(std::move(reshaped));
     if (!tensor_data_is_aligned(reshaped_tensor) || !tensor_data_shares_storage(tensor, reshaped_tensor)) {
         std::cerr << "executor-alignment: reshape should preserve aligned shared storage\n";
         return false;
     }
 
-    const float original = static_cast<const SimpleTensor&>(tensor).data[0];
+    const float original = static_cast<const Tensor&>(tensor).data[0];
     reshaped_tensor.data[0] = -99.0F;
-    if (static_cast<const SimpleTensor&>(tensor).data[0] != original ||
+    if (static_cast<const Tensor&>(tensor).data[0] != original ||
         tensor_data_shares_storage(tensor, reshaped_tensor)) {
         std::cerr << "executor-alignment: reshape view did not detach safely on mutation\n";
         return false;
     }
 
-    SimpleTensor source_mutation = make_synthetic_tensor(std::vector<std::int64_t>{2, 3}, "float32");
+    Tensor source_mutation = make_synthetic_tensor(std::vector<std::int64_t>{2, 3}, "float32");
     auto source_view_result = apply_reshape(source_mutation, std::vector<std::int64_t>{3, 2});
     if (const auto* diagnostic = std::get_if<Diagnostic>(&source_view_result)) {
         std::cerr << "executor-alignment: source reshape failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    SimpleTensor source_view = std::get<SimpleTensor>(std::move(source_view_result));
-    const float view_original = static_cast<const SimpleTensor&>(source_view).data[0];
+    Tensor source_view = std::get<Tensor>(std::move(source_view_result));
+    const float view_original = static_cast<const Tensor&>(source_view).data[0];
     source_mutation.data[0] = -123.0F;
-    if (static_cast<const SimpleTensor&>(source_view).data[0] != view_original ||
+    if (static_cast<const Tensor&>(source_view).data[0] != view_original ||
         tensor_data_shares_storage(source_mutation, source_view)) {
         std::cerr << "executor-alignment: source tensor did not detach safely from reshape view\n";
         return false;
     }
 
-    SimpleTensor heads = make_synthetic_tensor(std::vector<std::int64_t>{2, 3, 4}, "float32");
+    Tensor heads = make_synthetic_tensor(std::vector<std::int64_t>{2, 3, 4}, "float32");
     auto flattened = apply_flatten_heads(heads);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&flattened)) {
         std::cerr << "executor-alignment: flatten_heads failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    SimpleTensor flattened_tensor = std::get<SimpleTensor>(std::move(flattened));
+    Tensor flattened_tensor = std::get<Tensor>(std::move(flattened));
     if (flattened_tensor.shape != std::vector<std::int64_t>{2, 12} ||
         !tensor_data_shares_storage(heads, flattened_tensor)) {
         std::cerr << "executor-alignment: flatten_heads should be a metadata-only view\n";
@@ -188,7 +188,7 @@ bool callable_linear_and_tanh_execute() {
         return false;
     }
 
-    const SimpleTensor* output = single_tensor_output(std::get<GraphExecutionResult>(execution));
+    const Tensor* output = single_tensor_output(std::get<GraphExecutionResult>(execution));
     if (output == nullptr || output->shape != std::vector<std::int64_t>{2, 2}) {
         std::cerr << "executor-linear: unexpected output shape\n";
         return false;
@@ -219,7 +219,7 @@ bool module_local_function_calls_execute() {
         return false;
     }
 
-    const SimpleTensor* output = single_tensor_output(std::get<GraphExecutionResult>(execution));
+    const Tensor* output = single_tensor_output(std::get<GraphExecutionResult>(execution));
     if (output == nullptr || output->shape != std::vector<std::int64_t>{1, 4}) {
         std::cerr << "executor-helper: unexpected output shape\n";
         return false;
@@ -543,7 +543,7 @@ bool structs_execute_with_copy_semantics() {
         const auto& st = std::get<GraphRuntimeStruct>(outputs.begin()->second);
         if (st.type_name != "State" ||
             std::get<std::int64_t>(st.storage->fields.at("step")) != 1 ||
-            std::abs(std::get<SimpleTensor>(st.storage->fields.at("w")).data[0] - 2.0f) > 1e-6f) {
+            std::abs(std::get<Tensor>(st.storage->fields.at("w")).data[0] - 2.0f) > 1e-6f) {
             std::cerr << "executor-struct-tensor: unexpected struct fields\n";
             return false;
         }
@@ -799,7 +799,7 @@ bool tensor_safety_bounds_and_overflow_checks() {
         return false;
     }
 
-    SimpleTensor x{{1, 2}, {1.0F, 2.0F}, "float32"};
+    Tensor x{{1, 2}, {1.0F, 2.0F}, "float32"};
     if (!std::holds_alternative<Diagnostic>(apply_rms_norm(x, 0)) ||
         !std::holds_alternative<Diagnostic>(apply_rms_norm(x, -2))) {
         std::cerr << "safety: rms_norm should reject non-positive hidden_size\n";
@@ -812,23 +812,23 @@ bool tensor_safety_bounds_and_overflow_checks() {
         return false;
     }
 
-    SimpleTensor truncated_target{{1, 2}, {1.0F}, "float32"};
+    Tensor truncated_target{{1, 2}, {1.0F}, "float32"};
     if (!std::holds_alternative<Diagnostic>(apply_cross_entropy(x, truncated_target))) {
         std::cerr << "safety: cross_entropy should reject mismatched target data length\n";
         return false;
     }
 
-    SimpleTensor weight{{2, 2}, {0.1F, 0.2F, 0.3F, 0.4F}, "float32"};
-    SimpleTensor nan_idx{{1}, {std::numeric_limits<float>::quiet_NaN()}, "float32"};
-    SimpleTensor oob_idx{{1}, {2.0F}, "float32"};
+    Tensor weight{{2, 2}, {0.1F, 0.2F, 0.3F, 0.4F}, "float32"};
+    Tensor nan_idx{{1}, {std::numeric_limits<float>::quiet_NaN()}, "float32"};
+    Tensor oob_idx{{1}, {2.0F}, "float32"};
     if (!std::holds_alternative<Diagnostic>(apply_embedding_with_parameters(nan_idx, weight, 2, 2)) ||
         !std::holds_alternative<Diagnostic>(apply_embedding_with_parameters(oob_idx, weight, 2, 2))) {
         std::cerr << "safety: embedding should reject NaN and out-of-range indices\n";
         return false;
     }
 
-    SimpleTensor bad_lhs{{-2, 2}, {1.0F, 2.0F}, "float32"};
-    SimpleTensor rhs{{2, 1}, {1.0F, 2.0F}, "float32"};
+    Tensor bad_lhs{{-2, 2}, {1.0F, 2.0F}, "float32"};
+    Tensor rhs{{2, 1}, {1.0F, 2.0F}, "float32"};
     if (!std::holds_alternative<Diagnostic>(matmul(bad_lhs, rhs))) {
         std::cerr << "safety: matmul should reject invalid tensor shape/data\n";
         return false;

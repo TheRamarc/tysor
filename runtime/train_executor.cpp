@@ -63,7 +63,7 @@ std::variant<std::size_t, Diagnostic> resolve_objective_id(const FeExecutionRun&
     return plan.outputs.front();
 }
 
-float tensor_sum(const SimpleTensor& tensor) {
+float tensor_sum(const Tensor& tensor) {
     return std::accumulate(tensor.data.begin(), tensor.data.end(), 0.0F);
 }
 
@@ -95,7 +95,7 @@ std::optional<Diagnostic> run_train_graph_module(
         return train_error("Train iterations must be positive");
     }
 
-    std::map<std::string, SimpleTensor> parameters;
+    std::map<std::string, Tensor> parameters;
     OptimizerState optimizer_state;
 
     GraphExecutorOptions step_options = options;
@@ -107,7 +107,7 @@ std::optional<Diagnostic> run_train_graph_module(
     for (std::int64_t step = 0; step < iterations; ++step) {
         TYSOR_ASSIGN_OR_RETURN(GraphExecutionResult result, execute_graph(*graph, step_options));
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor* objective,
+            const Tensor* objective,
             require_tensor(result, objective_id, "objective runtime value", DiagnosticCode::RuntimeTrainError)
         );
         TYSOR_ASSIGN_OR_RETURN(

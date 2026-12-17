@@ -2,7 +2,7 @@
 
 #include "diagnostic.h"
 #include "frontend_ir.h"
-#include "runtime_tensor.h"
+#include "tensor.h"
 
 #include <cstdint>
 #include <map>
@@ -64,8 +64,8 @@ std::variant<OptimizerConfig, Diagnostic> build_optimizer_config(
  * @brief Applies a single optimizer parameter update step in-place.
  */
 std::optional<Diagnostic> apply_optimizer_step(
-    std::map<std::string, SimpleTensor>& parameters,
-    const std::map<std::string, SimpleTensor>& gradients,
+    std::map<std::string, Tensor>& parameters,
+    const std::map<std::string, Tensor>& gradients,
     const OptimizerConfig& config,
     std::int64_t step_number,
     OptimizerState& state

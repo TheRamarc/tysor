@@ -2,7 +2,7 @@
 
 #include "graph_ir.h"
 #include "frontend_ir.h"
-#include "runtime_tensor.h"
+#include "tensor.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -21,7 +21,7 @@ struct GraphExecutorOptions {
     RuntimeTensorWorkspace* tensor_workspace = nullptr;
     // Optional persistent parameter store (keyed by parameter name) reused across
     // repeated training steps so parameter updates persist between runs.
-    std::map<std::string, SimpleTensor>* persistent_parameters = nullptr;
+    std::map<std::string, Tensor>* persistent_parameters = nullptr;
 };
 
 struct GraphRuntimeStructStorage;
@@ -42,7 +42,7 @@ struct GraphRuntimeList {
     std::shared_ptr<GraphRuntimeListStorage> storage;
 };
 
-using GraphRuntimeValue = std::variant<std::monostate, std::int64_t, double, bool, std::string, SimpleTensor, GraphRuntimeEnum, GraphRuntimeStruct, GraphRuntimeList>;
+using GraphRuntimeValue = std::variant<std::monostate, std::int64_t, double, bool, std::string, Tensor, GraphRuntimeEnum, GraphRuntimeStruct, GraphRuntimeList>;
 
 struct GraphRuntimeStructStorage {
     std::vector<std::string> field_order;
@@ -67,8 +67,8 @@ GraphExecutionResultVariant execute_frontend_module(const LoweredModule& module,
 void print_graph_runtime_value(const GraphRuntimeValue& value);
 
 struct BackwardResult {
-    std::map<std::size_t, SimpleTensor> value_grads;
-    std::map<std::string, SimpleTensor> param_grads;
+    std::map<std::size_t, Tensor> value_grads;
+    std::map<std::string, Tensor> param_grads;
 };
 
 // Reverse-mode autodiff over a completed forward execution on the CPU backend.
@@ -76,7 +76,7 @@ std::variant<BackwardResult, Diagnostic> compute_parameter_gradients(
     const Graph& graph,
     const GraphExecutionResult& execution,
     std::size_t objective_id,
-    const std::map<std::string, SimpleTensor>* parameters = nullptr
+    const std::map<std::string, Tensor>* parameters = nullptr
 );
 
 // Runs forward + backward pass for a named entry and prints parameter gradients.

@@ -156,8 +156,8 @@ int main() {
     }
 
     {
-        std::map<std::string, SimpleTensor> params{{"w", SimpleTensor{{1}, {2.0F}}}};
-        std::map<std::string, SimpleTensor> grads{{"w", SimpleTensor{{1}, {1.0F}}}};
+        std::map<std::string, Tensor> params{{"w", Tensor{{1}, {2.0F}}}};
+        std::map<std::string, Tensor> grads{{"w", Tensor{{1}, {1.0F}}}};
         OptimizerState state;
         OptimizerConfig sgd{OptimizerKind::Sgd, 0.1, 0.9, 0.999, 1e-8, 0.0};
         if (auto diag = apply_optimizer_step(params, grads, sgd, 1, state)) {

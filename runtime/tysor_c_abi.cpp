@@ -1,9 +1,10 @@
 #include "tysor_c_abi.h"
 
+#include "closures.h"
 #include "cpu_executor.h"
 #include "cpu_forward_internal.h"
 #include "cpu_kernels.h"
-#include "runtime_tensor.h"
+#include "tensor.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -28,7 +29,7 @@ struct RtState {
   RuntimeTensorWorkspace workspace;
   std::vector<std::string*> strings;
   std::vector<RtList*> lists;
-  std::vector<SimpleTensor*> tensors;
+  std::vector<Tensor*> tensors;
   std::vector<RtCallable*> callables;
 
   void clear() {
@@ -68,8 +69,8 @@ void* track_list(std::shared_ptr<std::vector<std::int64_t>> storage) {
   return ptr;
 }
 
-void* track_tensor(SimpleTensor tensor) {
-  auto* ptr = new SimpleTensor(std::move(tensor));
+void* track_tensor(Tensor tensor) {
+  auto* ptr = new Tensor(std::move(tensor));
   rt_state().tensors.push_back(ptr);
   return ptr;
 }
@@ -88,11 +89,11 @@ const std::string& as_str(const void* h, const char* label) {
   return *static_cast<const std::string*>(h);
 }
 
-const SimpleTensor& as_tensor(const void* h, const char* label) {
+const Tensor& as_tensor(const void* h, const char* label) {
   if (h == nullptr) {
     tysor_rt_fail(label);
   }
-  return *static_cast<const SimpleTensor*>(h);
+  return *static_cast<const Tensor*>(h);
 }
 
 template <typename T>
@@ -334,7 +335,7 @@ void* tysor_rt_tensor_from_data(std::int64_t rank, const std::int64_t* dims,
   if (count > 0 && data != nullptr) {
     storage.assign(data, data + static_cast<std::size_t>(count));
   }
-  return track_tensor(SimpleTensor{
+  return track_tensor(Tensor{
       std::move(shape), std::move(td), dtype != nullptr ? dtype : "float32"});
 }
 
@@ -566,7 +567,7 @@ void* tysor_rt_apply(const void* callee_handle, const void* tensor_handle,
     }
     const std::string dtype =
         (out_dtype != nullptr && out_dtype[0] != '\0') ? out_dtype : emb->dtype;
-    SimpleTensor weight = make_embedding_weight(
+    Tensor weight = make_embedding_weight(
         emb->num_embeddings, emb->embedding_dim, dtype, &rt_state().workspace);
     auto res = apply_embedding_with_parameters(
         tensor, weight, emb->num_embeddings, emb->embedding_dim,

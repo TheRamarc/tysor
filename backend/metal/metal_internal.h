@@ -1,7 +1,9 @@
 #pragma once
 
+#include "closures.h"
 #include "metal_executor.h"
 #include "runtime_utils.h"
+#include "tensor.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -104,12 +106,12 @@ using MetalBufferPtr = std::unique_ptr<void, MetalBufferDeleter>;
 
 // Represents an allocated memory buffer on the Metal GPU device.
 struct DeviceTensor {
-  SimpleTensor tensor;
+  Tensor tensor;
   MetalBufferPtr buffer;
 };
 
 using MetalHostValue =
-    std::variant<std::int64_t, double, bool, SimpleTensor, LinearClosure,
+    std::variant<std::int64_t, double, bool, Tensor, LinearClosure,
                  EmbeddingClosure, ActivationClosure>;
 
 struct HostValue {
@@ -120,7 +122,7 @@ struct HostValue {
 using MetalValue = std::variant<HostValue, DeviceTensor>;
 
 std::variant<DeviceTensor, Diagnostic> upload_tensor(void *context,
-                                                     SimpleTensor tensor);
+                                                     Tensor tensor);
 
 std::variant<DeviceTensor, Diagnostic>
 allocate_device_tensor(void *context, std::vector<std::int64_t> shape,

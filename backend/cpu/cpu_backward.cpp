@@ -11,33 +11,33 @@ Diagnostic backward_error(std::string message) {
                            std::move(message));
 }
 
-SimpleTensor negate(const SimpleTensor &tensor) {
-  SimpleTensor output = tensor;
+Tensor negate(const Tensor &tensor) {
+  Tensor output = tensor;
   for (auto &value : output.data) {
     value = -value;
   }
   return output;
 }
 
-std::variant<SimpleTensor, Diagnostic> multiply(const SimpleTensor &lhs,
-                                                const SimpleTensor &rhs) {
+std::variant<Tensor, Diagnostic> multiply(const Tensor &lhs,
+                                                const Tensor &rhs) {
   return elementwise_binary(FeBinaryOp::Mul, lhs, rhs);
 }
 
-std::variant<SimpleTensor, Diagnostic> divide(const SimpleTensor &lhs,
-                                              const SimpleTensor &rhs) {
+std::variant<Tensor, Diagnostic> divide(const Tensor &lhs,
+                                              const Tensor &rhs) {
   return elementwise_binary(FeBinaryOp::Div, lhs, rhs);
 }
 
-std::variant<SimpleTensor, Diagnostic>
-reduce_trailing_vector_gradient(const SimpleTensor &grad) {
+std::variant<Tensor, Diagnostic>
+reduce_trailing_vector_gradient(const Tensor &grad) {
   if (grad.shape.size() != 2) {
     return backward_error(
         "trailing-vector broadcast backward requires rank-2 gradients");
   }
   const auto rows = static_cast<std::size_t>(grad.shape[0]);
   const auto cols = static_cast<std::size_t>(grad.shape[1]);
-  SimpleTensor reduced{{static_cast<std::int64_t>(cols)},
+  Tensor reduced{{static_cast<std::int64_t>(cols)},
                        std::vector<float>(cols, 0.0F),
                        grad.dtype};
   for (std::size_t row = 0; row < rows; ++row) {
@@ -50,8 +50,8 @@ reduce_trailing_vector_gradient(const SimpleTensor &grad) {
 
 namespace {
 
-std::optional<Diagnostic> add_in_place(SimpleTensor &dst,
-                                       const SimpleTensor &src) {
+std::optional<Diagnostic> add_in_place(Tensor &dst,
+                                       const Tensor &src) {
   if (dst.shape != src.shape || dst.data.size() != src.data.size()) {
     return backward_error("gradient tensor shape mismatch");
   }
@@ -64,8 +64,8 @@ std::optional<Diagnostic> add_in_place(SimpleTensor &dst,
 } // namespace
 
 std::optional<Diagnostic>
-accumulate(std::map<std::size_t, SimpleTensor> &gradients, std::size_t valueId,
-           const SimpleTensor &gradient) {
+accumulate(std::map<std::size_t, Tensor> &gradients, std::size_t valueId,
+           const Tensor &gradient) {
   auto found = gradients.find(valueId);
   if (found == gradients.end()) {
     gradients.emplace(valueId, gradient);
@@ -81,8 +81,8 @@ namespace {
 using namespace cpu_backward_detail;
 
 std::optional<Diagnostic>
-accumulate_parameter(std::map<std::string, SimpleTensor> &param_grads,
-                     const std::string &name, const SimpleTensor &grad) {
+accumulate_parameter(std::map<std::string, Tensor> &param_grads,
+                     const std::string &name, const Tensor &grad) {
   auto existing = param_grads.find(name);
   if (existing == param_grads.end()) {
     param_grads.emplace(name, grad);
@@ -99,7 +99,7 @@ accumulate_parameter(std::map<std::string, SimpleTensor> &param_grads,
   return std::nullopt;
 }
 
-SimpleTensor make_backward_linear_weight(std::int64_t in_features,
+Tensor make_backward_linear_weight(std::int64_t in_features,
                                          std::int64_t out_features,
                                          const std::string &dtype) {
   const std::size_t element_count =
@@ -109,7 +109,7 @@ SimpleTensor make_backward_linear_weight(std::int64_t in_features,
   for (std::size_t index = 0; index < element_count; ++index) {
     data.push_back((static_cast<float>(index % 11) - 5.0F) / 16.0F);
   }
-  return SimpleTensor{{in_features, out_features}, std::move(data), dtype};
+  return Tensor{{in_features, out_features}, std::move(data), dtype};
 }
 
 const GraphNode *find_producer(const Graph &plan, std::size_t output_id) {
@@ -145,11 +145,11 @@ std::variant<BackwardResult, Diagnostic>
 compute_gradients_internal(
     const Graph &plan, const GraphExecutionResult &execution,
     std::size_t objective_id,
-    const std::map<std::string, SimpleTensor> *parameters) {
+    const std::map<std::string, Tensor> *parameters) {
   BackwardResult result;
-  std::map<std::size_t, SimpleTensor> &gradients = result.value_grads;
+  std::map<std::size_t, Tensor> &gradients = result.value_grads;
   TYSOR_ASSIGN_OR_RETURN(
-      const SimpleTensor *objective,
+      const Tensor *objective,
       require_tensor(execution, objective_id, "objective runtime value"));
   gradients[objective_id] = ones_like(*objective);
 
@@ -167,7 +167,7 @@ compute_gradients_internal(
     if (gradient == gradients.end()) {
       continue;
     }
-    const SimpleTensor grad = gradient->second;
+    const Tensor grad = gradient->second;
 
     if (op.kind == GraphNodeKind::Constant ||
         op.kind == GraphNodeKind::LibraryCtor) {
@@ -188,9 +188,9 @@ compute_gradients_internal(
         return backward_error("Backward does not support apply constructor '" +
                               callee->op + "' yet");
       }
-      TYSOR_ASSIGN_OR_RETURN(const SimpleTensor *input,
+      TYSOR_ASSIGN_OR_RETURN(const Tensor *input,
                              require_tensor(execution, op.inputs[1], "apply input"));
-      std::optional<SimpleTensor> input_grad;
+      std::optional<Tensor> input_grad;
       switch (*callee_id) {
       case OpId::Linear: {
         TYSOR_ASSIGN_OR_RETURN(
@@ -201,24 +201,24 @@ compute_gradients_internal(
             linear.in_features.value_or(input->shape[1]);
         const std::string weight_name =
             parameter_name_or_fallback(plan, op.inputs[0], "linear", "weight");
-        const SimpleTensor weight =
+        const Tensor weight =
             (parameters != nullptr && parameters->count(weight_name) > 0)
                 ? parameters->at(weight_name)
                 : make_backward_linear_weight(in_features, linear.out_features,
                                               linear.dtype);
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor weight_t, transpose_2d(weight));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor dx, matmul(grad, weight_t));
+        TYSOR_ASSIGN_OR_RETURN(Tensor weight_t, transpose_2d(weight));
+        TYSOR_ASSIGN_OR_RETURN(Tensor dx, matmul(grad, weight_t));
         input_grad = std::move(dx);
         if (parameters != nullptr) {
-          TYSOR_ASSIGN_OR_RETURN(SimpleTensor input_t, transpose_2d(*input));
-          TYSOR_ASSIGN_OR_RETURN(SimpleTensor weight_grad,
+          TYSOR_ASSIGN_OR_RETURN(Tensor input_t, transpose_2d(*input));
+          TYSOR_ASSIGN_OR_RETURN(Tensor weight_grad,
                                  matmul(input_t, grad));
           TYSOR_RETURN_IF_ERROR(accumulate_parameter(
               result.param_grads, weight_name, weight_grad));
           if (linear.with_bias) {
             const std::string bias_name = parameter_name_or_fallback(
                 plan, op.inputs[0], "linear", "bias");
-            TYSOR_ASSIGN_OR_RETURN(SimpleTensor bias_grad,
+            TYSOR_ASSIGN_OR_RETURN(Tensor bias_grad,
                                    reduce_trailing_vector_gradient(grad));
             TYSOR_RETURN_IF_ERROR(accumulate_parameter(
                 result.param_grads, bias_name, bias_grad));
@@ -236,7 +236,7 @@ compute_gradients_internal(
         const std::string weight_name = parameter_name_or_fallback(
             plan, op.inputs[0], "embedding", "weight");
         TYSOR_ASSIGN_OR_RETURN(
-            SimpleTensor weight_grad,
+            Tensor weight_grad,
             backward_embedding_weight(grad, *input, num_embeddings,
                                       embedding_dim));
         TYSOR_RETURN_IF_ERROR(accumulate_parameter(
@@ -244,30 +244,30 @@ compute_gradients_internal(
         break;
       }
       case OpId::Silu: {
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor dx, backward_silu(*input, grad));
+        TYSOR_ASSIGN_OR_RETURN(Tensor dx, backward_silu(*input, grad));
         input_grad = std::move(dx);
         break;
       }
       case OpId::Gelu: {
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor dx, backward_gelu(*input, grad));
+        TYSOR_ASSIGN_OR_RETURN(Tensor dx, backward_gelu(*input, grad));
         input_grad = std::move(dx);
         break;
       }
       case OpId::Tanh: {
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor dx, backward_tanh(*input, grad));
+        TYSOR_ASSIGN_OR_RETURN(Tensor dx, backward_tanh(*input, grad));
         input_grad = std::move(dx);
         break;
       }
       case OpId::Sigmoid: {
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor dx, backward_sigmoid(*input, grad));
+        TYSOR_ASSIGN_OR_RETURN(Tensor dx, backward_sigmoid(*input, grad));
         input_grad = std::move(dx);
         break;
       }
       case OpId::Softmax: {
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor *output,
+            const Tensor *output,
             require_tensor(execution, op.output, "softmax output"));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor dx, backward_softmax(*output, grad));
+        TYSOR_ASSIGN_OR_RETURN(Tensor dx, backward_softmax(*output, grad));
         input_grad = std::move(dx);
         break;
       }
@@ -276,7 +276,7 @@ compute_gradients_internal(
             double probability,
             require_scalar(execution, callee->inputs[0], "dropout probability"));
         TYSOR_ASSIGN_OR_RETURN(
-            SimpleTensor dx,
+            Tensor dx,
             tensor_scalar_binary(FeBinaryOp::Mul, grad, 1.0 - probability));
         input_grad = std::move(dx);
         break;
@@ -303,39 +303,39 @@ compute_gradients_internal(
       case OpId::Matmul:
       case OpId::MatmulRelu: {
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor *lhs,
+            const Tensor *lhs,
             require_tensor(execution, op.inputs[0], "matmul lhs"));
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor *rhs,
+            const Tensor *rhs,
             require_tensor(execution, op.inputs[1], "matmul rhs"));
-        SimpleTensor upstream = grad;
+        Tensor upstream = grad;
         if (*op_id == OpId::MatmulRelu) {
           TYSOR_ASSIGN_OR_RETURN(
-              const SimpleTensor *output,
+              const Tensor *output,
               require_tensor(execution, op.output, "matmul_relu output"));
-          SimpleTensor mask = zeros_like(*output);
+          Tensor mask = zeros_like(*output);
           for (std::size_t index = 0; index < mask.data.size(); ++index) {
             mask.data[index] = output->data[index] > 0.0F ? 1.0F : 0.0F;
           }
           TYSOR_ASSIGN_OR_RETURN(upstream, multiply(grad, mask));
         }
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_t, transpose_2d(*rhs));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor lhs_t, transpose_2d(*lhs));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor lhs_grad, matmul(upstream, rhs_t));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor rhs_grad, matmul(lhs_t, upstream));
+        TYSOR_ASSIGN_OR_RETURN(Tensor rhs_t, transpose_2d(*rhs));
+        TYSOR_ASSIGN_OR_RETURN(Tensor lhs_t, transpose_2d(*lhs));
+        TYSOR_ASSIGN_OR_RETURN(Tensor lhs_grad, matmul(upstream, rhs_t));
+        TYSOR_ASSIGN_OR_RETURN(Tensor rhs_grad, matmul(lhs_t, upstream));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], lhs_grad));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[1], rhs_grad));
         continue;
       }
       case OpId::Relu: {
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor *output,
+            const Tensor *output,
             require_tensor(execution, op.output, "relu output"));
-        SimpleTensor mask = zeros_like(*output);
+        Tensor mask = zeros_like(*output);
         for (std::size_t index = 0; index < mask.data.size(); ++index) {
           mask.data[index] = output->data[index] > 0.0F ? 1.0F : 0.0F;
         }
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor input_grad, multiply(grad, mask));
+        TYSOR_ASSIGN_OR_RETURN(Tensor input_grad, multiply(grad, mask));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], input_grad));
         continue;
       }
@@ -343,7 +343,7 @@ compute_gradients_internal(
         TYSOR_ASSIGN_OR_RETURN(double scalar,
                                require_scalar(execution, op.inputs[1], "scale"));
         TYSOR_ASSIGN_OR_RETURN(
-            SimpleTensor input_grad,
+            Tensor input_grad,
             tensor_scalar_binary(FeBinaryOp::Mul, grad, scalar));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], input_grad));
         continue;
@@ -363,13 +363,13 @@ compute_gradients_internal(
       case OpId::RmsNorm:
       case OpId::RmsNormCall: {
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor *input,
+            const Tensor *input,
             require_tensor(execution, op.inputs[0], "rms_norm input"));
         TYSOR_ASSIGN_OR_RETURN(
             std::int64_t hidden_size,
             require_int(execution, op.inputs[1], "rms_norm hidden size"));
         TYSOR_ASSIGN_OR_RETURN(
-            SimpleTensor input_grad,
+            Tensor input_grad,
             backward_rms_norm_input(grad, *input, hidden_size));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], input_grad));
         continue;
@@ -377,9 +377,9 @@ compute_gradients_internal(
       case OpId::Sqrt:
       case OpId::Rsqrt: {
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor *input,
+            const Tensor *input,
             require_tensor(execution, op.inputs[0], op.op + " input"));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor input_grad,
+        TYSOR_ASSIGN_OR_RETURN(Tensor input_grad,
                                *op_id == OpId::Sqrt
                                    ? backward_sqrt_input(grad, *input)
                                    : backward_rsqrt_input(grad, *input));
@@ -388,15 +388,15 @@ compute_gradients_internal(
       }
       case OpId::CrossEntropy: {
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor *logits,
+            const Tensor *logits,
             require_tensor(execution, op.inputs[0], "cross_entropy logits"));
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor *target,
+            const Tensor *target,
             require_tensor(execution, op.inputs[1], "cross_entropy target"));
         TYSOR_ASSIGN_OR_RETURN(
-            SimpleTensor logits_grad,
+            Tensor logits_grad,
             backward_cross_entropy_logits(grad, *logits, *target));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor target_grad,
+        TYSOR_ASSIGN_OR_RETURN(Tensor target_grad,
                                backward_cross_entropy_target(*target));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], logits_grad));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[1], target_grad));
@@ -405,9 +405,9 @@ compute_gradients_internal(
       case OpId::Sum:
       case OpId::Mean: {
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor *input,
+            const Tensor *input,
             require_tensor(execution, op.inputs[0], op.op + " input"));
-        std::variant<SimpleTensor, Diagnostic> input_grad;
+        std::variant<Tensor, Diagnostic> input_grad;
         if (op.inputs.size() > 1) {
           TYSOR_ASSIGN_OR_RETURN(
               std::int64_t axis,
@@ -419,41 +419,41 @@ compute_gradients_internal(
           input_grad = *op_id == OpId::Sum ? backward_sum_input(grad, *input)
                                            : backward_mean_input(grad, *input);
         }
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor resolved_grad,
+        TYSOR_ASSIGN_OR_RETURN(Tensor resolved_grad,
                                std::move(input_grad));
         TYSOR_RETURN_IF_ERROR(
             accumulate(gradients, op.inputs[0], resolved_grad));
         continue;
       }
       case OpId::Transpose: {
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor input_grad, transpose_2d(grad));
+        TYSOR_ASSIGN_OR_RETURN(Tensor input_grad, transpose_2d(grad));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], input_grad));
         continue;
       }
       case OpId::Reshape:
       case OpId::FlattenHeads: {
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor *input,
+            const Tensor *input,
             require_tensor(execution, op.inputs[0], op.op + " input"));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor input_grad,
+        TYSOR_ASSIGN_OR_RETURN(Tensor input_grad,
                                backward_reshape_input(grad, *input));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], input_grad));
         continue;
       }
       case OpId::RepeatKv: {
         TYSOR_ASSIGN_OR_RETURN(
-            const SimpleTensor *input,
+            const Tensor *input,
             require_tensor(execution, op.inputs[0], "repeat_kv input"));
         TYSOR_ASSIGN_OR_RETURN(std::int64_t repeats,
                                require_int(execution, op.inputs[1], "repeats"));
         TYSOR_ASSIGN_OR_RETURN(
-            SimpleTensor input_grad,
+            Tensor input_grad,
             backward_repeat_kv_input(grad, *input, repeats));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], input_grad));
         continue;
       }
       case OpId::CausalMask: {
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor input_grad,
+        TYSOR_ASSIGN_OR_RETURN(Tensor input_grad,
                                backward_causal_mask_input(grad));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], input_grad));
         continue;
@@ -465,7 +465,7 @@ compute_gradients_internal(
         TYSOR_ASSIGN_OR_RETURN(
             double theta,
             require_scalar(execution, op.inputs[2], "rope theta"));
-        TYSOR_ASSIGN_OR_RETURN(SimpleTensor input_grad,
+        TYSOR_ASSIGN_OR_RETURN(Tensor input_grad,
                                backward_rope_input(grad, head_dim, theta));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], input_grad));
         continue;
@@ -492,7 +492,7 @@ compute_gradients_internal(
   return result;
 }
 
-void print_named_tensor(const std::string &name, const SimpleTensor &tensor) {
+void print_named_tensor(const std::string &name, const Tensor &tensor) {
   std::cout << name << ":\n" << format_tensor(tensor) << '\n';
 }
 
@@ -502,7 +502,7 @@ std::variant<BackwardResult, Diagnostic>
 compute_parameter_gradients(const Graph &plan,
                             const GraphExecutionResult &execution,
                             std::size_t objective_id,
-                            const std::map<std::string, SimpleTensor> *parameters) {
+                            const std::map<std::string, Tensor> *parameters) {
   return compute_gradients_internal(plan, execution, objective_id, parameters);
 }
 
@@ -551,7 +551,7 @@ run_backward_graph_module(const LoweredModule &lowered, const GraphModule &modul
     }
     print_named_tensor(
         value.name + "_grad",
-        zeros_like(**std::get_if<const SimpleTensor *>(&tensor)));
+        zeros_like(**std::get_if<const Tensor *>(&tensor)));
   }
   std::cout << "-----------------------\n";
   return std::nullopt;

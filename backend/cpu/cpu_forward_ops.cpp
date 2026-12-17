@@ -14,13 +14,13 @@ std::variant<RuntimeValue, Diagnostic>
 unary_tensor_result(const GraphNode &op, const RuntimeValueStore &values,
                     const std::string &label, RuntimeTensorWorkspace &workspace,
                     Function function) {
-  TYSOR_ASSIGN_OR_RETURN(const SimpleTensor *input,
+  TYSOR_ASSIGN_OR_RETURN(const Tensor *input,
                          require_tensor_input(values, op.inputs[0], label));
   auto result = function(*input, &workspace);
-  if constexpr (std::is_same_v<decltype(result), SimpleTensor>) {
+  if constexpr (std::is_same_v<decltype(result), Tensor>) {
     return RuntimeValue{std::move(result)};
   } else {
-    TYSOR_ASSIGN_OR_RETURN(SimpleTensor tensor, std::move(result));
+    TYSOR_ASSIGN_OR_RETURN(Tensor tensor, std::move(result));
     return RuntimeValue{std::move(tensor)};
   }
 }
@@ -38,7 +38,7 @@ void print_runtime_value_inline(const RuntimeValue &val) {
     std::cout << e->type_name << '.' << e->variant_name;
   } else if (std::holds_alternative<std::monostate>(val)) {
     std::cout << "None";
-  } else if (const auto *tensor = std::get_if<SimpleTensor>(&val)) {
+  } else if (const auto *tensor = std::get_if<Tensor>(&val)) {
     std::cout << "tensor<shape=[";
     for (std::size_t i = 0; i < tensor->shape.size(); ++i) {
       if (i > 0) {
@@ -92,29 +92,29 @@ execute_primitive(const GraphNode &op, const RuntimeValueStore &values,
   switch (*opId) {
   case OpId::Matmul:
   case OpId::MatmulRelu: {
-    TYSOR_ASSIGN_OR_RETURN(const SimpleTensor *lhs,
+    TYSOR_ASSIGN_OR_RETURN(const Tensor *lhs,
                            require_tensor_input(values, op.inputs[0], "lhs"));
-    TYSOR_ASSIGN_OR_RETURN(const SimpleTensor *rhs,
+    TYSOR_ASSIGN_OR_RETURN(const Tensor *rhs,
                            require_tensor_input(values, op.inputs[1], "rhs"));
     TYSOR_ASSIGN_OR_RETURN(
-        SimpleTensor out,
+        Tensor out,
         *opId == OpId::Matmul ? matmul(*lhs, *rhs, &workspace)
                               : matmul_relu(*lhs, *rhs, &workspace));
     return RuntimeValue{std::move(out)};
   }
   case OpId::Relu: {
-    TYSOR_ASSIGN_OR_RETURN(const SimpleTensor *input,
+    TYSOR_ASSIGN_OR_RETURN(const Tensor *input,
                            require_tensor_input(values, op.inputs[0], "input"));
     return RuntimeValue{apply_relu(*input, &workspace)};
   }
   case OpId::Scale: {
     TYSOR_ASSIGN_OR_RETURN(
-        const SimpleTensor *tensor,
+        const Tensor *tensor,
         require_tensor_input(values, op.inputs[0], "tensor"));
     TYSOR_ASSIGN_OR_RETURN(double scalar,
                            require_number_input(values, op.inputs[1], "scale"));
     TYSOR_ASSIGN_OR_RETURN(
-        SimpleTensor out,
+        Tensor out,
         tensor_scalar_binary(FeBinaryOp::Mul, *tensor, scalar, &workspace));
     return RuntimeValue{std::move(out)};
   }
@@ -126,7 +126,7 @@ execute_primitive(const GraphNode &op, const RuntimeValueStore &values,
       if (index > 0) {
         std::cout << ' ';
       }
-      if (const auto *tensor = std::get_if<SimpleTensor>(val)) {
+      if (const auto *tensor = std::get_if<Tensor>(val)) {
         print_tensor(*tensor);
       } else {
         print_runtime_value_inline(*val);
@@ -150,24 +150,24 @@ execute_binary(const GraphNode &op, const RuntimeValueStore &values,
   const RuntimeValue &lhs = *lhs_ptr;
   const RuntimeValue &rhs = *rhs_ptr;
 
-  if (const auto *lhs_tensor = std::get_if<SimpleTensor>(&lhs)) {
-    if (const auto *rhs_tensor = std::get_if<SimpleTensor>(&rhs)) {
+  if (const auto *lhs_tensor = std::get_if<Tensor>(&lhs)) {
+    if (const auto *rhs_tensor = std::get_if<Tensor>(&rhs)) {
       TYSOR_ASSIGN_OR_RETURN(
-          SimpleTensor out,
+          Tensor out,
           elementwise_binary(op.binaryOp, *lhs_tensor, *rhs_tensor, &workspace));
       return RuntimeValue{std::move(out)};
     }
     TYSOR_ASSIGN_OR_RETURN(double scalar, require_number(rhs));
     TYSOR_ASSIGN_OR_RETURN(
-        SimpleTensor out,
+        Tensor out,
         tensor_scalar_binary(op.binaryOp, *lhs_tensor, scalar, &workspace));
     return RuntimeValue{std::move(out)};
   }
 
-  if (const auto *rhs_tensor = std::get_if<SimpleTensor>(&rhs)) {
+  if (const auto *rhs_tensor = std::get_if<Tensor>(&rhs)) {
     TYSOR_ASSIGN_OR_RETURN(double scalar, require_number(lhs));
     TYSOR_ASSIGN_OR_RETURN(
-        SimpleTensor out,
+        Tensor out,
         scalar_tensor_binary(op.binaryOp, scalar, *rhs_tensor, &workspace));
     return RuntimeValue{std::move(out)};
   }
@@ -249,7 +249,7 @@ execute_library_call(const GraphNode &op, const GraphValue &output,
   switch (*opId) {
   case OpId::Tensor: {
     TYSOR_ASSIGN_OR_RETURN(
-        SimpleTensor out,
+        Tensor out,
         build_tensor_from_plan_constant(op, output, &workspace,
                                         DiagnosticCode::RuntimeError));
     return RuntimeValue{std::move(out)};
@@ -282,23 +282,23 @@ execute_library_call(const GraphNode &op, const GraphValue &output,
   case OpId::RmsNormCall:
   case OpId::RmsNorm: {
     TYSOR_ASSIGN_OR_RETURN(
-        const SimpleTensor *input,
+        const Tensor *input,
         require_tensor_input(values, op.inputs[0], "tensor"));
     TYSOR_ASSIGN_OR_RETURN(
         std::int64_t hidden,
         require_int_input(values, op.inputs[1], "hidden size"));
-    TYSOR_ASSIGN_OR_RETURN(SimpleTensor out,
+    TYSOR_ASSIGN_OR_RETURN(Tensor out,
                            apply_rms_norm(*input, hidden, &workspace));
     return RuntimeValue{std::move(out)};
   }
   case OpId::CrossEntropy: {
     TYSOR_ASSIGN_OR_RETURN(
-        const SimpleTensor *logits,
+        const Tensor *logits,
         require_tensor_input(values, op.inputs[0], "logits"));
     TYSOR_ASSIGN_OR_RETURN(
-        const SimpleTensor *target,
+        const Tensor *target,
         require_tensor_input(values, op.inputs[1], "target"));
-    TYSOR_ASSIGN_OR_RETURN(SimpleTensor out,
+    TYSOR_ASSIGN_OR_RETURN(Tensor out,
                            apply_cross_entropy(*logits, *target, &workspace));
     return RuntimeValue{std::move(out)};
   }
@@ -312,9 +312,9 @@ execute_library_call(const GraphNode &op, const GraphValue &output,
       shape.push_back(dim);
     }
     TYSOR_ASSIGN_OR_RETURN(
-        const SimpleTensor *input,
+        const Tensor *input,
         require_tensor_input(values, op.inputs[0], "reshape input"));
-    TYSOR_ASSIGN_OR_RETURN(SimpleTensor out,
+    TYSOR_ASSIGN_OR_RETURN(Tensor out,
                            apply_reshape(*input, shape, &workspace));
     return RuntimeValue{std::move(out)};
   }
@@ -324,14 +324,14 @@ execute_library_call(const GraphNode &op, const GraphValue &output,
   case OpId::Sum:
   case OpId::Mean: {
     TYSOR_ASSIGN_OR_RETURN(
-        const SimpleTensor *input,
+        const Tensor *input,
         require_tensor_input(values, op.inputs[0], op.op + " input"));
     if (op.inputs.size() > 1) {
       TYSOR_ASSIGN_OR_RETURN(
           std::int64_t axis,
           require_int_input(values, op.inputs[1], op.op + " axis"));
       TYSOR_ASSIGN_OR_RETURN(
-          SimpleTensor out,
+          Tensor out,
           *opId == OpId::Sum ? apply_sum_axis(*input, axis, &workspace)
                              : apply_mean_axis(*input, axis, &workspace));
       return RuntimeValue{std::move(out)};
@@ -346,11 +346,11 @@ execute_library_call(const GraphNode &op, const GraphValue &output,
                                apply_rsqrt);
   case OpId::RepeatKv: {
     TYSOR_ASSIGN_OR_RETURN(
-        const SimpleTensor *input,
+        const Tensor *input,
         require_tensor_input(values, op.inputs[0], "repeat_kv input"));
     TYSOR_ASSIGN_OR_RETURN(std::int64_t repeats,
                            require_int_input(values, op.inputs[1], "repeats"));
-    TYSOR_ASSIGN_OR_RETURN(SimpleTensor out,
+    TYSOR_ASSIGN_OR_RETURN(Tensor out,
                            apply_repeat_kv(*input, repeats, &workspace));
     return RuntimeValue{std::move(out)};
   }
@@ -362,7 +362,7 @@ execute_library_call(const GraphNode &op, const GraphValue &output,
                                apply_causal_mask);
   case OpId::Rope: {
     TYSOR_ASSIGN_OR_RETURN(
-        const SimpleTensor *input,
+        const Tensor *input,
         require_tensor_input(values, op.inputs[0], "rope input"));
     TYSOR_ASSIGN_OR_RETURN(
         std::int64_t head_dim,
@@ -370,7 +370,7 @@ execute_library_call(const GraphNode &op, const GraphValue &output,
     TYSOR_ASSIGN_OR_RETURN(
         double theta,
         require_number_input(values, op.inputs[2], "rope theta"));
-    TYSOR_ASSIGN_OR_RETURN(SimpleTensor out,
+    TYSOR_ASSIGN_OR_RETURN(Tensor out,
                            apply_rope(*input, head_dim, theta, &workspace));
     return RuntimeValue{std::move(out)};
   }
@@ -430,12 +430,12 @@ execute_apply(const GraphNode &op, const Graph &plan, const GraphValue &output,
       const RuntimeValue *callee_ptr,
       require_value_ref(values, op.inputs[0], "apply callee"));
   TYSOR_ASSIGN_OR_RETURN(
-      const SimpleTensor *tensor,
+      const Tensor *tensor,
       require_tensor_input(values, op.inputs[1], "apply input"));
   const RuntimeValue &callee = *callee_ptr;
 
   if (const auto *closure = std::get_if<LinearClosure>(&callee)) {
-    TYSOR_ASSIGN_OR_RETURN(SimpleTensor out,
+    TYSOR_ASSIGN_OR_RETURN(Tensor out,
                            apply_linear(*closure, *tensor, &workspace));
     return RuntimeValue{std::move(out)};
   }
@@ -455,27 +455,27 @@ execute_apply(const GraphNode &op, const Graph &plan, const GraphValue &output,
           parameter_name_or_fallback(plan, op.inputs[0], "embedding", "weight");
       auto existing = options.persistent_parameters->find(weight_name);
       if (existing == options.persistent_parameters->end()) {
-        SimpleTensor weight = make_embedding_weight(
+        Tensor weight = make_embedding_weight(
             closure->num_embeddings, closure->embedding_dim, output_dtype);
         existing = options.persistent_parameters
                        ->emplace(weight_name, std::move(weight))
                        .first;
       }
       TYSOR_ASSIGN_OR_RETURN(
-          SimpleTensor out,
+          Tensor out,
           apply_embedding_with_parameters(*tensor, existing->second,
                                           closure->num_embeddings,
                                           closure->embedding_dim, &workspace));
       return RuntimeValue{std::move(out)};
     }
-    SimpleTensor weight =
+    Tensor weight =
         make_embedding_weight(closure->num_embeddings, closure->embedding_dim,
                               output_dtype, &workspace);
     auto result = apply_embedding_with_parameters(
         *tensor, weight, closure->num_embeddings, closure->embedding_dim,
         &workspace);
     workspace.release(std::move(weight));
-    TYSOR_ASSIGN_OR_RETURN(SimpleTensor out, std::move(result));
+    TYSOR_ASSIGN_OR_RETURN(Tensor out, std::move(result));
     return RuntimeValue{std::move(out)};
   }
   if (const auto *closure = std::get_if<ActivationClosure>(&callee)) {
@@ -489,13 +489,13 @@ execute_apply(const GraphNode &op, const Graph &plan, const GraphValue &output,
     case OpId::Sigmoid:
       return RuntimeValue{apply_sigmoid(*tensor, &workspace)};
     case OpId::Softmax: {
-      TYSOR_ASSIGN_OR_RETURN(SimpleTensor out,
+      TYSOR_ASSIGN_OR_RETURN(Tensor out,
                              apply_softmax(*tensor, &workspace));
       return RuntimeValue{std::move(out)};
     }
     case OpId::Dropout: {
       TYSOR_ASSIGN_OR_RETURN(
-          SimpleTensor out,
+          Tensor out,
           apply_dropout(*tensor, closure->probability, &workspace));
       return RuntimeValue{std::move(out)};
     }
