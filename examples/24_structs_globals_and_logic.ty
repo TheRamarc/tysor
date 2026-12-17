@@ -1,0 +1,60 @@
+# Pure CPU program: module globals, nested structs, structural equality (== / !=),
+# enum comparisons, short-circuit && / || safety, and loop break behavior.
+# Run:      ./build_release/tysor examples/24_structs_globals_and_logic.ty
+# Run LLVM: ./build_release/tysor examples/24_structs_globals_and_logic.ty --backend llvm
+
+enum Role:
+  Scout
+  Guardian
+
+struct Stats:
+  hp: int64 = 100
+  atk: int64 = 10
+
+struct Player:
+  name: str = "anon"
+  role: Role = Role.Scout
+  stats: Stats
+
+GLOBAL_BONUS: int64 = 5
+
+fn buff(p: Player, amount: int64): Player:
+  p.stats.hp = p.stats.hp + amount + GLOBAL_BONUS
+  p.stats.atk = p.stats.atk + GLOBAL_BONUS
+  return p
+
+fn check_short_circuit(text: str): int64:
+  # Must short-circuit when idx == len(text) before calling char_at(text, idx)!
+  n = len(text)
+  hits: int64 = 0
+  loop idx = 0 to n + 1:
+    if idx < n && char_at(text, idx) == "a":
+      hits = hits + 1
+  if n == 0 || char_at(text, 0) == "b":
+    hits = hits + 100
+  return hits
+
+fn nested_break_sum(): int64:
+  total: int64 = 0
+  loop i = 1 to 10:
+    if i == 6:
+      break
+    loop j = 1 to 10:
+      if j > i:
+        break
+      total = total + i * j
+  return total
+
+layer model(): None:
+  p1 = Player(name: "ada", role: Role.Guardian, stats: Stats(hp: 80, atk: 12))
+  p2 = p1
+  same_before = (p1 == p2)
+
+  p2 = buff(p2, 20)
+  same_after = (p1 == p2)
+  diff_after = (p1 != p2)
+
+  print("p1.hp =", p1.stats.hp, "p2.hp =", p2.stats.hp, "role =", p2.role)
+  print("eq before =", same_before, "eq after =", same_after, "ne after =", diff_after)
+  print("short-circuit hits =", check_short_circuit("banana"))
+  print("nested break sum =", nested_break_sum())

@@ -1,0 +1,61 @@
+# Pure CPU program: Collatz conjecture stopping times, deterministic LCG PRNG
+# Pi approximation, and flat 3x3 integer matrix multiplication.
+# Run:      ./build_release/tysor examples/23_numeric_algorithms.ty
+# Run LLVM: ./build_release/tysor examples/23_numeric_algorithms.ty --backend llvm
+
+fn mod_i32(a: int32, b: int32): int32:
+  return a - (a // b) * b
+
+fn collatz_steps(n: int32): int32:
+  steps: int32 = 0
+  x = n
+  loop x > 1:
+    if mod_i32(x, 2) == 0:
+      x = x // 2
+    else:
+      x = 3 * x + 1
+    steps = steps + 1
+  return steps
+
+fn estimate_pi_scaled(samples: int32): float32:
+  # Deterministic LCG using int64 modulus
+  state: int64 = 1234567
+  m: int64 = 2147483647
+  inside: int32 = 0
+  loop i = 0 to samples:
+    next_val = 48271 * state + 1
+    state = next_val - (next_val // m) * m
+    x = state / 2147483647.0
+    next_val2 = 48271 * state + 1
+    state = next_val2 - (next_val2 // m) * m
+    y = state / 2147483647.0
+    if x * x + y * y <= 1.0:
+      inside = inside + 1
+  pi_est = 4.0 * (inside / (samples * 1.0))
+  return (pi_est * 10000.0) // 1
+
+fn matmul_3x3(a: [int32], b: [int32]): [int32]:
+  out: [int32] = []
+  loop r = 0 to 3:
+    loop c = 0 to 3:
+      acc: int32 = 0
+      loop k = 0 to 3:
+        acc = acc + list_get(a, r * 3 + k) * list_get(b, k * 3 + c)
+      out = list_append(out, acc)
+  return out
+
+layer model(): None:
+  best_n: int32 = 1
+  best_steps: int32 = 0
+  loop n = 1 to 301:
+    s = collatz_steps(n)
+    if s > best_steps:
+      best_steps = s
+      best_n = n
+  print("max collatz 1..300: n =", best_n, "steps =", best_steps)
+  print("pi * 10000 est (50000 samples) =", estimate_pi_scaled(50000))
+
+  a = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+  b = [9, 8, 7, 6, 5, 4, 3, 2, 1]
+  c = matmul_3x3(a, b)
+  print("matmul 3x3 diag =", list_get(c, 0), list_get(c, 4), list_get(c, 8))

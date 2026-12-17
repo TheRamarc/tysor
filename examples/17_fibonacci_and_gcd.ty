@@ -1,0 +1,51 @@
+# Pure CPU program: iterative Fibonacci, Euclidean GCD, exact floor modulo,
+# and prime counting up to 200.
+# Run:      ./build_release/tysor examples/17_fibonacci_and_gcd.ty
+# Run LLVM: ./build_release/tysor examples/17_fibonacci_and_gcd.ty --backend llvm
+
+fn fib_iter(n: int32): int32:
+  if n <= 1:
+    return n
+  a: int32 = 0
+  b: int32 = 1
+  loop i = 2 to n + 1:
+    next = a + b
+    a = b
+    b = next
+  return b
+
+fn mod_i32(a: int32, b: int32): int32:
+  return a - (a // b) * b
+
+fn gcd(a: int32, b: int32): int32:
+  x = a
+  y = b
+  loop y != 0:
+    r = mod_i32(x, y)
+    x = y
+    y = r
+  return x
+
+fn is_prime(n: int32): bool:
+  if n < 2:
+    return false
+  d: int32 = 2
+  loop d * d <= n:
+    if mod_i32(n, d) == 0:
+      return false
+    d = d + 1
+  return true
+
+layer model(): None:
+  print("fib_iter(12) =", fib_iter(12))
+  print("fib_iter(35) =", fib_iter(35))
+  print("gcd(1071, 462) =", gcd(1071, 462))
+  print("neg floor div: -7//2 =", -7 // 2, "7//-2 =", 7 // -2)
+
+  primes: int32 = 0
+  last_prime: int32 = 0
+  loop n = 2 to 200:
+    if is_prime(n):
+      primes = primes + 1
+      last_prime = n
+  print("primes < 200 =", primes, "largest =", last_prime)

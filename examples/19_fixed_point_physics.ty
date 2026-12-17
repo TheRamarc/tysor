@@ -1,0 +1,42 @@
+# Pure CPU program: fixed-timestep 2D bouncing ball physics using float64,
+# value-type structs, ternary expressions, and checkpoint snapshots.
+# Run:      ./build_release/tysor examples/19_fixed_point_physics.ty
+# Run LLVM: ./build_release/tysor examples/19_fixed_point_physics.ty --backend llvm
+
+struct Body:
+  x: float64 = 0.0
+  y: float64 = 10.0
+  vx: float64 = 2.5
+  vy: float64 = 0.0
+  bounces: int64 = 0
+
+fn step_body(b: Body, dt: float64, gravity: float64, restitution: float64): Body:
+  b.vy = b.vy - gravity * dt
+  b.x = b.x + b.vx * dt
+  b.y = b.y + b.vy * dt
+
+  if b.y < 0.0:
+    b.y = -b.y
+    b.vy = -b.vy * restitution
+    b.bounces = b.bounces + 1
+  return b
+
+fn to_milli(v: float64): float64:
+  return (v * 1000.0) // 1
+
+layer model(): None:
+  dt: float64 = 0.02
+  gravity: float64 = 9.81
+  restitution: float64 = 0.8
+
+  b = Body()
+  mid_snapshot = b
+
+  loop step = 0 to 250:
+    effective_dt = dt * 0.5 if step >= 200 else dt
+    b = step_body(b, effective_dt, gravity, restitution)
+    if step == 99:
+      mid_snapshot = b
+
+  print("mid step=100 x_mm =", to_milli(mid_snapshot.x), "y_mm =", to_milli(mid_snapshot.y), "bounces =", mid_snapshot.bounces)
+  print("end step=250 x_mm =", to_milli(b.x), "y_mm =", to_milli(b.y), "bounces =", b.bounces)

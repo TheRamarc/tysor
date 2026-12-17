@@ -153,25 +153,33 @@ void tysor_rt_print_tensor(const void* tensor_handle) {
 void tysor_rt_print_none(void) { std::cout << "None"; }
 
 void tysor_rt_print_result_i64(std::int64_t value) {
-  std::cout << "value=" << value << '\n';
+  std::cout << "\n--- Execution Output ---\nvalue=" << value
+            << "\n------------------------\n";
 }
 
 void tysor_rt_print_result_f64(double value) {
-  std::cout << "value=" << value << '\n';
+  std::cout << "\n--- Execution Output ---\nvalue=" << value
+            << "\n------------------------\n";
 }
 
 void tysor_rt_print_result_bool(std::int8_t value) {
-  std::cout << "value=" << (value != 0 ? "true" : "false") << '\n';
+  std::cout << "\n--- Execution Output ---\nvalue="
+            << (value != 0 ? "true" : "false")
+            << "\n------------------------\n";
 }
 
 void tysor_rt_print_result_str(const void* str_handle) {
-  std::cout << "value=" << as_str(str_handle, "Null string handle") << '\n';
+  std::cout << "\n--- Execution Output ---\nvalue="
+            << as_str(str_handle, "Null string handle")
+            << "\n------------------------\n";
 }
 
 void tysor_rt_print_result_enum(const char* type_name,
                                 const char* variant_name) {
-  std::cout << "value=" << (type_name != nullptr ? type_name : "") << '.'
-            << (variant_name != nullptr ? variant_name : "") << '\n';
+  std::cout << "\n--- Execution Output ---\nvalue="
+            << (type_name != nullptr ? type_name : "") << '.'
+            << (variant_name != nullptr ? variant_name : "")
+            << "\n------------------------\n";
 }
 
 void tysor_rt_print_result_tensor(const void* tensor_handle) {

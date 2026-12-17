@@ -2563,7 +2563,8 @@ private:
           auto em_it = enums_.find(*entry.return_type.enumName);
           if (tbl_it != enum_table_globals_.end() && em_it != enums_.end() &&
               !em_it->second.variants.empty()) {
-            std::string eq = intern_cstr("value=");
+            std::string eq = intern_cstr("\n--- Execution Output ---\nvalue=");
+            std::string footer = intern_cstr("\n------------------------\n");
             std::string ep = fresh_tmp("ep");
             std::string cs = fresh_tmp("ecs");
             fn_body_ << "  " << ep << " = getelementptr inbounds ["
@@ -2572,7 +2573,8 @@ private:
             fn_body_ << "  " << cs << " = load ptr, ptr " << ep << "\n";
             fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << eq << ")\n";
             fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << cs << ")\n";
-            fn_body_ << "  call void @tysor_rt_print_nl()\n";
+            fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << footer
+                     << ")\n";
             break;
           }
         }

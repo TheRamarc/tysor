@@ -1,0 +1,81 @@
+# Pure CPU program: bottom-up iterative merge sort on lists, binary search,
+# and copy-on-write alias safety.
+# Run:      ./build_release/tysor examples/18_sorting_and_binary_search.ty
+# Run LLVM: ./build_release/tysor examples/18_sorting_and_binary_search.ty --backend llvm
+
+fn merge_pass(xs: [int32], width: int32): [int32]:
+  out: [int32] = []
+  n = len(xs)
+  start: int32 = 0
+  loop start < n:
+    mid = start + width
+    if mid > n:
+      mid = n
+    end_idx = start + 2 * width
+    if end_idx > n:
+      end_idx = n
+
+    i = start
+    j = mid
+    loop i < mid && j < end_idx:
+      va = list_get(xs, i)
+      vb = list_get(xs, j)
+      if va <= vb:
+        out = list_append(out, va)
+        i = i + 1
+      else:
+        out = list_append(out, vb)
+        j = j + 1
+    loop i < mid:
+      out = list_append(out, list_get(xs, i))
+      i = i + 1
+    loop j < end_idx:
+      out = list_append(out, list_get(xs, j))
+      j = j + 1
+    start = start + 2 * width
+  return out
+
+fn merge_sort(xs: [int32]): [int32]:
+  n = len(xs)
+  if n <= 1:
+    return xs
+  cur = xs
+  width: int32 = 1
+  loop width < n:
+    cur = merge_pass(cur, width)
+    width = width * 2
+  return cur
+
+fn binary_search(xs: [int32], target: int32): int32:
+  lo: int32 = 0
+  hi: int32 = len(xs) - 1
+  loop lo <= hi:
+    mid = lo + (hi - lo) // 2
+    val = list_get(xs, mid)
+    if val == target:
+      return mid
+    elif val < target:
+      lo = mid + 1
+    else:
+      hi = mid - 1
+  return -1
+
+fn is_sorted(xs: [int32]): bool:
+  n = len(xs)
+  loop i = 1 to n:
+    if list_get(xs, i - 1) > list_get(xs, i):
+      return false
+  return true
+
+layer model(): None:
+  raw = [42, -5, 17, 0, 99, -12, 7, 17, 3, 28, -1, 64]
+  sorted = merge_sort(raw)
+
+  # Copy-on-write check: mutating an alias does not affect sorted.
+  extended = sorted
+  extended = list_append(extended, 999)
+
+  print("raw len =", len(raw), "sorted? =", is_sorted(sorted))
+  print("first =", list_get(sorted, 0), "last =", list_get(sorted, len(sorted) - 1))
+  print("find 17 =", binary_search(sorted, 17), "find 100 =", binary_search(sorted, 100))
+  print("cow lengths: sorted =", len(sorted), "extended =", len(extended))

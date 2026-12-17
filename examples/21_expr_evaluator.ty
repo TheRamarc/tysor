@@ -1,0 +1,119 @@
+# Pure CPU program: shunting-yard + RPN arithmetic expression evaluator.
+# Evaluates integer expressions with +, -, *, / (floor div), and parentheses.
+# Run:      ./build_release/tysor examples/21_expr_evaluator.ty
+# Run LLVM: ./build_release/tysor examples/21_expr_evaluator.ty --backend llvm
+
+fn digit_val(ch: str): int32:
+  if ch == "0":
+    return 0
+  elif ch == "1":
+    return 1
+  elif ch == "2":
+    return 2
+  elif ch == "3":
+    return 3
+  elif ch == "4":
+    return 4
+  elif ch == "5":
+    return 5
+  elif ch == "6":
+    return 6
+  elif ch == "7":
+    return 7
+  elif ch == "8":
+    return 8
+  elif ch == "9":
+    return 9
+  return -1
+
+# Operator encoding on op stack:
+# 1='+', 2='-', 3='*', 4='/', 5='('
+fn op_prec(op: int32): int32:
+  if op == 1 || op == 2:
+    return 1
+  if op == 3 || op == 4:
+    return 2
+  return 0
+
+fn apply_op(vals: [int32], op: int32): [int32]:
+  k = len(vals)
+  a = list_get(vals, k - 2)
+  b = list_get(vals, k - 1)
+  vals = list_pop(vals)
+  vals = list_pop(vals)
+  res: int32 = 0
+  if op == 1:
+    res = a + b
+  elif op == 2:
+    res = a - b
+  elif op == 3:
+    res = a * b
+  elif op == 4:
+    res = a // b
+  return list_append(vals, res)
+
+fn eval_expr(src: str): int32:
+  vals: [int32] = []
+  ops: [int32] = []
+  n = len(src)
+  pos: int32 = 0
+  expect_unary = true
+
+  loop pos < n:
+    ch = char_at(src, pos)
+    if ch == " ":
+      pos = pos + 1
+    elif ch == "(":
+      ops = list_append(ops, 5)
+      pos = pos + 1
+      expect_unary = true
+    elif ch == ")":
+      loop len(ops) > 0 && list_get(ops, len(ops) - 1) != 5:
+        top_op = list_get(ops, len(ops) - 1)
+        ops = list_pop(ops)
+        vals = apply_op(vals, top_op)
+      if len(ops) > 0:
+        ops = list_pop(ops)
+      pos = pos + 1
+      expect_unary = false
+    elif digit_val(ch) >= 0 || (expect_unary && ch == "-"):
+      sign: int32 = 1
+      if ch == "-":
+        sign = -1
+        pos = pos + 1
+      acc: int32 = 0
+      loop pos < n && digit_val(char_at(src, pos)) >= 0:
+        acc = acc * 10 + digit_val(char_at(src, pos))
+        pos = pos + 1
+      vals = list_append(vals, sign * acc)
+      expect_unary = false
+    else:
+      code: int32 = 0
+      if ch == "+":
+        code = 1
+      elif ch == "-":
+        code = 2
+      elif ch == "*":
+        code = 3
+      elif ch == "/":
+        code = 4
+      loop len(ops) > 0 && op_prec(list_get(ops, len(ops) - 1)) >= op_prec(code):
+        top_op = list_get(ops, len(ops) - 1)
+        ops = list_pop(ops)
+        vals = apply_op(vals, top_op)
+      ops = list_append(ops, code)
+      pos = pos + 1
+      expect_unary = true
+
+  loop len(ops) > 0:
+    top_op = list_get(ops, len(ops) - 1)
+    ops = list_pop(ops)
+    vals = apply_op(vals, top_op)
+
+  return list_get(vals, 0)
+
+layer model(): None:
+  e1 = "(12 + 34) * 2 - 10 / 3"
+  e2 = "100 - 20 * 3 + (15 - 8) * -2"
+  print("expr1:", e1, "=", eval_expr(e1))
+  print("expr2:", e2, "=", eval_expr(e2))

@@ -282,6 +282,46 @@ int main(int argc, char **argv) {
       {ex("16_tysor_lexer.ty"), "--backend", "llvm"},
       {"Tokenized sample into 78 tokens:",
        "bad_str ok? false msg: Unterminated string literal at 1 18"}));
+  checks.push_back(assert_ok(
+      "ex17-llvm", bin,
+      {ex("17_fibonacci_and_gcd.ty"), "--backend", "llvm"},
+      {"fib_iter(35) = 9227465", "gcd(1071, 462) = 21",
+       "primes < 200 = 46 largest = 199"}));
+  checks.push_back(assert_ok(
+      "ex18-llvm", bin,
+      {ex("18_sorting_and_binary_search.ty"), "--backend", "llvm"},
+      {"raw len = 12 sorted? = true", "first = -12 last = 99",
+       "cow lengths: sorted = 12 extended = 13"}));
+  checks.push_back(assert_ok(
+      "ex19-llvm", bin,
+      {ex("19_fixed_point_physics.ty"), "--backend", "llvm"},
+      {"mid step=100 x_mm = 4999 y_mm = 4786 bounces = 1",
+       "end step=250 x_mm = 11250 y_mm = 3938 bounces = 2"}));
+  checks.push_back(assert_ok(
+      "ex20-llvm", bin,
+      {ex("20_bytecode_stack_vm.ty"), "--backend", "llvm"},
+      {"stack vm result = 150", "value=150"}));
+  checks.push_back(assert_ok(
+      "ex21-llvm", bin,
+      {ex("21_expr_evaluator.ty"), "--backend", "llvm"},
+      {"expr1: (12 + 34) * 2 - 10 / 3 = 89",
+       "expr2: 100 - 20 * 3 + (15 - 8) * -2 = 26"}));
+  checks.push_back(assert_ok(
+      "ex22-llvm", bin,
+      {ex("22_grid_pathfinder_bfs.ty"), "--backend", "llvm"},
+      {"shortest path (0,0)->(5,5) = 12", "value=12"}));
+  checks.push_back(assert_ok(
+      "ex23-llvm", bin,
+      {ex("23_numeric_algorithms.ty"), "--backend", "llvm"},
+      {"max collatz 1..300: n = 231 steps = 127",
+       "pi * 10000 est (50000 samples) = 31367",
+       "matmul 3x3 diag = 30 69 90"}));
+  checks.push_back(assert_ok(
+      "ex24-llvm", bin,
+      {ex("24_structs_globals_and_logic.ty"), "--backend", "llvm"},
+      {"p1.hp = 80 p2.hp = 105 role = Role.Guardian",
+       "eq before = true eq after = false ne after = true",
+       "short-circuit hits = 103", "nested break sum = 140"}));
 
   for (bool ok : checks) {
     if (!ok) {

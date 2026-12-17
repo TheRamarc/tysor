@@ -1,0 +1,55 @@
+# Pure CPU program: Breadth-First Search (BFS) shortest path on a 6x6 maze grid.
+# Demonstrates list-based queue, 2D->1D indexing, nested checks, and loops.
+# Run:      ./build_release/tysor examples/22_grid_pathfinder_bfs.ty
+# Run LLVM: ./build_release/tysor examples/22_grid_pathfinder_bfs.ty --backend llvm
+
+fn contains_i64(xs: [int64], target: int64): bool:
+  n = len(xs)
+  loop i = 0 to n:
+    if list_get(xs, i) == target:
+      return true
+  return false
+
+fn bfs_shortest_path(grid: [int64], rows: int64, cols: int64, start_idx: int64, goal_idx: int64): int64:
+  q_node: [int64] = [start_idx]
+  q_dist: [int64] = [0]
+  visited: [int64] = [start_idx]
+  head: int64 = 0
+
+  dr = [-1, 1, 0, 0]
+  dc = [0, 0, -1, 1]
+
+  loop head < len(q_node):
+    cur = list_get(q_node, head)
+    dist = list_get(q_dist, head)
+    head = head + 1
+
+    if cur == goal_idx:
+      return dist
+
+    r = cur // cols
+    c = cur - r * cols
+    loop k = 0 to 4:
+      nr = r + list_get(dr, k)
+      nc = c + list_get(dc, k)
+      if nr >= 0 && nr < rows && nc >= 0 && nc < cols:
+        nxt = nr * cols + nc
+        if list_get(grid, nxt) == 0 && !contains_i64(visited, nxt):
+          visited = list_append(visited, nxt)
+          q_node = list_append(q_node, nxt)
+          q_dist = list_append(q_dist, dist + 1)
+  return -1
+
+layer model(): int64:
+  # 0 = open cell, 1 = wall
+  grid = [
+    0, 0, 1, 0, 0, 0,
+    1, 0, 1, 0, 1, 0,
+    0, 0, 0, 0, 1, 0,
+    0, 1, 1, 1, 1, 0,
+    0, 0, 0, 0, 0, 0,
+    1, 1, 0, 1, 1, 0
+  ]
+  dist = bfs_shortest_path(grid, 6, 6, 0, 35)
+  print("shortest path (0,0)->(5,5) =", dist)
+  return dist
