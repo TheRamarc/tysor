@@ -38,11 +38,7 @@ frontend_sources = files(
   'frontend/semantic_config.cpp',
   'frontend/semantic_expr.cpp',
   'ir/mir.cpp',
-  'ir/graph_builder.cpp',
   'ir/graph_ir.cpp',
-  'ir/graph_params.cpp',
-  'ir/graph_scheduler.cpp',
-  'ir/graph_shape.cpp',
 )
 
 frontend_lib = static_library(

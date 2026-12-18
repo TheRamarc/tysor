@@ -8,12 +8,8 @@
 
 | File | Purpose |
 | :--- | :--- |
-| [mir.h](../ir/mir.h), [mir.cpp](../ir/mir.cpp) | `Fe*` types/IR nodes, `MirLowerer` (AST -> `MirModule`), compile-time evaluator, and `--ir` printer |
-| [graph_internal.h](../ir/graph_internal.h), [graph_ir.h](../ir/graph_ir.h), [graph_ir.cpp](../ir/graph_ir.cpp) | `GraphModule` / `Graph` / `GraphNode` / `GraphValue` / `GraphStep` data model and `validateGraph` |
-| [graph_builder.cpp](../ir/graph_builder.cpp) | `buildGraphModule`: lowers straight-line `MirLayer`/`MirFunction` bodies into `Graph`s or records `GraphBuildSkipped` |
-| [graph_params.cpp](../ir/graph_params.cpp) | Resolves trainable `Linear`/`Embedding` weights & biases and lowers known-dim `linear` calls to `matmul` + `Add` |
-| [graph_shape.cpp](../ir/graph_shape.cpp) | Propagates static/symbolic tensor shapes (`GraphDim`) and validates operator shape rules |
-| [graph_scheduler.cpp](../ir/graph_scheduler.cpp) | Capability checks (`BackendKind`), `Host`/`Device` placement, `GraphStep` emission, and `optimizeGraph` (`MatmulRelu` fusion) |
+| [mir.h](../ir/mir.h), [mir.cpp](../ir/mir.cpp) | `Mir*` types/IR nodes, `MirLowerer` (AST -> `MirModule`), compile-time evaluator, and `--ir` printer |
+| [graph_ir.h](../ir/graph_ir.h), [graph_ir.cpp](../ir/graph_ir.cpp) | `GraphModule` / `Graph` / `GraphNode` / `GraphValue` / `GraphStep` data model, builder (`buildGraphModule`), parameter/shape inference, validation (`validateGraph`), and backend scheduling/optimization |
 
 ---
 
@@ -34,7 +30,7 @@
 
 ---
 
-## 2. Graph IR Building (`graph_builder.cpp`, `graph_ir.cpp`)
+## 2. Graph IR Building (`graph_ir.cpp`)
 
 `buildGraphModule(MirModule)` attempts to lower every `MirLayer` and `MirFunction` into a `Graph`:
 
@@ -44,20 +40,20 @@
 
 ---
 
-## 3. Parameter Resolution & Shape Propagation (`graph_params.cpp`, `graph_shape.cpp`)
+## 3. Parameter Resolution & Shape Propagation (`graph_ir.cpp`)
 
-Every `graph_detail::append_node` call runs type/shape inference first and parameter materialization second:
+Every `append_node` call runs type/shape inference first and parameter materialization second:
 
-- **Shape propagation (`graph_shape.cpp`):**
-  - `tensor_type_from_mir_type` parses `tensor[dtype, shape]` specs into `GraphDim` (`Known`, `Symbolic`, or `Unknown`).
+- **Shape propagation:**
+  - `graphTensorTypeFromMirType` parses `tensor[dtype, shape]` specs into `GraphDim` (`Known`, `Symbolic`, or `Unknown`).
   - Enforces rank/shape compatibility across ops: trailing-vector `[N, M] + [M]` broadcast for binary `Add`/`Sub`/`Mul`, rank-2 `matmul` `[M, K] x [K, N] -> [M, N]` (preserving symbolic dims like `"batch"`), `cross_entropy -> [prefix_product, 1]`, `repeat_kv`, `flatten_heads`, `rms_norm`, `rope`, `sum`/`mean`, `reshape`, `linear`, and `Embedding`.
-- **Trainable parameter registration (`graph_params.cpp`, layer graphs only):**
+- **Trainable parameter registration (layer graphs only):**
   - **`linear`:** Registers `"linear_<ctor>_weight"` (`[in_dim, out_dim]`) and, when `with_bias` is true, `"linear_<ctor>_bias"` (`[out_dim]`) with `isModelParameter = true, requiresGrad = true`. If weight and bias dims are statically `GraphDimKind::Known`, `try_lower_linear_apply` lowers `Apply(linear, x)` directly into `matmul(x, weight) [+ bias]` (otherwise keeping an `Apply` node).
   - **`Embedding`:** Registers `"embedding_<ctor>_weight"` (`[num_embeddings, embedding_dim]`).
 
 ---
 
-## 4. Backend Scheduling & Optimization (`graph_scheduler.cpp`)
+## 4. Backend Scheduling & Optimization (`graph_ir.cpp`)
 
 `scheduleGraphModule(module, backend)`:
 

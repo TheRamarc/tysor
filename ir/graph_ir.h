@@ -237,6 +237,7 @@ GraphModuleResult buildGraphModule(const MirModule& module);
 std::optional<Diagnostic> validateGraph(const Graph& graph);
 std::string graphDimToString(const GraphDim& dim);
 std::string graphTensorTypeToString(const GraphTensorType& type);
+std::optional<GraphTensorType> graphTensorTypeFromMirType(const MirType& type);
 std::string graphModuleSummary(const GraphModule& module);
 std::string graphIrToString(const GraphModule& module);
 

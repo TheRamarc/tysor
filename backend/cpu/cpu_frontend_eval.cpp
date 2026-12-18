@@ -1,5 +1,5 @@
 #include "cpu_forward_internal.h"
-#include "graph_internal.h"
+#include "graph_ir.h"
 
 #include <algorithm>
 #include <cmath>
@@ -336,8 +336,7 @@ public:
       synthetic.name = param.first;
       synthetic.type = param.second;
       synthetic.isParameter = true;
-      synthetic.tensorType =
-          graph_detail::tensor_type_from_mir_type(param.second);
+      synthetic.tensorType = graphTensorTypeFromMirType(param.second);
       auto shape = resolve_tensor_argument_shape(synthetic, options_,
                                                  DiagnosticCode::RuntimeError);
       if (const auto *diagnostic = std::get_if<Diagnostic>(&shape)) {

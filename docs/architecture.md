@@ -26,8 +26,8 @@ source (.ty)
                           │
                           ├─[--run host with non-graph entry]─▶ FrontendInterpreter (backend/cpu/cpu_frontend_eval.cpp)
                           │
-                          └─▶ buildGraphModule (ir/graph_builder.cpp) ──▶ GraphModule
-                                └─▶ scheduleGraphModule (ir/graph_scheduler.cpp)
+                          └─▶ buildGraphModule (ir/graph_ir.cpp) ──▶ GraphModule
+                                └─▶ scheduleGraphModule (ir/graph_ir.cpp)
                                       ├─[--run --backend host]   ──▶ execute_graph_module (backend/cpu/cpu_forward.cpp)
                                       ├─[--run --backend metal]  ──▶ execute_metal_graph_module (backend/metal/metal_executor.cpp)
                                       ├─[--backward]             ──▶ compute_parameter_gradients (backend/cpu/cpu_backward.cpp)
@@ -42,7 +42,7 @@ Pipeline orchestration is implemented in [`compile_source`](../cli/cli_pipeline.
 
 During lowering in `buildGraphModule`:
 
-- **Straight-line tensor `layer` / `fn` bodies** lower cleanly into a static DAG (`Graph` inside `GraphModule`) where every intermediate value has an explicit ID, inferred shape/rank (`ir/graph_shape.cpp`), parameter ownership (`ir/graph_params.cpp`), and explicit `Host` / `Device` schedule steps (`ir/graph_scheduler.cpp`).
+- **Straight-line tensor `layer` / `fn` bodies** lower cleanly into a static DAG (`Graph` inside `GraphModule`) where every intermediate value has an explicit ID, inferred shape/rank, parameter ownership, and explicit `Host` / `Device` schedule steps (`ir/graph_ir.cpp`).
 - **Imperative / structured code** using `if`/`elif`/`else`, `loop`/`break`, `struct`, `enum`, lists, or string helpers is recorded in `GraphModule::skipped` rather than forced into the static tensor DAG.
 
 At `--run` time on the `host` backend (`cli/cli_driver.cpp`):
@@ -101,8 +101,7 @@ Compilation and runtime APIs avoid throwing exceptions across subsystem boundari
 2. **Type-Check & Validate Arity** in `frontend/semantic_analyzer.cpp` / `frontend/semantic_expr.cpp` (register return type, parameter requirements, callable constructors if applicable).
 3. **Lower to IR**:
    - Emit `MirCallExpr` / `MirApplyExpr` in `ir/mir.cpp`.
-   - Map into `GraphNode` and infer output shape in `ir/graph_builder.cpp` and `ir/graph_shape.cpp`.
-   - Declare backend support in `ir/graph_scheduler.cpp` (`checkGraphOpCapability`) and `backend/metal/metal_executor.cpp` (`is_supported_metal_op`).
+   - Map into `GraphNode`, infer output shape, and declare backend support in `ir/graph_ir.cpp` (`checkGraphOpCapability`) and `backend/metal/metal_executor.cpp` (`is_supported_metal_op`).
 4. **Implement Execution**:
    - **CPU Kernel:** `backend/cpu/cpu_kernels.h` & `cpu_kernels.cpp` (use `checked_num_elements` and length checks) and wire into `cpu_forward_ops.cpp`. (`FrontendInterpreter` automatically delegates standard ops to `execute_library_call` / `execute_primitive` / `eval_apply`, or handles special builtins in `cpu_frontend_eval.cpp`.)
    - **Autograd (if differentiable):** Add reverse rule in `backend/cpu/cpu_backward_ops.cpp` and dispatch in `cpu_backward.cpp`.
