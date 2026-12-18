@@ -276,7 +276,7 @@ struct SemanticCallInfo {
 /**
  * @brief Side-table produced by semantic analysis.
  *
- * Frontend lowering consults this by span/owner instead of repeating scope
+ * MIR lowering consults this by span/owner instead of repeating scope
  * lookup and type inference.
  */
 struct SemanticInfo {

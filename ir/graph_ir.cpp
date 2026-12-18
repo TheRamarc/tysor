@@ -21,7 +21,7 @@ namespace graph_detail {
 
 Diagnostic graph_error(std::string message) {
     return Diagnostic::error(DiagnosticCode::GraphIrError, std::move(message))
-        .withHelp("Graph IR validation failed before backend planning. This usually means frontend lowering produced an invalid graph boundary.");
+        .withHelp("Graph IR validation failed before backend planning. This usually means MIR lowering produced an invalid graph boundary.");
 }
 
 const char* graph_node_kind_name(GraphNodeKind kind) {

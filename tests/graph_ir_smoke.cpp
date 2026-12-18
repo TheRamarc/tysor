@@ -77,7 +77,7 @@ std::variant<MirModule, Diagnostic> lowerModule(const std::string& source) {
 bool graph_ok(const std::string& name, const std::string& source, std::size_t graphs, std::size_t nodes) {
     auto lowered = lowerModule(source);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
-        std::cerr << name << ": frontend lowering failed: " << diagnostic->toString() << '\n';
+        std::cerr << name << ": MIR lowering failed: " << diagnostic->toString() << '\n';
         return false;
     }
 
@@ -190,7 +190,7 @@ bool matmul_relu_graph_ok() {
         "  return relu(y)\n"
     );
     if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
-        std::cerr << "matmul-relu-graph: frontend lowering failed: " << diagnostic->toString() << '\n';
+        std::cerr << "matmul-relu-graph: MIR lowering failed: " << diagnostic->toString() << '\n';
         return false;
     }
     auto graph_result = buildGraphModule(std::get<MirModule>(lowered));
@@ -404,7 +404,7 @@ bool graph_module_skips_non_straight_line() {
         "  return x\n"
     );
     if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
-        std::cerr << "skip-if-graph: frontend lowering failed: " << diagnostic->toString() << '\n';
+        std::cerr << "skip-if-graph: MIR lowering failed: " << diagnostic->toString() << '\n';
         return false;
     }
     auto graph_result = buildGraphModule(std::get<MirModule>(lowered));
@@ -428,7 +428,7 @@ bool mir_only_list_decl_is_skipped() {
         "  return x\n"
     );
     if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
-        std::cerr << "list-decl-skip: frontend lowering failed: " << diagnostic->toString() << '\n';
+        std::cerr << "list-decl-skip: MIR lowering failed: " << diagnostic->toString() << '\n';
         return false;
     }
     auto graph_result = buildGraphModule(std::get<MirModule>(lowered));
@@ -439,7 +439,7 @@ bool mir_only_list_decl_is_skipped() {
     const GraphModule& module = std::get<GraphModule>(graph_result);
     if (module.layers.size() != 1 || !module.skipped.empty() ||
         module.layers.front().values.size() != 1 || !module.layers.front().nodes.empty()) {
-        std::cerr << "list-decl-skip: expected list declaration to stay frontend-only\n"
+        std::cerr << "list-decl-skip: expected list declaration to stay MIR-only\n"
                   << graphIrToString(module) << '\n';
         return false;
     }

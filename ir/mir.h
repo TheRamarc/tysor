@@ -248,7 +248,7 @@ struct MirListExpr {
 
 struct MirBinaryExpr {
   // Why it exists: To define what arithmetic or logic operation is performed.
-  // What it tracks: The specific frontend binary operator (e.g., Add, Mul, Eq).
+  // What it tracks: The specific MIR binary operator (e.g., Add, Mul, Eq).
   // What mutates it: Assigned when parsing/lowering a binary operation.
   MirBinaryOp op = MirBinaryOp::Add;
   // Why it exists: To specify the left operand of a binary expression.
@@ -519,7 +519,7 @@ struct MirEnumDecl {
   std::vector<std::string> variants;
 };
 
-// Lowered training config. These vectors are the frontend's normalized view of
+// Lowered training config. These vectors are the MIR normalized view of
 // train options before execution-plan expansion.
 struct MirTrain {
   // Why it exists: To identify the training run specification.
@@ -612,7 +612,7 @@ struct MirExecutionRun {
   std::optional<MirValue> iteration;
 };
 
-// Frontend-level execution plan. Later planning stages translate this into
+// MIR-level execution plan. Later planning stages translate this into
 // backend/runtime-specific work.
 struct MirExecutionPlan {
   // Why it exists: To identify the main entry point for graph building.
@@ -653,7 +653,7 @@ struct MirModule {
   std::vector<MirStmt> globals;
   // Why it exists: To provide a recipe for executing the program.
   // What it tracks: The synthesized execution strategy tying models to runs.
-  // What mutates it: Generated as a final step in frontend lowering.
+  // What mutates it: Generated as a final step in MIR lowering.
   std::optional<MirExecutionPlan> executionPlan;
 };
 

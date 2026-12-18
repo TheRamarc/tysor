@@ -131,7 +131,7 @@ std::string usage() {
          "  --tokens                      Print lexer tokens\n"
          "  --ast                         Print parsed AST\n"
          "  --semantics                   Print semantic analysis summary\n"
-         "  --ir                          Print lowered frontend IR\n"
+         "  --ir                          Print lowered MIR\n"
          "  --graph                       Print graph IR\n"
          "  --plan                        Print backend execution plan\n"
          "  --print-pipeline              Print active compiler pipeline\n"

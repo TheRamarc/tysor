@@ -17,7 +17,7 @@ Tysor: A C++17 tensor language, graph compiler, and runtime built from scratch.
 Tysor is a self-contained C++17 deep-learning compiler and runtime for `.ty` programs:
 
 - **Python-like language** with indentation blocks, `struct`, `enum`, `layer`, `fn`, and `config`
-- **Multi-stage IR & compiler** (`lexer -> parser -> semantic -> frontend IR -> graph IR -> plan`)
+- **Multi-stage IR & compiler** (`lexer -> parser -> semantic -> MIR -> graph IR -> plan`)
 - **Dual host runtime** (pooled tensor Graph executor + control-flow `FrontendInterpreter`) with reverse-mode autodiff (`--backward`) and SGD / Adam / AdamW training (`--train`)
 - **Native Apple Metal backend** (`--backend metal`) compiling embedded MSL shaders
 

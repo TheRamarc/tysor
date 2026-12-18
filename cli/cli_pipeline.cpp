@@ -67,8 +67,8 @@ CompileResult compile_source(const std::string &source,
         semanticInfoSummary(compiled.semantic_info, compiled.program);
   }
 
-  // 4. Frontend Lowering phase: Transform AST into a flat intermediate
-  // representation (IR)
+  // 4. MIR Lowering phase: Transform AST into mid-level intermediate
+  // representation (MIR)
   MirLowerer lowerer(compiled.program, compiled.semantic_info);
   MirResult mir_result = lowerer.lower();
   if (const auto *diagnostic = std::get_if<Diagnostic>(&mir_result)) {

@@ -606,7 +606,7 @@ std::optional<Diagnostic> apply_inferred_tensor_type(
         if (output.tensorType->dtype && inferred->dtype && *output.tensorType->dtype != *inferred->dtype) {
             return graph_error(
                 "Inferred dtype for value %" + std::to_string(node.output) +
-                " conflicts with frontend dtype"
+                " conflicts with MIR dtype"
             );
         }
         output.tensorType = merge_tensor_metadata(*output.tensorType, *inferred);

@@ -1193,7 +1193,7 @@ std::variant<MirExprPtr, Diagnostic> MirLowerer::lowerArrowStageExpr(const Expr&
     if (countStageSites(expr) == 0) {
         return lowerExpr(expr);
     }
-    return errorSpan(expr.span, "Unsupported compound arrow stage in frontend lowering");
+    return errorSpan(expr.span, "Unsupported compound arrow stage in MIR lowering");
 }
 
 std::variant<std::vector<MirStmt>, Diagnostic> MirLowerer::lowerScope(const Stmt& stmt) {

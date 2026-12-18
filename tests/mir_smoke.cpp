@@ -52,7 +52,7 @@ bool lower_ok(const std::string &name, const std::string &source,
   auto mir_result = lowerModule(source);
   if (const auto *diagnostic = std::get_if<Diagnostic>(&mir_result)) {
     std::cerr << name
-              << ": frontend lowering failed: " << diagnostic->toString()
+              << ": MIR lowering failed: " << diagnostic->toString()
               << '\n';
     return false;
   }
@@ -73,7 +73,7 @@ bool contains_ir(const std::string &name, const std::string &source,
   auto mir_result = lowerModule(source);
   if (const auto *diagnostic = std::get_if<Diagnostic>(&mir_result)) {
     std::cerr << name
-              << ": frontend lowering failed: " << diagnostic->toString()
+              << ": MIR lowering failed: " << diagnostic->toString()
               << '\n';
     return false;
   }
@@ -97,7 +97,7 @@ bool local_objective_ok() {
                   "  optimizer = adam\n"
                   "  objective = loss\n");
   if (const auto *diagnostic = std::get_if<Diagnostic>(&mir_result)) {
-    std::cerr << "local-objective: frontend lowering failed: "
+    std::cerr << "local-objective: MIR lowering failed: "
               << diagnostic->toString() << '\n';
     return false;
   }

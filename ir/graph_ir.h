@@ -11,7 +11,7 @@
 #include <variant>
 #include <vector>
 
-// Graph IR is a compact dataflow form after frontend lowering. Values are
+// Graph IR is a compact dataflow form after MIR lowering. Values are
 // referenced by numeric ids, and nodes describe how each value is produced.
 enum class GraphNodeKind {
     Constant,
@@ -59,7 +59,7 @@ struct GraphTensorType {
     std::optional<std::string> dtype;
     // Why it exists: To describe the topological structure of the tensor.
     // What it tracks: A list of dimension sizes (known or symbolic).
-    // What mutates it: Constructed from frontend shape expressions; typically immutable here.
+    // What mutates it: Constructed from MIR shape expressions; typically immutable here.
     std::vector<GraphDim> shape;
     // Why it exists: To distinguish between unknown rank and zero-rank (scalar).
     // What it tracks: True if the rank of the tensor is determined.
@@ -76,7 +76,7 @@ struct GraphParameter {
     std::string name;
     // Why it exists: To distinguish weights, biases, or auxiliary buffers.
     // What it tracks: The semantic purpose of the parameter (e.g., "weight", "bias").
-    // What mutates it: Assigned by the frontend node or layer constructor.
+    // What mutates it: Assigned by the MIR node or layer constructor.
     std::string role;
     // Why it exists: To link a parameter to the structure that owns it.
     // What it tracks: The value ID of the layer or tuple that logically owns this parameter.
@@ -92,7 +92,7 @@ struct GraphParameter {
     GraphTensorType tensorType;
     // Why it exists: To determine if gradients should be computed and applied to it.
     // What it tracks: Whether this parameter is subject to optimization updates.
-    // What mutates it: Set based on frontend configuration; immutable.
+    // What mutates it: Set based on MIR configuration; immutable.
     bool trainable = true;
 };
 
