@@ -21,12 +21,12 @@ Tensor negate(const Tensor &tensor) {
 
 std::variant<Tensor, Diagnostic> multiply(const Tensor &lhs,
                                                 const Tensor &rhs) {
-  return elementwise_binary(FeBinaryOp::Mul, lhs, rhs);
+  return elementwise_binary(MirBinaryOp::Mul, lhs, rhs);
 }
 
 std::variant<Tensor, Diagnostic> divide(const Tensor &lhs,
                                               const Tensor &rhs) {
-  return elementwise_binary(FeBinaryOp::Div, lhs, rhs);
+  return elementwise_binary(MirBinaryOp::Div, lhs, rhs);
 }
 
 std::variant<Tensor, Diagnostic>
@@ -120,12 +120,12 @@ const GraphNode *find_producer(const Graph &plan, std::size_t output_id) {
 }
 
 std::variant<std::size_t, Diagnostic>
-resolve_objective_id(const LoweredModule &lowered, const Graph &plan,
+resolve_objective_id(const MirModule &lowered, const Graph &plan,
                      const std::string &entry) {
   if (lowered.executionPlan) {
     auto run = std::find_if(
         lowered.executionPlan->runs.begin(), lowered.executionPlan->runs.end(),
-        [&](const FeExecutionRun &item) { return item.modelName == entry; });
+        [&](const MirExecutionRun &item) { return item.modelName == entry; });
     if (run != lowered.executionPlan->runs.end() && run->objectiveSymbol) {
       auto named = plan.namedValues.find(*run->objectiveSymbol);
       if (named == plan.namedValues.end()) {
@@ -277,7 +277,7 @@ compute_gradients_internal(
             require_scalar(execution, callee->inputs[0], "dropout probability"));
         TYSOR_ASSIGN_OR_RETURN(
             Tensor dx,
-            tensor_scalar_binary(FeBinaryOp::Mul, grad, 1.0 - probability));
+            tensor_scalar_binary(MirBinaryOp::Mul, grad, 1.0 - probability));
         input_grad = std::move(dx);
         break;
       }
@@ -344,7 +344,7 @@ compute_gradients_internal(
                                require_scalar(execution, op.inputs[1], "scale"));
         TYSOR_ASSIGN_OR_RETURN(
             Tensor input_grad,
-            tensor_scalar_binary(FeBinaryOp::Mul, grad, scalar));
+            tensor_scalar_binary(MirBinaryOp::Mul, grad, scalar));
         TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], input_grad));
         continue;
       }
@@ -507,7 +507,7 @@ compute_parameter_gradients(const Graph &plan,
 }
 
 std::optional<Diagnostic>
-run_backward_graph_module(const LoweredModule &lowered, const GraphModule &module,
+run_backward_graph_module(const MirModule &lowered, const GraphModule &module,
                           const std::string &entry,
                           const GraphExecutorOptions &options) {
   if (module.backend != BackendKind::Host) {
@@ -537,7 +537,7 @@ run_backward_graph_module(const LoweredModule &lowered, const GraphModule &modul
   std::cout << "\n--- Gradient Output ---\n";
   for (const auto &value : plan->values) {
     if ((!value.isParameter && !value.isModelParameter) ||
-        value.type.kind != FeTypeKind::Tensor) {
+        value.type.kind != MirTypeKind::Tensor) {
       continue;
     }
     auto gradient = gradients.find(value.id);

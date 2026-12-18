@@ -11,7 +11,7 @@ const char* getDiagnosticStageString(DiagnosticCode code) {
         case DiagnosticCode::LexerError: return "lexer";
         case DiagnosticCode::ParserError: return "parser";
         case DiagnosticCode::SemanticError: return "semantic";
-        case DiagnosticCode::FrontendIrError: return "frontend_ir";
+        case DiagnosticCode::MirError: return "mir";
         case DiagnosticCode::GraphIrError: return "graph_ir";
         case DiagnosticCode::BackendError: return "backend";
         case DiagnosticCode::RuntimeError:
@@ -31,7 +31,7 @@ const char* getDiagnosticCodeString(DiagnosticCode code) {
         case DiagnosticCode::LexerError: return "L0001";
         case DiagnosticCode::ParserError: return "P0001";
         case DiagnosticCode::SemanticError: return "S0001";
-        case DiagnosticCode::FrontendIrError: return "F0001";
+        case DiagnosticCode::MirError: return "M0001";
         case DiagnosticCode::GraphIrError: return "G0001";
         case DiagnosticCode::BackendError: return "B0001";
         case DiagnosticCode::RuntimeError: return "R0001";
@@ -53,7 +53,7 @@ std::string displayStage(DiagnosticCode code) {
         case DiagnosticCode::LexerError: return "Lexer";
         case DiagnosticCode::ParserError: return "Parser";
         case DiagnosticCode::SemanticError: return "Semantic";
-        case DiagnosticCode::FrontendIrError: return "Frontend IR";
+        case DiagnosticCode::MirError: return "MIR";
         case DiagnosticCode::GraphIrError: return "Graph IR";
         case DiagnosticCode::BackendError: return "Backend";
         case DiagnosticCode::RuntimeError:

@@ -12,15 +12,15 @@
 
 namespace {
 
-bool is_frontend_only_expr(const FeExprPtr& expr) {
-    return expr && std::holds_alternative<FeListExpr>(expr->kind);
+bool is_mir_only_expr(const MirExprPtr& expr) {
+    return expr && std::holds_alternative<MirListExpr>(expr->kind);
 }
 
-std::optional<double> extract_numeric_constant(const FeExprPtr& expr) {
+std::optional<double> extract_numeric_constant(const MirExprPtr& expr) {
     if (!expr) {
         return std::nullopt;
     }
-    if (const auto* constant = std::get_if<FeConstantExpr>(&expr->kind)) {
+    if (const auto* constant = std::get_if<MirConstantExpr>(&expr->kind)) {
         if (const auto* f = std::get_if<double>(&constant->value.value)) {
             return *f;
         }
@@ -29,8 +29,8 @@ std::optional<double> extract_numeric_constant(const FeExprPtr& expr) {
         }
         return std::nullopt;
     }
-    if (const auto* binary = std::get_if<FeBinaryExpr>(&expr->kind)) {
-        if (binary->op == FeBinaryOp::Sub) {
+    if (const auto* binary = std::get_if<MirBinaryExpr>(&expr->kind)) {
+        if (binary->op == MirBinaryOp::Sub) {
             auto lhs = extract_numeric_constant(binary->lhs);
             auto rhs = extract_numeric_constant(binary->rhs);
             if (lhs && rhs) {
@@ -42,24 +42,24 @@ std::optional<double> extract_numeric_constant(const FeExprPtr& expr) {
 }
 
 std::optional<Diagnostic> extract_tensor_literal(
-    const FeExprPtr& expr,
+    const MirExprPtr& expr,
     std::vector<std::int64_t>& shape,
-    std::vector<FeValue>& flat_values
+    std::vector<MirValue>& flat_values
 ) {
     if (!expr) {
         return graph_detail::graph_error("tensor() expected a list literal argument");
     }
-    if (const auto* list = std::get_if<FeListExpr>(&expr->kind)) {
+    if (const auto* list = std::get_if<MirListExpr>(&expr->kind)) {
         if (list->elements.empty()) {
             return graph_detail::graph_error("tensor() cannot be constructed from an empty list");
         }
         shape.push_back(static_cast<std::int64_t>(list->elements.size()));
-        const bool expect_nested = std::holds_alternative<FeListExpr>(list->elements.front()->kind);
+        const bool expect_nested = std::holds_alternative<MirListExpr>(list->elements.front()->kind);
         std::vector<std::int64_t> expected_subshape;
         for (std::size_t idx = 0; idx < list->elements.size(); ++idx) {
-            const FeExprPtr& element = list->elements[idx];
+            const MirExprPtr& element = list->elements[idx];
             if (expect_nested) {
-                if (!element || !std::holds_alternative<FeListExpr>(element->kind)) {
+                if (!element || !std::holds_alternative<MirListExpr>(element->kind)) {
                     return graph_detail::graph_error("tensor() nested lists must have uniform depth");
                 }
                 std::vector<std::int64_t> subshape;
@@ -72,14 +72,14 @@ std::optional<Diagnostic> extract_tensor_literal(
                     return graph_detail::graph_error("tensor() nested lists must have rectangular shape");
                 }
             } else {
-                if (element && std::holds_alternative<FeListExpr>(element->kind)) {
+                if (element && std::holds_alternative<MirListExpr>(element->kind)) {
                     return graph_detail::graph_error("tensor() nested lists must have uniform depth");
                 }
                 auto number = extract_numeric_constant(element);
                 if (!number) {
                     return graph_detail::graph_error("tensor() elements must be numeric constants");
                 }
-                flat_values.push_back(FeValue::floatValue(*number));
+                flat_values.push_back(MirValue::floatValue(*number));
             }
         }
         if (expect_nested) {
@@ -92,10 +92,10 @@ std::optional<Diagnostic> extract_tensor_literal(
     );
 }
 
-template <typename FeCallableT>
+template <typename MirCallableT>
 class GraphBuilder {
 public:
-    GraphBuilder(const FeCallableT& callable, bool is_layer)
+    GraphBuilder(const MirCallableT& callable, bool is_layer)
         : callable_(callable), isLayer_(is_layer) {}
 
     GraphResult build() {
@@ -110,8 +110,8 @@ public:
         }
 
         for (const auto& stmt : callable_.body) {
-            if (const auto* decl = std::get_if<FeVarDeclStmt>(&stmt.kind)) {
-                if (is_frontend_only_expr(decl->value)) {
+            if (const auto* decl = std::get_if<MirVarDeclStmt>(&stmt.kind)) {
+                if (is_mir_only_expr(decl->value)) {
                     continue;
                 }
                 if (!decl->hasValue || !decl->value) {
@@ -120,16 +120,16 @@ public:
                 TYSOR_ASSIGN_OR_RETURN(std::size_t valueId, lower_expr(decl->value, graph));
                 graph.namedValues[decl->name] = valueId;
                 graph.values[valueId].name = decl->name;
-            } else if (const auto* assign = std::get_if<FeAssignStmt>(&stmt.kind)) {
-                if (is_frontend_only_expr(assign->value)) {
+            } else if (const auto* assign = std::get_if<MirAssignStmt>(&stmt.kind)) {
+                if (is_mir_only_expr(assign->value)) {
                     continue;
                 }
                 TYSOR_ASSIGN_OR_RETURN(std::size_t valueId, lower_expr(assign->value, graph));
                 graph.namedValues[assign->name] = valueId;
                 graph.values[valueId].name = assign->name;
-            } else if (const auto* ret = std::get_if<FeReturnStmt>(&stmt.kind)) {
-                if (ret->value && ret->value->type.kind == FeTypeKind::None) {
-                    if (!std::holds_alternative<FeConstantExpr>(ret->value->kind)) {
+            } else if (const auto* ret = std::get_if<MirReturnStmt>(&stmt.kind)) {
+                if (ret->value && ret->value->type.kind == MirTypeKind::None) {
+                    if (!std::holds_alternative<MirConstantExpr>(ret->value->kind)) {
                         TYSOR_ASSIGN_OR_RETURN(std::size_t valueId, lower_expr(ret->value, graph));
                         (void)valueId;
                     }
@@ -137,8 +137,8 @@ public:
                 }
                 TYSOR_ASSIGN_OR_RETURN(std::size_t output_id, lower_expr(ret->value, graph));
                 graph.outputs.push_back(output_id);
-            } else if (const auto* expr_stmt = std::get_if<FeExprStmt>(&stmt.kind)) {
-                if (is_frontend_only_expr(expr_stmt->value)) {
+            } else if (const auto* expr_stmt = std::get_if<MirExprStmt>(&stmt.kind)) {
+                if (is_mir_only_expr(expr_stmt->value)) {
                     continue;
                 }
                 TYSOR_ASSIGN_OR_RETURN(std::size_t valueId, lower_expr(expr_stmt->value, graph));
@@ -153,17 +153,17 @@ public:
     }
 
 private:
-    const FeCallableT& callable_;
+    const MirCallableT& callable_;
     bool isLayer_ = false;
 
-    std::variant<std::size_t, Diagnostic> lowerConstantExpr(const FeConstantExpr& constant, const FeType& type, Graph& graph) const {
+    std::variant<std::size_t, Diagnostic> lowerConstantExpr(const MirConstantExpr& constant, const MirType& type, Graph& graph) const {
         const std::size_t output = graph_detail::append_value(graph, std::string{}, type, false);
         GraphNode node{
             GraphNodeKind::Constant,
             output,
             std::string{},
             std::nullopt,
-            FeBinaryOp::Add,
+            MirBinaryOp::Add,
             constant.value,
             {},
         };
@@ -171,11 +171,11 @@ private:
         return output;
     }
 
-    std::variant<std::size_t, Diagnostic> lowerVarExpr(const FeVarExpr& var, const Graph& graph) const {
+    std::variant<std::size_t, Diagnostic> lowerVarExpr(const MirVarExpr& var, const Graph& graph) const {
         return lookup_named_value(var.symbol, graph);
     }
 
-    std::variant<std::size_t, Diagnostic> lowerBinaryExpr(const FeBinaryExpr& binary, const FeType& type, Graph& graph) const {
+    std::variant<std::size_t, Diagnostic> lowerBinaryExpr(const MirBinaryExpr& binary, const MirType& type, Graph& graph) const {
         TYSOR_ASSIGN_OR_RETURN(std::size_t lhs, lower_expr(binary.lhs, graph));
         TYSOR_ASSIGN_OR_RETURN(std::size_t rhs, lower_expr(binary.rhs, graph));
         const std::size_t output = graph_detail::append_value(graph, std::string{}, type, false);
@@ -185,35 +185,35 @@ private:
             std::string{},
             std::nullopt,
             binary.op,
-            FeValue::none(),
+            MirValue::none(),
             {lhs, rhs},
         };
         TYSOR_RETURN_IF_ERROR(graph_detail::append_node(graph, std::move(node)));
         return output;
     }
 
-    std::variant<std::size_t, Diagnostic> lowerCallExpr(const FeCallExpr& call, const FeType& type, Graph& graph) const {
+    std::variant<std::size_t, Diagnostic> lowerCallExpr(const MirCallExpr& call, const MirType& type, Graph& graph) const {
         if (identifiesOp(call.callee, OpId::Tensor)) {
             if (call.args.size() != 1) {
                 return graph_detail::graph_error("tensor() expects exactly 1 list argument");
             }
             std::vector<std::int64_t> shape;
-            std::vector<FeValue> flat_values;
+            std::vector<MirValue> flat_values;
             TYSOR_RETURN_IF_ERROR(extract_tensor_literal(call.args[0].value, shape, flat_values));
             std::vector<GraphDim> dims;
             dims.reserve(shape.size());
             for (const std::int64_t dim : shape) {
                 dims.push_back(GraphDim::known(dim));
             }
-            FeType tensor_fe_type = type;
-            if (tensor_fe_type.kind != FeTypeKind::Tensor) {
-                tensor_fe_type = FeType::tensor("float32", std::nullopt, static_cast<int>(shape.size()));
-            } else if (!tensor_fe_type.tensorDtype) {
-                tensor_fe_type.tensorDtype = std::string("float32");
+            MirType tensor_mir_type = type;
+            if (tensor_mir_type.kind != MirTypeKind::Tensor) {
+                tensor_mir_type = MirType::tensor("float32", std::nullopt, static_cast<int>(shape.size()));
+            } else if (!tensor_mir_type.tensorDtype) {
+                tensor_mir_type.tensorDtype = std::string("float32");
             }
-            const std::size_t output = graph_detail::append_value(graph, std::string{}, tensor_fe_type, false);
+            const std::size_t output = graph_detail::append_value(graph, std::string{}, tensor_mir_type, false);
             graph.values[output].tensorType = GraphTensorType{
-                tensor_fe_type.tensorDtype.value_or("float32"),
+                tensor_mir_type.tensorDtype.value_or("float32"),
                 std::move(dims),
                 true,
             };
@@ -222,8 +222,8 @@ private:
                 output,
                 call.callee,
                 graph_detail::graph_op_id_name(call.callee),
-                FeBinaryOp::Add,
-                FeValue::listValue(std::move(flat_values)),
+                MirBinaryOp::Add,
+                MirValue::listValue(std::move(flat_values)),
                 {},
             };
             TYSOR_RETURN_IF_ERROR(graph_detail::append_node(graph, std::move(node)));
@@ -235,7 +235,7 @@ private:
             inputs.push_back(lowered);
         }
         const std::size_t output = graph_detail::append_value(graph, std::string{}, type, false);
-        const bool is_ctor = type.kind == FeTypeKind::Callable || isCallableLibraryOp(call.callee);
+        const bool is_ctor = type.kind == MirTypeKind::Callable || isCallableLibraryOp(call.callee);
         GraphNodeKind kind = is_ctor
             ? GraphNodeKind::LibraryCtor
             : (isPrimitiveTensorOp(call.callee) ? GraphNodeKind::PrimitiveCall : GraphNodeKind::LibraryCall);
@@ -244,15 +244,15 @@ private:
             output,
             call.callee,
             graph_detail::graph_op_id_name(call.callee),
-            FeBinaryOp::Add,
-            FeValue::none(),
+            MirBinaryOp::Add,
+            MirValue::none(),
             std::move(inputs),
         };
         TYSOR_RETURN_IF_ERROR(graph_detail::append_node(graph, std::move(node)));
         return output;
     }
 
-    std::variant<std::size_t, Diagnostic> lowerApplyExpr(const FeApplyExpr& apply, const FeType& type, Graph& graph) const {
+    std::variant<std::size_t, Diagnostic> lowerApplyExpr(const MirApplyExpr& apply, const MirType& type, Graph& graph) const {
         std::vector<std::size_t> inputs;
         TYSOR_ASSIGN_OR_RETURN(std::size_t callee, lower_expr(apply.callee, graph));
         inputs.push_back(callee);
@@ -273,34 +273,34 @@ private:
             output,
             std::string{},
             std::nullopt,
-            FeBinaryOp::Add,
-            FeValue::none(),
+            MirBinaryOp::Add,
+            MirValue::none(),
             std::move(inputs),
         };
         TYSOR_RETURN_IF_ERROR(graph_detail::append_node(graph, std::move(node)));
         return output;
     }
 
-    std::variant<std::size_t, Diagnostic> lower_expr(const FeExprPtr& expr, Graph& graph) const {
+    std::variant<std::size_t, Diagnostic> lower_expr(const MirExprPtr& expr, Graph& graph) const {
         if (!expr) {
             return graph_detail::graph_error("Graph builder expected expression");
         }
-        if (const auto* constant = std::get_if<FeConstantExpr>(&expr->kind)) {
+        if (const auto* constant = std::get_if<MirConstantExpr>(&expr->kind)) {
             return lowerConstantExpr(*constant, expr->type, graph);
         }
-        if (const auto* var = std::get_if<FeVarExpr>(&expr->kind)) {
+        if (const auto* var = std::get_if<MirVarExpr>(&expr->kind)) {
             return lowerVarExpr(*var, graph);
         }
-        if (const auto* binary = std::get_if<FeBinaryExpr>(&expr->kind)) {
+        if (const auto* binary = std::get_if<MirBinaryExpr>(&expr->kind)) {
             return lowerBinaryExpr(*binary, expr->type, graph);
         }
-        if (const auto* call = std::get_if<FeCallExpr>(&expr->kind)) {
+        if (const auto* call = std::get_if<MirCallExpr>(&expr->kind)) {
             return lowerCallExpr(*call, expr->type, graph);
         }
-        if (const auto* apply = std::get_if<FeApplyExpr>(&expr->kind)) {
+        if (const auto* apply = std::get_if<MirApplyExpr>(&expr->kind)) {
             return lowerApplyExpr(*apply, expr->type, graph);
         }
-        if (std::holds_alternative<FeListExpr>(expr->kind)) {
+        if (std::holds_alternative<MirListExpr>(expr->kind)) {
             return graph_detail::graph_error("Graph builder does not support list expressions yet");
         }
         return graph_detail::graph_error("Graph builder does not support this FE expression kind yet");
@@ -317,15 +317,15 @@ private:
 
 } // namespace
 
-GraphResult buildGraphFunction(const FeFunction& function) {
-    return GraphBuilder<FeFunction>(function, false).build();
+GraphResult buildGraphFunction(const MirFunction& function) {
+    return GraphBuilder<MirFunction>(function, false).build();
 }
 
-GraphResult buildGraphLayer(const FeLayer& layer) {
-    return GraphBuilder<FeLayer>(layer, true).build();
+GraphResult buildGraphLayer(const MirLayer& layer) {
+    return GraphBuilder<MirLayer>(layer, true).build();
 }
 
-std::variant<GraphModule, Diagnostic> buildGraphModule(const LoweredModule& module) {
+std::variant<GraphModule, Diagnostic> buildGraphModule(const MirModule& module) {
     GraphModule graph_module;
     for (const auto& layer : module.layers) {
         auto graph = buildGraphLayer(layer);

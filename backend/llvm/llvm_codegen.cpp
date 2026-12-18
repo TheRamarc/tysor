@@ -95,41 +95,41 @@ struct EnumMeta {
 };
 
 struct StructMeta {
-  const FeStructDecl* decl = nullptr;
+  const MirStructDecl* decl = nullptr;
   std::string ll_name;
   std::unordered_map<std::string, std::size_t> field_indices;
 };
 
 struct CallableMeta {
   std::string name;
-  FeType return_type;
-  std::vector<std::pair<std::string, FeType>> params;
-  const std::vector<FeStmt>* body = nullptr;
+  MirType return_type;
+  std::vector<std::pair<std::string, MirType>> params;
+  const std::vector<MirStmt>* body = nullptr;
 };
 
 struct ValueRef {
   std::string reg;
   std::string ll_ty;
-  FeType fe_ty;
+  MirType mir_ty;
 };
 
 struct SlotRef {
   std::string ptr_reg;
   std::string ll_ty;
-  FeType fe_ty;
+  MirType mir_ty;
   bool is_global = false;
 };
 
 struct FlattenedTensorLiteral {
   std::vector<std::int64_t> dims;
-  std::vector<FeExprPtr> leaves;
+  std::vector<MirExprPtr> leaves;
 };
 
-std::optional<double> eval_static_number(FeExprPtr expr) {
+std::optional<double> eval_static_number(MirExprPtr expr) {
   if (expr == nullptr) {
     return std::nullopt;
   }
-  if (const auto* c = std::get_if<FeConstantExpr>(&expr->kind)) {
+  if (const auto* c = std::get_if<MirConstantExpr>(&expr->kind)) {
     if (const auto* iv = std::get_if<std::int64_t>(&c->value.value)) {
       return static_cast<double>(*iv);
     }
@@ -137,18 +137,18 @@ std::optional<double> eval_static_number(FeExprPtr expr) {
       return *dv;
     }
   }
-  if (const auto* b = std::get_if<FeBinaryExpr>(&expr->kind)) {
+  if (const auto* b = std::get_if<MirBinaryExpr>(&expr->kind)) {
     auto lhs = eval_static_number(b->lhs);
     auto rhs = eval_static_number(b->rhs);
     if (lhs && rhs) {
       switch (b->op) {
-      case FeBinaryOp::Add:
+      case MirBinaryOp::Add:
         return *lhs + *rhs;
-      case FeBinaryOp::Sub:
+      case MirBinaryOp::Sub:
         return *lhs - *rhs;
-      case FeBinaryOp::Mul:
+      case MirBinaryOp::Mul:
         return *lhs * *rhs;
-      case FeBinaryOp::Div:
+      case MirBinaryOp::Div:
         if (*rhs != 0.0) {
           return *lhs / *rhs;
         }
@@ -187,12 +187,12 @@ std::optional<std::vector<std::int64_t>> parse_shape_expr(const std::string& raw
   return dims;
 }
 
-std::optional<std::string> flatten_tensor_literal(FeExprPtr expr,
+std::optional<std::string> flatten_tensor_literal(MirExprPtr expr,
                                                   FlattenedTensorLiteral& out) {
   if (expr == nullptr) {
     return "tensor() expects a list literal argument";
   }
-  const auto* list = std::get_if<FeListExpr>(&expr->kind);
+  const auto* list = std::get_if<MirListExpr>(&expr->kind);
   if (list == nullptr) {
     return "tensor() expects a list literal argument";
   }
@@ -201,11 +201,11 @@ std::optional<std::string> flatten_tensor_literal(FeExprPtr expr,
   }
   const bool first_is_list =
       list->elements.front() != nullptr &&
-      std::holds_alternative<FeListExpr>(list->elements.front()->kind);
+      std::holds_alternative<MirListExpr>(list->elements.front()->kind);
   out.dims.push_back(static_cast<std::int64_t>(list->elements.size()));
   if (!first_is_list) {
-    for (FeExprPtr elem : list->elements) {
-      if (elem == nullptr || std::holds_alternative<FeListExpr>(elem->kind)) {
+    for (MirExprPtr elem : list->elements) {
+      if (elem == nullptr || std::holds_alternative<MirListExpr>(elem->kind)) {
         return "tensor() nested lists must have uniform depth";
       }
       out.leaves.push_back(elem);
@@ -214,8 +214,8 @@ std::optional<std::string> flatten_tensor_literal(FeExprPtr expr,
   }
 
   std::optional<std::vector<std::int64_t>> expected_sub_dims;
-  for (FeExprPtr elem : list->elements) {
-    if (elem == nullptr || !std::holds_alternative<FeListExpr>(elem->kind)) {
+  for (MirExprPtr elem : list->elements) {
+    if (elem == nullptr || !std::holds_alternative<MirListExpr>(elem->kind)) {
       return "tensor() nested lists must have uniform depth";
     }
     FlattenedTensorLiteral sub;
@@ -238,7 +238,7 @@ std::optional<std::string> flatten_tensor_literal(FeExprPtr expr,
 
 class LlvmCodeGenerator {
 public:
-  explicit LlvmCodeGenerator(const LoweredModule& module) : module_(module) {}
+  explicit LlvmCodeGenerator(const MirModule& module) : module_(module) {}
 
   std::variant<std::string, Diagnostic>
   generate(const std::string& entry_name,
@@ -302,7 +302,7 @@ public:
   }
 
 private:
-  const LoweredModule& module_;
+  const MirModule& module_;
   std::optional<Diagnostic> error_;
 
   std::unordered_map<std::string, EnumMeta> enums_;
@@ -338,7 +338,7 @@ private:
   std::size_t var_counter_ = 0;
   std::string current_bb_;
   bool terminated_ = false;
-  FeType current_ret_type_ = FeType::none();
+  MirType current_ret_type_ = MirType::none();
   std::vector<std::map<std::string, SlotRef>> scopes_;
   std::vector<std::pair<std::string, std::size_t>> break_targets_;
 
@@ -377,21 +377,21 @@ private:
     return sym;
   }
 
-  std::string ll_val_type(const FeType& t) {
+  std::string ll_val_type(const MirType& t) {
     switch (t.kind) {
-    case FeTypeKind::Int:
-    case FeTypeKind::Enum:
+    case MirTypeKind::Int:
+    case MirTypeKind::Enum:
       return "i64";
-    case FeTypeKind::Float:
+    case MirTypeKind::Float:
       return "double";
-    case FeTypeKind::Bool:
+    case MirTypeKind::Bool:
       return "i1";
-    case FeTypeKind::Str:
-    case FeTypeKind::Tensor:
-    case FeTypeKind::List:
-    case FeTypeKind::Callable:
+    case MirTypeKind::Str:
+    case MirTypeKind::Tensor:
+    case MirTypeKind::List:
+    case MirTypeKind::Callable:
       return "ptr";
-    case FeTypeKind::Struct: {
+    case MirTypeKind::Struct: {
       if (t.structName) {
         auto it = structs_.find(*t.structName);
         if (it != structs_.end()) {
@@ -401,7 +401,7 @@ private:
       fail("Unknown struct type in LLVM codegen");
       return "i64";
     }
-    case FeTypeKind::Tuple: {
+    case MirTypeKind::Tuple: {
       if (t.elements.empty()) {
         return "{ i8 }";
       }
@@ -415,38 +415,38 @@ private:
       out += " }";
       return out;
     }
-    case FeTypeKind::None:
-    case FeTypeKind::Unknown:
+    case MirTypeKind::None:
+    case MirTypeKind::Unknown:
       return "i64";
     }
     return "i64";
   }
 
-  std::string ll_ret_type(const FeType& t) {
-    if (t.kind == FeTypeKind::None || t.kind == FeTypeKind::Unknown) {
+  std::string ll_ret_type(const MirType& t) {
+    if (t.kind == MirTypeKind::None || t.kind == MirTypeKind::Unknown) {
       return "void";
     }
     return ll_val_type(t);
   }
 
-  std::string zero_init_literal(const FeType& t) {
+  std::string zero_init_literal(const MirType& t) {
     switch (t.kind) {
-    case FeTypeKind::Int:
-    case FeTypeKind::Enum:
-    case FeTypeKind::None:
-    case FeTypeKind::Unknown:
+    case MirTypeKind::Int:
+    case MirTypeKind::Enum:
+    case MirTypeKind::None:
+    case MirTypeKind::Unknown:
       return "0";
-    case FeTypeKind::Float:
+    case MirTypeKind::Float:
       return "0.0";
-    case FeTypeKind::Bool:
+    case MirTypeKind::Bool:
       return "false";
-    case FeTypeKind::Str:
-    case FeTypeKind::Tensor:
-    case FeTypeKind::List:
-    case FeTypeKind::Callable:
+    case MirTypeKind::Str:
+    case MirTypeKind::Tensor:
+    case MirTypeKind::List:
+    case MirTypeKind::Callable:
       return "null";
-    case FeTypeKind::Struct:
-    case FeTypeKind::Tuple:
+    case MirTypeKind::Struct:
+    case MirTypeKind::Tuple:
       return "zeroinitializer";
     }
     return "0";
@@ -490,7 +490,7 @@ private:
       }
       visiting.insert(name);
       for (const auto& field : it->second.decl->fields) {
-        if (field.type.kind == FeTypeKind::Struct && field.type.structName) {
+        if (field.type.kind == MirTypeKind::Struct && field.type.structName) {
           self(self, *field.type.structName);
         }
       }
@@ -650,7 +650,7 @@ private:
     }
   }
 
-  void reset_fn_state(const FeType& ret_ty) {
+  void reset_fn_state(const MirType& ret_ty) {
     fn_allocas_.str("");
     fn_allocas_.clear();
     fn_body_.str("");
@@ -666,7 +666,7 @@ private:
     break_targets_.clear();
   }
 
-  SlotRef alloc_local_slot(const std::string& name, const FeType& ty,
+  SlotRef alloc_local_slot(const std::string& name, const MirType& ty,
                            bool zero_init = true) {
     std::string ll_ty = ll_val_type(ty);
     std::string reg = "%" + sanitize_ident(name) + ".slot." +
@@ -679,14 +679,14 @@ private:
     return SlotRef{reg, ll_ty, ty, false};
   }
 
-  bool type_has_handles(const FeType& t) {
+  bool type_has_handles(const MirType& t) {
     switch (t.kind) {
-    case FeTypeKind::Str:
-    case FeTypeKind::Tensor:
-    case FeTypeKind::List:
-    case FeTypeKind::Callable:
+    case MirTypeKind::Str:
+    case MirTypeKind::Tensor:
+    case MirTypeKind::List:
+    case MirTypeKind::Callable:
       return true;
-    case FeTypeKind::Struct: {
+    case MirTypeKind::Struct: {
       if (!t.structName) {
         return false;
       }
@@ -708,7 +708,7 @@ private:
       struct_has_handles_cache_[*t.structName] = has;
       return has;
     }
-    case FeTypeKind::Tuple:
+    case MirTypeKind::Tuple:
       for (const auto& elem : t.elements) {
         if (type_has_handles(elem)) {
           return true;
@@ -721,62 +721,62 @@ private:
   }
 
   void emit_retain_value(const ValueRef& val) {
-    if (!type_has_handles(val.fe_ty)) {
+    if (!type_has_handles(val.mir_ty)) {
       return;
     }
-    if (val.fe_ty.kind == FeTypeKind::Str ||
-        val.fe_ty.kind == FeTypeKind::Tensor ||
-        val.fe_ty.kind == FeTypeKind::List ||
-        val.fe_ty.kind == FeTypeKind::Callable) {
+    if (val.mir_ty.kind == MirTypeKind::Str ||
+        val.mir_ty.kind == MirTypeKind::Tensor ||
+        val.mir_ty.kind == MirTypeKind::List ||
+        val.mir_ty.kind == MirTypeKind::Callable) {
       fn_body_ << "  call void @tysor_rt_retain(ptr " << val.reg << ")\n";
       return;
     }
-    if (val.fe_ty.kind == FeTypeKind::Struct && val.fe_ty.structName) {
-      struct_arc_needed_.insert(*val.fe_ty.structName);
+    if (val.mir_ty.kind == MirTypeKind::Struct && val.mir_ty.structName) {
+      struct_arc_needed_.insert(*val.mir_ty.structName);
       fn_body_ << "  call void @__tysor_retain_"
-               << sanitize_ident(*val.fe_ty.structName) << "(" << val.ll_ty
+               << sanitize_ident(*val.mir_ty.structName) << "(" << val.ll_ty
                << " " << val.reg << ")\n";
       return;
     }
-    if (val.fe_ty.kind == FeTypeKind::Tuple) {
-      for (std::size_t i = 0; i < val.fe_ty.elements.size(); ++i) {
-        if (type_has_handles(val.fe_ty.elements[i])) {
+    if (val.mir_ty.kind == MirTypeKind::Tuple) {
+      for (std::size_t i = 0; i < val.mir_ty.elements.size(); ++i) {
+        if (type_has_handles(val.mir_ty.elements[i])) {
           std::string ev = fresh_tmp("tret");
-          std::string ety = ll_val_type(val.fe_ty.elements[i]);
+          std::string ety = ll_val_type(val.mir_ty.elements[i]);
           fn_body_ << "  " << ev << " = extractvalue " << val.ll_ty << " "
                    << val.reg << ", " << i << "\n";
-          emit_retain_value(ValueRef{ev, ety, val.fe_ty.elements[i]});
+          emit_retain_value(ValueRef{ev, ety, val.mir_ty.elements[i]});
         }
       }
     }
   }
 
   void emit_release_value(const ValueRef& val) {
-    if (!type_has_handles(val.fe_ty)) {
+    if (!type_has_handles(val.mir_ty)) {
       return;
     }
-    if (val.fe_ty.kind == FeTypeKind::Str ||
-        val.fe_ty.kind == FeTypeKind::Tensor ||
-        val.fe_ty.kind == FeTypeKind::List ||
-        val.fe_ty.kind == FeTypeKind::Callable) {
+    if (val.mir_ty.kind == MirTypeKind::Str ||
+        val.mir_ty.kind == MirTypeKind::Tensor ||
+        val.mir_ty.kind == MirTypeKind::List ||
+        val.mir_ty.kind == MirTypeKind::Callable) {
       fn_body_ << "  call void @tysor_rt_release(ptr " << val.reg << ")\n";
       return;
     }
-    if (val.fe_ty.kind == FeTypeKind::Struct && val.fe_ty.structName) {
-      struct_arc_needed_.insert(*val.fe_ty.structName);
+    if (val.mir_ty.kind == MirTypeKind::Struct && val.mir_ty.structName) {
+      struct_arc_needed_.insert(*val.mir_ty.structName);
       fn_body_ << "  call void @__tysor_release_"
-               << sanitize_ident(*val.fe_ty.structName) << "(" << val.ll_ty
+               << sanitize_ident(*val.mir_ty.structName) << "(" << val.ll_ty
                << " " << val.reg << ")\n";
       return;
     }
-    if (val.fe_ty.kind == FeTypeKind::Tuple) {
-      for (std::size_t i = 0; i < val.fe_ty.elements.size(); ++i) {
-        if (type_has_handles(val.fe_ty.elements[i])) {
+    if (val.mir_ty.kind == MirTypeKind::Tuple) {
+      for (std::size_t i = 0; i < val.mir_ty.elements.size(); ++i) {
+        if (type_has_handles(val.mir_ty.elements[i])) {
           std::string ev = fresh_tmp("trel");
-          std::string ety = ll_val_type(val.fe_ty.elements[i]);
+          std::string ety = ll_val_type(val.mir_ty.elements[i]);
           fn_body_ << "  " << ev << " = extractvalue " << val.ll_ty << " "
                    << val.reg << ", " << i << "\n";
-          emit_release_value(ValueRef{ev, ety, val.fe_ty.elements[i]});
+          emit_release_value(ValueRef{ev, ety, val.mir_ty.elements[i]});
         }
       }
     }
@@ -786,16 +786,16 @@ private:
                           bool zero_slots) {
     for (const auto& [name, slot] : scope) {
       (void)name;
-      if (!type_has_handles(slot.fe_ty)) {
+      if (!type_has_handles(slot.mir_ty)) {
         continue;
       }
       std::string cur = fresh_tmp("rel");
       fn_body_ << "  " << cur << " = load " << slot.ll_ty << ", ptr "
                << slot.ptr_reg << "\n";
-      emit_release_value(ValueRef{cur, slot.ll_ty, slot.fe_ty});
+      emit_release_value(ValueRef{cur, slot.ll_ty, slot.mir_ty});
       if (zero_slots) {
         fn_body_ << "  store " << slot.ll_ty << " "
-                 << zero_init_literal(slot.fe_ty) << ", ptr " << slot.ptr_reg
+                 << zero_init_literal(slot.mir_ty) << ", ptr " << slot.ptr_reg
                  << "\n";
       }
     }
@@ -807,19 +807,19 @@ private:
     }
   }
 
-  std::pair<std::string, std::string> list_callbacks(const FeType& list_ty) {
+  std::pair<std::string, std::string> list_callbacks(const MirType& list_ty) {
     if (list_ty.elements.empty()) {
       return {"ptr null", "ptr null"};
     }
-    const FeType& elem_ty = list_ty.elements.front();
-    if (elem_ty.kind == FeTypeKind::Str || elem_ty.kind == FeTypeKind::Tensor ||
-        elem_ty.kind == FeTypeKind::List ||
-        elem_ty.kind == FeTypeKind::Callable) {
+    const MirType& elem_ty = list_ty.elements.front();
+    if (elem_ty.kind == MirTypeKind::Str || elem_ty.kind == MirTypeKind::Tensor ||
+        elem_ty.kind == MirTypeKind::List ||
+        elem_ty.kind == MirTypeKind::Callable) {
       return {"ptr @tysor_rt_handle_retain_elem",
               "ptr @tysor_rt_handle_release_elem"};
     }
-    if (elem_ty.kind == FeTypeKind::Struct ||
-        elem_ty.kind == FeTypeKind::Tuple) {
+    if (elem_ty.kind == MirTypeKind::Struct ||
+        elem_ty.kind == MirTypeKind::Tuple) {
       return {"ptr @tysor_rt_box_retain_elem",
               "ptr @tysor_rt_box_release_elem"};
     }
@@ -841,13 +841,13 @@ private:
   }
 
   void emit_globals_init() {
-    reset_fn_state(FeType::none());
+    reset_fn_state(MirType::none());
     begin_block("init");
     for (const auto& stmt : module_.globals) {
-      if (const auto* vd = std::get_if<FeVarDeclStmt>(&stmt.kind)) {
-        FeType var_ty = vd->type;
-        if ((var_ty.kind == FeTypeKind::Unknown ||
-             var_ty.kind == FeTypeKind::None) &&
+      if (const auto* vd = std::get_if<MirVarDeclStmt>(&stmt.kind)) {
+        MirType var_ty = vd->type;
+        if ((var_ty.kind == MirTypeKind::Unknown ||
+             var_ty.kind == MirTypeKind::None) &&
             vd->hasValue && vd->value != nullptr) {
           var_ty = vd->value->type;
         }
@@ -862,10 +862,10 @@ private:
           fn_body_ << "  store " << slot.ll_ty << " " << v.reg << ", ptr "
                    << slot.ptr_reg << "\n";
         }
-      } else if (const auto* as = std::get_if<FeAssignStmt>(&stmt.kind)) {
+      } else if (const auto* as = std::get_if<MirAssignStmt>(&stmt.kind)) {
         auto slot_opt = lookup_slot(as->name);
         if (!slot_opt) {
-          FeType ty = as->value != nullptr ? as->value->type : FeType::intType();
+          MirType ty = as->value != nullptr ? as->value->type : MirType::intType();
           std::string g_reg = "@tysor_g_" + sanitize_ident(as->name);
           std::string ll_ty = ll_val_type(ty);
           globals_ << g_reg << " = internal global " << ll_ty << " "
@@ -874,14 +874,14 @@ private:
           global_slots_[as->name] = slot;
           slot_opt = slot;
         }
-        ValueRef v = emit_expr(as->value, slot_opt->fe_ty);
-        if (type_has_handles(slot_opt->fe_ty)) {
+        ValueRef v = emit_expr(as->value, slot_opt->mir_ty);
+        if (type_has_handles(slot_opt->mir_ty)) {
           std::string old = fresh_tmp("gold");
           fn_body_ << "  " << old << " = load " << slot_opt->ll_ty << ", ptr "
                    << slot_opt->ptr_reg << "\n";
           fn_body_ << "  store " << slot_opt->ll_ty << " " << v.reg << ", ptr "
                    << slot_opt->ptr_reg << "\n";
-          emit_release_value(ValueRef{old, slot_opt->ll_ty, slot_opt->fe_ty});
+          emit_release_value(ValueRef{old, slot_opt->ll_ty, slot_opt->mir_ty});
         } else {
           fn_body_ << "  store " << slot_opt->ll_ty << " " << v.reg << ", ptr "
                    << slot_opt->ptr_reg << "\n";
@@ -937,8 +937,8 @@ private:
     }
     if (!terminated_) {
       emit_release_scopes_down_to(0, false);
-      if (cm.return_type.kind == FeTypeKind::None ||
-          cm.return_type.kind == FeTypeKind::Unknown) {
+      if (cm.return_type.kind == MirTypeKind::None ||
+          cm.return_type.kind == MirTypeKind::Unknown) {
         fn_body_ << "  ret void\n";
       } else {
         fn_body_ << "  ret " << ll_val_type(cm.return_type) << " "
@@ -968,7 +968,7 @@ private:
       }
       const StructMeta& sm = it->second;
       std::size_t before_count = struct_eq_needed_.size();
-      reset_fn_state(FeType::boolType());
+      reset_fn_state(MirType::boolType());
       std::string fn_sym = "@__tysor_eq_" + sanitize_ident(name);
       funcs_ << "define internal i1 " << fn_sym << "(" << sm.ll_name << " %a, "
              << sm.ll_name << " %b) {\nentry:\n";
@@ -979,7 +979,7 @@ private:
       fn_allocas_ << "  " << sb << " = alloca " << sm.ll_name << "\n";
       fn_allocas_ << "  store " << sm.ll_name << " %b, ptr " << sb << "\n";
       begin_block("cmp");
-      ValueRef acc{"true", "i1", FeType::boolType()};
+      ValueRef acc{"true", "i1", MirType::boolType()};
       for (std::size_t i = 0; i < sm.decl->fields.size(); ++i) {
         const auto& f = sm.decl->fields[i];
         std::string fty = ll_val_type(f.type);
@@ -1030,7 +1030,7 @@ private:
       }
       const StructMeta& sm = it->second;
       std::size_t before_count = struct_print_needed_.size();
-      reset_fn_state(FeType::none());
+      reset_fn_state(MirType::none());
       std::string fn_sym = "@__tysor_print_" + sanitize_ident(name);
       funcs_ << "define internal void " << fn_sym << "(" << sm.ll_name
              << " %val) {\nentry:\n";
@@ -1086,7 +1086,7 @@ private:
       if (!emitted_arc.count(name) && struct_arc_needed_.count(name)) {
         emitted_arc.insert(name);
         // Emit retain helper
-        reset_fn_state(FeType::none());
+        reset_fn_state(MirType::none());
         std::string ret_sym = "@__tysor_retain_" + sanitize_ident(name);
         funcs_ << "define internal void " << ret_sym << "(" << sm.ll_name
                << " %val) {\nentry:\n";
@@ -1106,7 +1106,7 @@ private:
                << fn_body_.str() << "}\n\n";
 
         // Emit release helper
-        reset_fn_state(FeType::none());
+        reset_fn_state(MirType::none());
         std::string rel_sym = "@__tysor_release_" + sanitize_ident(name);
         funcs_ << "define internal void " << rel_sym << "(" << sm.ll_name
                << " %val) {\nentry:\n";
@@ -1128,7 +1128,7 @@ private:
 
       if (!emitted_box.count(name) && struct_box_dtor_needed_.count(name)) {
         emitted_box.insert(name);
-        reset_fn_state(FeType::none());
+        reset_fn_state(MirType::none());
         std::string dtor_sym = "@__tysor_box_dtor_" + sanitize_ident(name);
         funcs_ << "define internal void " << dtor_sym
                << "(ptr %payload) {\nentry:\n";
@@ -1136,7 +1136,7 @@ private:
         std::string sv = fresh_tmp("boxv");
         fn_body_ << "  " << sv << " = load " << sm.ll_name << ", ptr %payload\n";
         emit_release_value(
-            ValueRef{sv, sm.ll_name, FeType::structType(name)});
+            ValueRef{sv, sm.ll_name, MirType::structType(name)});
         fn_body_ << "  ret void\n";
         funcs_ << fn_allocas_.str() << "  br label %dtor\n"
                << fn_body_.str() << "}\n\n";
@@ -1152,13 +1152,13 @@ private:
     }
   }
 
-  ValueRef coerce_value(const ValueRef& val, const FeType& target) {
-    if (target.kind == FeTypeKind::Float && val.fe_ty.kind == FeTypeKind::Int) {
+  ValueRef coerce_value(const ValueRef& val, const MirType& target) {
+    if (target.kind == MirTypeKind::Float && val.mir_ty.kind == MirTypeKind::Int) {
       std::string r = fresh_tmp("fp");
       fn_body_ << "  " << r << " = sitofp i64 " << val.reg << " to double\n";
       return ValueRef{r, "double", target};
     }
-    if (target.kind == FeTypeKind::Bool && val.fe_ty.kind == FeTypeKind::Int) {
+    if (target.kind == MirTypeKind::Bool && val.mir_ty.kind == MirTypeKind::Int) {
       std::string r = fresh_tmp("b");
       fn_body_ << "  " << r << " = icmp ne i64 " << val.reg << ", 0\n";
       return ValueRef{r, "i1", target};
@@ -1167,42 +1167,42 @@ private:
   }
 
   ValueRef pack_to_i64(const ValueRef& val) {
-    switch (val.fe_ty.kind) {
-    case FeTypeKind::Int:
-    case FeTypeKind::Enum:
-    case FeTypeKind::None:
-    case FeTypeKind::Unknown:
-      return ValueRef{val.reg, "i64", FeType::intType()};
-    case FeTypeKind::Float: {
+    switch (val.mir_ty.kind) {
+    case MirTypeKind::Int:
+    case MirTypeKind::Enum:
+    case MirTypeKind::None:
+    case MirTypeKind::Unknown:
+      return ValueRef{val.reg, "i64", MirType::intType()};
+    case MirTypeKind::Float: {
       std::string r = fresh_tmp("bits");
       fn_body_ << "  " << r << " = bitcast double " << val.reg << " to i64\n";
-      return ValueRef{r, "i64", FeType::intType()};
+      return ValueRef{r, "i64", MirType::intType()};
     }
-    case FeTypeKind::Bool: {
+    case MirTypeKind::Bool: {
       std::string r = fresh_tmp("zext");
       fn_body_ << "  " << r << " = zext i1 " << val.reg << " to i64\n";
-      return ValueRef{r, "i64", FeType::intType()};
+      return ValueRef{r, "i64", MirType::intType()};
     }
-    case FeTypeKind::Str:
-    case FeTypeKind::Tensor:
-    case FeTypeKind::List:
-    case FeTypeKind::Callable: {
+    case MirTypeKind::Str:
+    case MirTypeKind::Tensor:
+    case MirTypeKind::List:
+    case MirTypeKind::Callable: {
       // Moves caller's +1 ownership directly into the list storage.
       std::string r = fresh_tmp("pi");
       fn_body_ << "  " << r << " = ptrtoint ptr " << val.reg << " to i64\n";
-      return ValueRef{r, "i64", FeType::intType()};
+      return ValueRef{r, "i64", MirType::intType()};
     }
-    case FeTypeKind::Struct:
-    case FeTypeKind::Tuple: {
+    case MirTypeKind::Struct:
+    case MirTypeKind::Tuple: {
       std::string sz = fresh_tmp("sz");
       fn_body_ << "  " << sz << " = ptrtoint ptr getelementptr (" << val.ll_ty
                << ", ptr null, i32 1) to i64\n";
       std::string dtor_arg = "ptr null";
-      if (val.fe_ty.kind == FeTypeKind::Struct && val.fe_ty.structName &&
-          type_has_handles(val.fe_ty)) {
-        struct_box_dtor_needed_.insert(*val.fe_ty.structName);
+      if (val.mir_ty.kind == MirTypeKind::Struct && val.mir_ty.structName &&
+          type_has_handles(val.mir_ty)) {
+        struct_box_dtor_needed_.insert(*val.mir_ty.structName);
         dtor_arg =
-            "ptr @__tysor_box_dtor_" + sanitize_ident(*val.fe_ty.structName);
+            "ptr @__tysor_box_dtor_" + sanitize_ident(*val.mir_ty.structName);
       }
       std::string box = fresh_tmp("box");
       fn_body_ << "  " << box << " = call ptr @tysor_rt_box_alloc(i64 " << sz
@@ -1211,34 +1211,34 @@ private:
                << "\n";
       std::string r = fresh_tmp("bi");
       fn_body_ << "  " << r << " = ptrtoint ptr " << box << " to i64\n";
-      return ValueRef{r, "i64", FeType::intType()};
+      return ValueRef{r, "i64", MirType::intType()};
     }
     }
-    return ValueRef{"0", "i64", FeType::intType()};
+    return ValueRef{"0", "i64", MirType::intType()};
   }
 
-  ValueRef unpack_from_i64(const std::string& raw_i64, const FeType& elem_ty,
+  ValueRef unpack_from_i64(const std::string& raw_i64, const MirType& elem_ty,
                            bool retain_result = true) {
     switch (elem_ty.kind) {
-    case FeTypeKind::Int:
-    case FeTypeKind::Enum:
-    case FeTypeKind::None:
-    case FeTypeKind::Unknown:
+    case MirTypeKind::Int:
+    case MirTypeKind::Enum:
+    case MirTypeKind::None:
+    case MirTypeKind::Unknown:
       return ValueRef{raw_i64, "i64", elem_ty};
-    case FeTypeKind::Float: {
+    case MirTypeKind::Float: {
       std::string r = fresh_tmp("unfp");
       fn_body_ << "  " << r << " = bitcast i64 " << raw_i64 << " to double\n";
       return ValueRef{r, "double", elem_ty};
     }
-    case FeTypeKind::Bool: {
+    case MirTypeKind::Bool: {
       std::string r = fresh_tmp("unb");
       fn_body_ << "  " << r << " = trunc i64 " << raw_i64 << " to i1\n";
       return ValueRef{r, "i1", elem_ty};
     }
-    case FeTypeKind::Str:
-    case FeTypeKind::Tensor:
-    case FeTypeKind::List:
-    case FeTypeKind::Callable: {
+    case MirTypeKind::Str:
+    case MirTypeKind::Tensor:
+    case MirTypeKind::List:
+    case MirTypeKind::Callable: {
       std::string r = fresh_tmp("unp");
       fn_body_ << "  " << r << " = inttoptr i64 " << raw_i64 << " to ptr\n";
       ValueRef out{r, "ptr", elem_ty};
@@ -1247,8 +1247,8 @@ private:
       }
       return out;
     }
-    case FeTypeKind::Struct:
-    case FeTypeKind::Tuple: {
+    case MirTypeKind::Struct:
+    case MirTypeKind::Tuple: {
       std::string ty = ll_val_type(elem_ty);
       std::string p = fresh_tmp("unbox");
       fn_body_ << "  " << p << " = inttoptr i64 " << raw_i64 << " to ptr\n";
@@ -1264,7 +1264,7 @@ private:
     return ValueRef{raw_i64, "i64", elem_ty};
   }
 
-  ValueRef emit_zero_value(const FeType& ty) {
+  ValueRef emit_zero_value(const MirType& ty) {
     return ValueRef{zero_init_literal(ty), ll_val_type(ty), ty};
   }
 
@@ -1321,14 +1321,14 @@ private:
     return std::nullopt;
   }
 
-  void emit_stmt(const FeStmt& stmt) {
+  void emit_stmt(const MirStmt& stmt) {
     if (terminated_ || error_) {
       return;
     }
-    if (const auto* vd = std::get_if<FeVarDeclStmt>(&stmt.kind)) {
-      FeType decl_ty = vd->type;
-      if ((decl_ty.kind == FeTypeKind::Unknown ||
-           decl_ty.kind == FeTypeKind::None) &&
+    if (const auto* vd = std::get_if<MirVarDeclStmt>(&stmt.kind)) {
+      MirType decl_ty = vd->type;
+      if ((decl_ty.kind == MirTypeKind::Unknown ||
+           decl_ty.kind == MirTypeKind::None) &&
           vd->hasValue && vd->value != nullptr) {
         decl_ty = vd->value->type;
       }
@@ -1336,19 +1336,19 @@ private:
       bool reused_slot = false;
       auto existing = scopes_.back().find(vd->name);
       if (existing != scopes_.back().end() &&
-          (decl_ty.kind == FeTypeKind::Unknown ||
-           decl_ty.kind == FeTypeKind::None ||
+          (decl_ty.kind == MirTypeKind::Unknown ||
+           decl_ty.kind == MirTypeKind::None ||
            existing->second.ll_ty == ll_val_type(decl_ty))) {
         slot = existing->second;
         reused_slot = true;
       } else if (vd->hasValue && vd->value != nullptr &&
-                 (decl_ty.kind == FeTypeKind::Unknown ||
-                  decl_ty.kind == FeTypeKind::None)) {
+                 (decl_ty.kind == MirTypeKind::Unknown ||
+                  decl_ty.kind == MirTypeKind::None)) {
         ValueRef val = emit_expr(vd->value, std::nullopt);
         if (terminated_ || error_) {
           return;
         }
-        slot = alloc_local_slot(vd->name, val.fe_ty);
+        slot = alloc_local_slot(vd->name, val.mir_ty);
         scopes_.back()[vd->name] = slot;
         fn_body_ << "  store " << slot.ll_ty << " " << val.reg << ", ptr "
                  << slot.ptr_reg << "\n";
@@ -1361,30 +1361,30 @@ private:
         if (reused_slot && try_emit_inplace_list_stmt(slot, vd->value)) {
           return;
         }
-        ValueRef val = emit_expr(vd->value, slot.fe_ty);
+        ValueRef val = emit_expr(vd->value, slot.mir_ty);
         if (terminated_ || error_) {
           return;
         }
-        if (reused_slot && type_has_handles(slot.fe_ty)) {
+        if (reused_slot && type_has_handles(slot.mir_ty)) {
           std::string old = fresh_tmp("old");
           fn_body_ << "  " << old << " = load " << slot.ll_ty << ", ptr "
                    << slot.ptr_reg << "\n";
           fn_body_ << "  store " << slot.ll_ty << " " << val.reg << ", ptr "
                    << slot.ptr_reg << "\n";
-          emit_release_value(ValueRef{old, slot.ll_ty, slot.fe_ty});
+          emit_release_value(ValueRef{old, slot.ll_ty, slot.mir_ty});
         } else {
           fn_body_ << "  store " << slot.ll_ty << " " << val.reg << ", ptr "
                    << slot.ptr_reg << "\n";
         }
       } else {
-        if (reused_slot && type_has_handles(slot.fe_ty)) {
+        if (reused_slot && type_has_handles(slot.mir_ty)) {
           std::string old = fresh_tmp("old");
           fn_body_ << "  " << old << " = load " << slot.ll_ty << ", ptr "
                    << slot.ptr_reg << "\n";
           fn_body_ << "  store " << slot.ll_ty << " "
                    << zero_init_literal(decl_ty) << ", ptr " << slot.ptr_reg
                    << "\n";
-          emit_release_value(ValueRef{old, slot.ll_ty, slot.fe_ty});
+          emit_release_value(ValueRef{old, slot.ll_ty, slot.mir_ty});
         } else {
           fn_body_ << "  store " << slot.ll_ty << " "
                    << zero_init_literal(decl_ty) << ", ptr " << slot.ptr_reg
@@ -1393,14 +1393,14 @@ private:
       }
       return;
     }
-    if (const auto* as = std::get_if<FeAssignStmt>(&stmt.kind)) {
+    if (const auto* as = std::get_if<MirAssignStmt>(&stmt.kind)) {
       auto slot_opt = lookup_slot(as->name);
       if (slot_opt && try_emit_inplace_list_stmt(*slot_opt, as->value)) {
         return;
       }
-      std::optional<FeType> hint;
+      std::optional<MirType> hint;
       if (slot_opt) {
-        hint = slot_opt->fe_ty;
+        hint = slot_opt->mir_ty;
       }
       ValueRef val = emit_expr(as->value, hint);
       if (terminated_ || error_) {
@@ -1408,39 +1408,39 @@ private:
       }
       bool is_new_slot = false;
       if (!slot_opt) {
-        FeType ty = as->value != nullptr &&
-                            as->value->type.kind != FeTypeKind::Unknown &&
-                            as->value->type.kind != FeTypeKind::None
+        MirType ty = as->value != nullptr &&
+                            as->value->type.kind != MirTypeKind::Unknown &&
+                            as->value->type.kind != MirTypeKind::None
                         ? as->value->type
-                        : val.fe_ty;
+                        : val.mir_ty;
         slot_opt = alloc_local_slot(as->name, ty);
         scopes_.back()[as->name] = *slot_opt;
-        val = coerce_value(val, slot_opt->fe_ty);
+        val = coerce_value(val, slot_opt->mir_ty);
         is_new_slot = true;
       }
-      if (!is_new_slot && type_has_handles(slot_opt->fe_ty)) {
+      if (!is_new_slot && type_has_handles(slot_opt->mir_ty)) {
         std::string old = fresh_tmp("old");
         fn_body_ << "  " << old << " = load " << slot_opt->ll_ty << ", ptr "
                  << slot_opt->ptr_reg << "\n";
         fn_body_ << "  store " << slot_opt->ll_ty << " " << val.reg << ", ptr "
                  << slot_opt->ptr_reg << "\n";
-        emit_release_value(ValueRef{old, slot_opt->ll_ty, slot_opt->fe_ty});
+        emit_release_value(ValueRef{old, slot_opt->ll_ty, slot_opt->mir_ty});
       } else {
         fn_body_ << "  store " << slot_opt->ll_ty << " " << val.reg << ", ptr "
                  << slot_opt->ptr_reg << "\n";
       }
       return;
     }
-    if (const auto* fa = std::get_if<FeFieldAssignStmt>(&stmt.kind)) {
+    if (const auto* fa = std::get_if<MirFieldAssignStmt>(&stmt.kind)) {
       auto root_opt = lookup_slot(fa->rootVar);
       if (!root_opt) {
         fail("Field assign on undeclared root variable: " + fa->rootVar);
         return;
       }
       std::string cur_ptr = root_opt->ptr_reg;
-      FeType cur_ty = root_opt->fe_ty;
+      MirType cur_ty = root_opt->mir_ty;
       for (const auto& field_name : fa->fieldPath) {
-        if (cur_ty.kind != FeTypeKind::Struct || !cur_ty.structName) {
+        if (cur_ty.kind != MirTypeKind::Struct || !cur_ty.structName) {
           fail("Field assign target is not a struct");
           return;
         }
@@ -1481,9 +1481,9 @@ private:
       }
       return;
     }
-    if (const auto* ret = std::get_if<FeReturnStmt>(&stmt.kind)) {
-      if (current_ret_type_.kind == FeTypeKind::None ||
-          current_ret_type_.kind == FeTypeKind::Unknown) {
+    if (const auto* ret = std::get_if<MirReturnStmt>(&stmt.kind)) {
+      if (current_ret_type_.kind == MirTypeKind::None ||
+          current_ret_type_.kind == MirTypeKind::Unknown) {
         if (ret->value != nullptr) {
           ValueRef v = emit_expr(ret->value, std::nullopt);
           if (!terminated_ && !error_) {
@@ -1514,7 +1514,7 @@ private:
       terminated_ = true;
       return;
     }
-    if (const auto* es = std::get_if<FeExprStmt>(&stmt.kind)) {
+    if (const auto* es = std::get_if<MirExprStmt>(&stmt.kind)) {
       if (es->value != nullptr) {
         ValueRef v = emit_expr(es->value, std::nullopt);
         if (!terminated_ && !error_) {
@@ -1523,7 +1523,7 @@ private:
       }
       return;
     }
-    if (std::holds_alternative<FeBreakStmt>(stmt.kind)) {
+    if (std::holds_alternative<MirBreakStmt>(stmt.kind)) {
       if (break_targets_.empty()) {
         fail("break statement outside loop");
         return;
@@ -1533,21 +1533,21 @@ private:
       terminated_ = true;
       return;
     }
-    if (const auto* ifs = std::get_if<FeIfStmt>(&stmt.kind)) {
+    if (const auto* ifs = std::get_if<MirIfStmt>(&stmt.kind)) {
       emit_if_stmt(*ifs);
       return;
     }
-    if (const auto* lp = std::get_if<FeLoopStmt>(&stmt.kind)) {
+    if (const auto* lp = std::get_if<MirLoopStmt>(&stmt.kind)) {
       emit_loop_stmt(*lp);
       return;
     }
   }
 
-  bool try_emit_inplace_list_stmt(const SlotRef& dst_slot, FeExprPtr expr) {
-    if (dst_slot.fe_ty.kind != FeTypeKind::List || expr == nullptr) {
+  bool try_emit_inplace_list_stmt(const SlotRef& dst_slot, MirExprPtr expr) {
+    if (dst_slot.mir_ty.kind != MirTypeKind::List || expr == nullptr) {
       return false;
     }
-    const auto* call = std::get_if<FeCallExpr>(&expr->kind);
+    const auto* call = std::get_if<MirCallExpr>(&expr->kind);
     if (call == nullptr) {
       return false;
     }
@@ -1558,7 +1558,7 @@ private:
     if (call->args.empty() || call->args[0].value == nullptr) {
       return false;
     }
-    const auto* var = std::get_if<FeVarExpr>(&call->args[0].value->kind);
+    const auto* var = std::get_if<MirVarExpr>(&call->args[0].value->kind);
     if (var == nullptr) {
       return false;
     }
@@ -1573,9 +1573,9 @@ private:
       if (call->args.size() != 2) {
         return false;
       }
-      std::optional<FeType> elem_hint;
-      if (!dst_slot.fe_ty.elements.empty()) {
-        elem_hint = dst_slot.fe_ty.elements.front();
+      std::optional<MirType> elem_hint;
+      if (!dst_slot.mir_ty.elements.empty()) {
+        elem_hint = dst_slot.mir_ty.elements.front();
       }
       ValueRef item = emit_expr(call->args[1].value, elem_hint);
       ValueRef packed = pack_to_i64(item);
@@ -1592,10 +1592,10 @@ private:
     return true;
   }
 
-  void emit_if_stmt(const FeIfStmt& ifs) {
+  void emit_if_stmt(const MirIfStmt& ifs) {
     struct Branch {
-      FeExprPtr cond;
-      const std::vector<FeStmt>* body;
+      MirExprPtr cond;
+      const std::vector<MirStmt>* body;
     };
     std::vector<Branch> branches;
     branches.push_back({ifs.condition, &ifs.thenBody});
@@ -1616,7 +1616,7 @@ private:
         any_merge = true;
       }
 
-      ValueRef cond = emit_expr(branches[i].cond, FeType::boolType());
+      ValueRef cond = emit_expr(branches[i].cond, MirType::boolType());
       if (terminated_ || error_) {
         return;
       }
@@ -1666,16 +1666,16 @@ private:
     }
   }
 
-  void emit_loop_stmt(const FeLoopStmt& lp) {
+  void emit_loop_stmt(const MirLoopStmt& lp) {
     if (lp.isRange) {
-      ValueRef start = emit_expr(lp.rangeStart, FeType::intType());
-      ValueRef end = emit_expr(lp.rangeEnd, FeType::intType());
+      ValueRef start = emit_expr(lp.rangeStart, MirType::intType());
+      ValueRef end = emit_expr(lp.rangeEnd, MirType::intType());
       if (error_) {
         return;
       }
       scopes_.push_back({});
       SlotRef iter_slot = alloc_local_slot(
-          lp.iterVar.value_or("__range_i"), FeType::intType());
+          lp.iterVar.value_or("__range_i"), MirType::intType());
       if (lp.iterVar) {
         scopes_.back()[*lp.iterVar] = iter_slot;
       }
@@ -1737,7 +1737,7 @@ private:
     fn_body_ << "  br label %" << cond_bb << "\n";
     begin_block(cond_bb);
     if (lp.condition != nullptr) {
-      ValueRef c = emit_expr(lp.condition, FeType::boolType());
+      ValueRef c = emit_expr(lp.condition, MirType::boolType());
       if (error_) {
         return;
       }
@@ -1766,39 +1766,39 @@ private:
     begin_block(end_bb);
   }
 
-  ValueRef emit_constant(const FeConstantExpr& c, const FeType& expr_ty) {
+  ValueRef emit_constant(const MirConstantExpr& c, const MirType& expr_ty) {
     if (std::holds_alternative<std::monostate>(c.value.value)) {
       return emit_zero_value(expr_ty);
     }
     if (const auto* iv = std::get_if<std::int64_t>(&c.value.value)) {
-      return ValueRef{std::to_string(*iv), "i64", FeType::intType()};
+      return ValueRef{std::to_string(*iv), "i64", MirType::intType()};
     }
     if (const auto* dv = std::get_if<double>(&c.value.value)) {
-      return ValueRef{format_double_ll(*dv), "double", FeType::floatType()};
+      return ValueRef{format_double_ll(*dv), "double", MirType::floatType()};
     }
     if (const auto* bv = std::get_if<bool>(&c.value.value)) {
-      return ValueRef{*bv ? "true" : "false", "i1", FeType::boolType()};
+      return ValueRef{*bv ? "true" : "false", "i1", MirType::boolType()};
     }
     if (const auto* sv = std::get_if<std::string>(&c.value.value)) {
       std::string cp = intern_cstr(*sv);
       std::string r = fresh_tmp("s");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_str_lit(ptr " << cp
                << ", i64 " << sv->size() << ")\n";
-      return ValueRef{r, "ptr", FeType::strType()};
+      return ValueRef{r, "ptr", MirType::strType()};
     }
-    if (const auto* ev = std::get_if<FeEnumValue>(&c.value.value)) {
-      FeType et = expr_ty.kind == FeTypeKind::Enum
+    if (const auto* ev = std::get_if<MirEnumValue>(&c.value.value)) {
+      MirType et = expr_ty.kind == MirTypeKind::Enum
                       ? expr_ty
-                      : FeType::enumType(ev->enumName);
+                      : MirType::enumType(ev->enumName);
       return ValueRef{std::to_string(ev->ordinal), "i64", std::move(et)};
     }
-    if (const auto* tv = std::get_if<FeTupleValue>(&c.value.value)) {
+    if (const auto* tv = std::get_if<MirTupleValue>(&c.value.value)) {
       std::string ty = ll_val_type(expr_ty);
       std::string cur = "zeroinitializer";
       for (std::size_t i = 0; i < tv->values.size(); ++i) {
-        FeType fty = i < expr_ty.elements.size() ? expr_ty.elements[i]
-                                                 : FeType::intType();
-        ValueRef fv = emit_constant(FeConstantExpr{tv->values[i]}, fty);
+        MirType fty = i < expr_ty.elements.size() ? expr_ty.elements[i]
+                                                 : MirType::intType();
+        ValueRef fv = emit_constant(MirConstantExpr{tv->values[i]}, fty);
         fv = coerce_value(fv, fty);
         std::string next = fresh_tmp("tup");
         fn_body_ << "  " << next << " = insertvalue " << ty << " " << cur
@@ -1807,7 +1807,7 @@ private:
       }
       return ValueRef{cur, ty, expr_ty};
     }
-    if (const auto* lv = std::get_if<FeListValue>(&c.value.value)) {
+    if (const auto* lv = std::get_if<MirListValue>(&c.value.value)) {
       auto [ret_cb, rel_cb] = list_callbacks(expr_ty);
       if (lv->values.empty()) {
         std::string r = fresh_tmp("lst");
@@ -1819,10 +1819,10 @@ private:
       std::string arr = fresh_tmp("larr");
       fn_allocas_ << "  " << arr << " = alloca [" << lv->values.size()
                   << " x i64]\n";
-      FeType elem_ty = !expr_ty.elements.empty() ? expr_ty.elements.front()
-                                                 : FeType::intType();
+      MirType elem_ty = !expr_ty.elements.empty() ? expr_ty.elements.front()
+                                                 : MirType::intType();
       for (std::size_t i = 0; i < lv->values.size(); ++i) {
-        ValueRef ev = emit_constant(FeConstantExpr{lv->values[i]}, elem_ty);
+        ValueRef ev = emit_constant(MirConstantExpr{lv->values[i]}, elem_ty);
         ev = coerce_value(ev, elem_ty);
         ValueRef packed = pack_to_i64(ev);
         std::string ep = fresh_tmp("lep");
@@ -1844,44 +1844,44 @@ private:
                           bool negate, bool release_operands = false) {
     ValueRef l = lhs_raw;
     ValueRef r = rhs_raw;
-    if ((l.fe_ty.kind == FeTypeKind::Int && r.fe_ty.kind == FeTypeKind::Float) ||
-        (l.fe_ty.kind == FeTypeKind::Float && r.fe_ty.kind == FeTypeKind::Int)) {
-      l = coerce_value(l, FeType::floatType());
-      r = coerce_value(r, FeType::floatType());
+    if ((l.mir_ty.kind == MirTypeKind::Int && r.mir_ty.kind == MirTypeKind::Float) ||
+        (l.mir_ty.kind == MirTypeKind::Float && r.mir_ty.kind == MirTypeKind::Int)) {
+      l = coerce_value(l, MirType::floatType());
+      r = coerce_value(r, MirType::floatType());
     }
     std::string eq_reg;
-    if (l.fe_ty.kind == FeTypeKind::Str && r.fe_ty.kind == FeTypeKind::Str) {
+    if (l.mir_ty.kind == MirTypeKind::Str && r.mir_ty.kind == MirTypeKind::Str) {
       std::string c = fresh_tmp("seq");
       fn_body_ << "  " << c << " = call i8 @tysor_rt_str_eq(ptr " << l.reg
                << ", ptr " << r.reg << ")\n";
       eq_reg = fresh_tmp("seqb");
       fn_body_ << "  " << eq_reg << " = icmp ne i8 " << c << ", 0\n";
-    } else if (l.fe_ty.kind == FeTypeKind::List &&
-               r.fe_ty.kind == FeTypeKind::List) {
+    } else if (l.mir_ty.kind == MirTypeKind::List &&
+               r.mir_ty.kind == MirTypeKind::List) {
       std::string c = fresh_tmp("leq");
       fn_body_ << "  " << c << " = call i8 @tysor_rt_list_eq(ptr " << l.reg
                << ", ptr " << r.reg << ")\n";
       eq_reg = fresh_tmp("leqb");
       fn_body_ << "  " << eq_reg << " = icmp ne i8 " << c << ", 0\n";
-    } else if (l.fe_ty.kind == FeTypeKind::Tensor &&
-               r.fe_ty.kind == FeTypeKind::Tensor) {
+    } else if (l.mir_ty.kind == MirTypeKind::Tensor &&
+               r.mir_ty.kind == MirTypeKind::Tensor) {
       std::string c = fresh_tmp("teq");
       fn_body_ << "  " << c << " = call i8 @tysor_rt_tensor_eq(ptr " << l.reg
                << ", ptr " << r.reg << ")\n";
       eq_reg = fresh_tmp("teqb");
       fn_body_ << "  " << eq_reg << " = icmp ne i8 " << c << ", 0\n";
-    } else if (l.fe_ty.kind == FeTypeKind::Struct && l.fe_ty.structName &&
-               r.fe_ty.kind == FeTypeKind::Struct) {
-      struct_eq_needed_.insert(*l.fe_ty.structName);
+    } else if (l.mir_ty.kind == MirTypeKind::Struct && l.mir_ty.structName &&
+               r.mir_ty.kind == MirTypeKind::Struct) {
+      struct_eq_needed_.insert(*l.mir_ty.structName);
       eq_reg = fresh_tmp("steq");
       fn_body_ << "  " << eq_reg << " = call i1 @__tysor_eq_"
-               << sanitize_ident(*l.fe_ty.structName) << "(" << l.ll_ty << " "
+               << sanitize_ident(*l.mir_ty.structName) << "(" << l.ll_ty << " "
                << l.reg << ", " << r.ll_ty << " " << r.reg << ")\n";
-    } else if (l.fe_ty.kind == FeTypeKind::Float) {
+    } else if (l.mir_ty.kind == MirTypeKind::Float) {
       eq_reg = fresh_tmp("feq");
       fn_body_ << "  " << eq_reg << " = fcmp oeq double " << l.reg << ", "
                << r.reg << "\n";
-    } else if (l.fe_ty.kind == FeTypeKind::Bool) {
+    } else if (l.mir_ty.kind == MirTypeKind::Bool) {
       eq_reg = fresh_tmp("beq");
       fn_body_ << "  " << eq_reg << " = icmp eq i1 " << l.reg << ", " << r.reg
                << "\n";
@@ -1899,51 +1899,51 @@ private:
       emit_release_value(lhs_raw);
       emit_release_value(rhs_raw);
     }
-    return ValueRef{eq_reg, "i1", FeType::boolType()};
+    return ValueRef{eq_reg, "i1", MirType::boolType()};
   }
 
-  ValueRef emit_binary(const FeBinaryExpr& b, const FeType& expr_ty) {
-    if (b.op == FeBinaryOp::Not) {
-      ValueRef v = emit_expr(b.lhs, FeType::boolType());
+  ValueRef emit_binary(const MirBinaryExpr& b, const MirType& expr_ty) {
+    if (b.op == MirBinaryOp::Not) {
+      ValueRef v = emit_expr(b.lhs, MirType::boolType());
       std::string r = fresh_tmp("not");
       fn_body_ << "  " << r << " = xor i1 " << v.reg << ", true\n";
-      return ValueRef{r, "i1", FeType::boolType()};
+      return ValueRef{r, "i1", MirType::boolType()};
     }
 
-    if (b.op == FeBinaryOp::And) {
-      ValueRef l = emit_expr(b.lhs, FeType::boolType());
+    if (b.op == MirBinaryOp::And) {
+      ValueRef l = emit_expr(b.lhs, MirType::boolType());
       const std::string lhs_bb = current_bb_;
       const std::string rhs_bb = fresh_label("and.rhs");
       const std::string end_bb = fresh_label("and.end");
       fn_body_ << "  br i1 " << l.reg << ", label %" << rhs_bb << ", label %"
                << end_bb << "\n";
       begin_block(rhs_bb);
-      ValueRef r = emit_expr(b.rhs, FeType::boolType());
+      ValueRef r = emit_expr(b.rhs, MirType::boolType());
       const std::string rhs_end_bb = current_bb_;
       fn_body_ << "  br label %" << end_bb << "\n";
       begin_block(end_bb);
       std::string phi = fresh_tmp("and");
       fn_body_ << "  " << phi << " = phi i1 [ false, %" << lhs_bb << " ], [ "
                << r.reg << ", %" << rhs_end_bb << " ]\n";
-      return ValueRef{phi, "i1", FeType::boolType()};
+      return ValueRef{phi, "i1", MirType::boolType()};
     }
 
-    if (b.op == FeBinaryOp::Or) {
-      ValueRef l = emit_expr(b.lhs, FeType::boolType());
+    if (b.op == MirBinaryOp::Or) {
+      ValueRef l = emit_expr(b.lhs, MirType::boolType());
       const std::string lhs_bb = current_bb_;
       const std::string rhs_bb = fresh_label("or.rhs");
       const std::string end_bb = fresh_label("or.end");
       fn_body_ << "  br i1 " << l.reg << ", label %" << end_bb << ", label %"
                << rhs_bb << "\n";
       begin_block(rhs_bb);
-      ValueRef r = emit_expr(b.rhs, FeType::boolType());
+      ValueRef r = emit_expr(b.rhs, MirType::boolType());
       const std::string rhs_end_bb = current_bb_;
       fn_body_ << "  br label %" << end_bb << "\n";
       begin_block(end_bb);
       std::string phi = fresh_tmp("or");
       fn_body_ << "  " << phi << " = phi i1 [ true, %" << lhs_bb << " ], [ "
                << r.reg << ", %" << rhs_end_bb << " ]\n";
-      return ValueRef{phi, "i1", FeType::boolType()};
+      return ValueRef{phi, "i1", MirType::boolType()};
     }
 
     ValueRef l = emit_expr(b.lhs, std::nullopt);
@@ -1952,25 +1952,25 @@ private:
       return emit_zero_value(expr_ty);
     }
 
-    if (b.op == FeBinaryOp::Eq || b.op == FeBinaryOp::NotEq) {
-      return emit_eq_values(l, r, b.op == FeBinaryOp::NotEq, true);
+    if (b.op == MirBinaryOp::Eq || b.op == MirBinaryOp::NotEq) {
+      return emit_eq_values(l, r, b.op == MirBinaryOp::NotEq, true);
     }
 
-    if (l.fe_ty.kind == FeTypeKind::Tensor ||
-        r.fe_ty.kind == FeTypeKind::Tensor) {
+    if (l.mir_ty.kind == MirTypeKind::Tensor ||
+        r.mir_ty.kind == MirTypeKind::Tensor) {
       const std::int32_t op_i32 = static_cast<std::int32_t>(b.op);
       std::string res = fresh_tmp("tbin");
-      if (l.fe_ty.kind == FeTypeKind::Tensor &&
-          r.fe_ty.kind == FeTypeKind::Tensor) {
+      if (l.mir_ty.kind == MirTypeKind::Tensor &&
+          r.mir_ty.kind == MirTypeKind::Tensor) {
         fn_body_ << "  " << res << " = call ptr @tysor_rt_tensor_binary(i32 "
                  << op_i32 << ", ptr " << l.reg << ", ptr " << r.reg << ")\n";
-      } else if (l.fe_ty.kind == FeTypeKind::Tensor) {
-        ValueRef rf = coerce_value(r, FeType::floatType());
+      } else if (l.mir_ty.kind == MirTypeKind::Tensor) {
+        ValueRef rf = coerce_value(r, MirType::floatType());
         fn_body_ << "  " << res << " = call ptr @tysor_rt_tensor_scalar(i32 "
                  << op_i32 << ", ptr " << l.reg << ", double " << rf.reg
                  << ")\n";
       } else {
-        ValueRef lf = coerce_value(l, FeType::floatType());
+        ValueRef lf = coerce_value(l, MirType::floatType());
         fn_body_ << "  " << res << " = call ptr @tysor_rt_scalar_tensor(i32 "
                  << op_i32 << ", double " << lf.reg << ", ptr " << r.reg
                  << ")\n";
@@ -1980,14 +1980,14 @@ private:
       return ValueRef{res, "ptr", expr_ty};
     }
 
-    if (l.fe_ty.kind == FeTypeKind::Str && r.fe_ty.kind == FeTypeKind::Str) {
-      if (b.op == FeBinaryOp::Add) {
+    if (l.mir_ty.kind == MirTypeKind::Str && r.mir_ty.kind == MirTypeKind::Str) {
+      if (b.op == MirBinaryOp::Add) {
         std::string res = fresh_tmp("sadd");
         fn_body_ << "  " << res << " = call ptr @tysor_rt_str_concat(ptr "
                  << l.reg << ", ptr " << r.reg << ")\n";
         emit_release_value(l);
         emit_release_value(r);
-        return ValueRef{res, "ptr", FeType::strType()};
+        return ValueRef{res, "ptr", MirType::strType()};
       }
       std::string cmp = fresh_tmp("scmp");
       fn_body_ << "  " << cmp << " = call i32 @tysor_rt_str_cmp(ptr " << l.reg
@@ -1996,16 +1996,16 @@ private:
       emit_release_value(r);
       const char* pred = nullptr;
       switch (b.op) {
-      case FeBinaryOp::Lt:
+      case MirBinaryOp::Lt:
         pred = "slt";
         break;
-      case FeBinaryOp::Gt:
+      case MirBinaryOp::Gt:
         pred = "sgt";
         break;
-      case FeBinaryOp::LtEq:
+      case MirBinaryOp::LtEq:
         pred = "sle";
         break;
-      case FeBinaryOp::GtEq:
+      case MirBinaryOp::GtEq:
         pred = "sge";
         break;
       default:
@@ -2014,31 +2014,31 @@ private:
       }
       std::string res = fresh_tmp("scmpb");
       fn_body_ << "  " << res << " = icmp " << pred << " i32 " << cmp << ", 0\n";
-      return ValueRef{res, "i1", FeType::boolType()};
+      return ValueRef{res, "i1", MirType::boolType()};
     }
 
-    if (l.fe_ty.kind == FeTypeKind::Int && r.fe_ty.kind == FeTypeKind::Int &&
-        b.op != FeBinaryOp::Div) {
+    if (l.mir_ty.kind == MirTypeKind::Int && r.mir_ty.kind == MirTypeKind::Int &&
+        b.op != MirBinaryOp::Div) {
       switch (b.op) {
-      case FeBinaryOp::Add: {
+      case MirBinaryOp::Add: {
         std::string res = fresh_tmp("iadd");
         fn_body_ << "  " << res << " = add i64 " << l.reg << ", " << r.reg
                  << "\n";
-        return ValueRef{res, "i64", FeType::intType()};
+        return ValueRef{res, "i64", MirType::intType()};
       }
-      case FeBinaryOp::Sub: {
+      case MirBinaryOp::Sub: {
         std::string res = fresh_tmp("isub");
         fn_body_ << "  " << res << " = sub i64 " << l.reg << ", " << r.reg
                  << "\n";
-        return ValueRef{res, "i64", FeType::intType()};
+        return ValueRef{res, "i64", MirType::intType()};
       }
-      case FeBinaryOp::Mul: {
+      case MirBinaryOp::Mul: {
         std::string res = fresh_tmp("imul");
         fn_body_ << "  " << res << " = mul i64 " << l.reg << ", " << r.reg
                  << "\n";
-        return ValueRef{res, "i64", FeType::intType()};
+        return ValueRef{res, "i64", MirType::intType()};
       }
-      case FeBinaryOp::FloorDiv: {
+      case MirBinaryOp::FloorDiv: {
         emit_div_zero_guard_i64(r.reg);
         std::string q = fresh_tmp("q");
         std::string rem = fresh_tmp("rem");
@@ -2058,75 +2058,75 @@ private:
                  << "\n";
         fn_body_ << "  " << adj64 << " = zext i1 " << adj << " to i64\n";
         fn_body_ << "  " << res << " = sub i64 " << q << ", " << adj64 << "\n";
-        return ValueRef{res, "i64", FeType::intType()};
+        return ValueRef{res, "i64", MirType::intType()};
       }
-      case FeBinaryOp::Lt:
-      case FeBinaryOp::Gt:
-      case FeBinaryOp::LtEq:
-      case FeBinaryOp::GtEq: {
-        const char* pred = b.op == FeBinaryOp::Lt     ? "slt"
-                           : b.op == FeBinaryOp::Gt   ? "sgt"
-                           : b.op == FeBinaryOp::LtEq ? "sle"
+      case MirBinaryOp::Lt:
+      case MirBinaryOp::Gt:
+      case MirBinaryOp::LtEq:
+      case MirBinaryOp::GtEq: {
+        const char* pred = b.op == MirBinaryOp::Lt     ? "slt"
+                           : b.op == MirBinaryOp::Gt   ? "sgt"
+                           : b.op == MirBinaryOp::LtEq ? "sle"
                                                       : "sge";
         std::string res = fresh_tmp("icmp");
         fn_body_ << "  " << res << " = icmp " << pred << " i64 " << l.reg
                  << ", " << r.reg << "\n";
-        return ValueRef{res, "i1", FeType::boolType()};
+        return ValueRef{res, "i1", MirType::boolType()};
       }
       default:
         break;
       }
     }
 
-    ValueRef lf = coerce_value(l, FeType::floatType());
-    ValueRef rf = coerce_value(r, FeType::floatType());
+    ValueRef lf = coerce_value(l, MirType::floatType());
+    ValueRef rf = coerce_value(r, MirType::floatType());
     switch (b.op) {
-    case FeBinaryOp::Add: {
+    case MirBinaryOp::Add: {
       std::string res = fresh_tmp("fadd");
       fn_body_ << "  " << res << " = fadd double " << lf.reg << ", " << rf.reg
                << "\n";
-      return ValueRef{res, "double", FeType::floatType()};
+      return ValueRef{res, "double", MirType::floatType()};
     }
-    case FeBinaryOp::Sub: {
+    case MirBinaryOp::Sub: {
       std::string res = fresh_tmp("fsub");
       fn_body_ << "  " << res << " = fsub double " << lf.reg << ", " << rf.reg
                << "\n";
-      return ValueRef{res, "double", FeType::floatType()};
+      return ValueRef{res, "double", MirType::floatType()};
     }
-    case FeBinaryOp::Mul: {
+    case MirBinaryOp::Mul: {
       std::string res = fresh_tmp("fmul");
       fn_body_ << "  " << res << " = fmul double " << lf.reg << ", " << rf.reg
                << "\n";
-      return ValueRef{res, "double", FeType::floatType()};
+      return ValueRef{res, "double", MirType::floatType()};
     }
-    case FeBinaryOp::Div: {
+    case MirBinaryOp::Div: {
       emit_div_zero_guard_f64(rf.reg);
       std::string res = fresh_tmp("fdiv");
       fn_body_ << "  " << res << " = fdiv double " << lf.reg << ", " << rf.reg
                << "\n";
-      return ValueRef{res, "double", FeType::floatType()};
+      return ValueRef{res, "double", MirType::floatType()};
     }
-    case FeBinaryOp::FloorDiv: {
+    case MirBinaryOp::FloorDiv: {
       emit_div_zero_guard_f64(rf.reg);
       std::string q = fresh_tmp("fq");
       std::string res = fresh_tmp("ffloor");
       fn_body_ << "  " << q << " = fdiv double " << lf.reg << ", " << rf.reg
                << "\n";
       fn_body_ << "  " << res << " = call double @floor(double " << q << ")\n";
-      return ValueRef{res, "double", FeType::floatType()};
+      return ValueRef{res, "double", MirType::floatType()};
     }
-    case FeBinaryOp::Lt:
-    case FeBinaryOp::Gt:
-    case FeBinaryOp::LtEq:
-    case FeBinaryOp::GtEq: {
-      const char* pred = b.op == FeBinaryOp::Lt     ? "olt"
-                         : b.op == FeBinaryOp::Gt   ? "ogt"
-                         : b.op == FeBinaryOp::LtEq ? "ole"
+    case MirBinaryOp::Lt:
+    case MirBinaryOp::Gt:
+    case MirBinaryOp::LtEq:
+    case MirBinaryOp::GtEq: {
+      const char* pred = b.op == MirBinaryOp::Lt     ? "olt"
+                         : b.op == MirBinaryOp::Gt   ? "ogt"
+                         : b.op == MirBinaryOp::LtEq ? "ole"
                                                     : "oge";
       std::string res = fresh_tmp("fcmp");
       fn_body_ << "  " << res << " = fcmp " << pred << " double " << lf.reg
                << ", " << rf.reg << "\n";
-      return ValueRef{res, "i1", FeType::boolType()};
+      return ValueRef{res, "i1", MirType::boolType()};
     }
     default:
       fail("Unsupported binary operator in LLVM codegen");
@@ -2135,29 +2135,29 @@ private:
   }
 
   void emit_print_value(const ValueRef& val) {
-    switch (val.fe_ty.kind) {
-    case FeTypeKind::Int:
+    switch (val.mir_ty.kind) {
+    case MirTypeKind::Int:
       fn_body_ << "  call void @tysor_rt_print_i64(i64 " << val.reg << ")\n";
       break;
-    case FeTypeKind::Float:
+    case MirTypeKind::Float:
       fn_body_ << "  call void @tysor_rt_print_f64(double " << val.reg << ")\n";
       break;
-    case FeTypeKind::Bool: {
+    case MirTypeKind::Bool: {
       std::string z = fresh_tmp("pb");
       fn_body_ << "  " << z << " = zext i1 " << val.reg << " to i8\n";
       fn_body_ << "  call void @tysor_rt_print_bool(i8 " << z << ")\n";
       break;
     }
-    case FeTypeKind::Str:
+    case MirTypeKind::Str:
       fn_body_ << "  call void @tysor_rt_print_str(ptr " << val.reg << ")\n";
       break;
-    case FeTypeKind::Tensor:
+    case MirTypeKind::Tensor:
       fn_body_ << "  call void @tysor_rt_print_tensor(ptr " << val.reg << ")\n";
       break;
-    case FeTypeKind::Enum: {
-      if (val.fe_ty.enumName) {
-        auto tbl_it = enum_table_globals_.find(*val.fe_ty.enumName);
-        auto em_it = enums_.find(*val.fe_ty.enumName);
+    case MirTypeKind::Enum: {
+      if (val.mir_ty.enumName) {
+        auto tbl_it = enum_table_globals_.find(*val.mir_ty.enumName);
+        auto em_it = enums_.find(*val.mir_ty.enumName);
         if (tbl_it != enum_table_globals_.end() && em_it != enums_.end() &&
             !em_it->second.variants.empty()) {
           std::string ep = fresh_tmp("ep");
@@ -2173,25 +2173,25 @@ private:
       fn_body_ << "  call void @tysor_rt_print_i64(i64 " << val.reg << ")\n";
       break;
     }
-    case FeTypeKind::None:
-    case FeTypeKind::Unknown:
+    case MirTypeKind::None:
+    case MirTypeKind::Unknown:
       fn_body_ << "  call void @tysor_rt_print_none()\n";
       break;
-    case FeTypeKind::Struct: {
-      if (val.fe_ty.structName && structs_.count(*val.fe_ty.structName)) {
-        struct_print_needed_.insert(*val.fe_ty.structName);
+    case MirTypeKind::Struct: {
+      if (val.mir_ty.structName && structs_.count(*val.mir_ty.structName)) {
+        struct_print_needed_.insert(*val.mir_ty.structName);
         fn_body_ << "  call void @__tysor_print_"
-                 << sanitize_ident(*val.fe_ty.structName) << "(" << val.ll_ty
+                 << sanitize_ident(*val.mir_ty.structName) << "(" << val.ll_ty
                  << " " << val.reg << ")\n";
         break;
       }
       std::string label =
-          "<struct " + val.fe_ty.structName.value_or("") + ">";
+          "<struct " + val.mir_ty.structName.value_or("") + ">";
       std::string cs = intern_cstr(label);
       fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << cs << ")\n";
       break;
     }
-    case FeTypeKind::List: {
+    case MirTypeKind::List: {
       std::string open = intern_cstr("[");
       std::string close = intern_cstr("]");
       std::string sep = intern_cstr(", ");
@@ -2227,8 +2227,8 @@ private:
       std::string raw = fresh_tmp("praw");
       fn_body_ << "  " << raw << " = call i64 @tysor_rt_list_get(ptr "
                << val.reg << ", i64 " << iv << ")\n";
-      FeType elem_ty = !val.fe_ty.elements.empty() ? val.fe_ty.elements.front()
-                                                   : FeType::intType();
+      MirType elem_ty = !val.mir_ty.elements.empty() ? val.mir_ty.elements.front()
+                                                   : MirType::intType();
       ValueRef ev = unpack_from_i64(raw, elem_ty, false);
       emit_print_value(ev);
       std::string next_i = fresh_tmp("pinext");
@@ -2239,25 +2239,25 @@ private:
       fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << close << ")\n";
       break;
     }
-    case FeTypeKind::Tuple: {
+    case MirTypeKind::Tuple: {
       std::string open = intern_cstr("(");
       std::string close = intern_cstr(")");
       std::string sep = intern_cstr(", ");
       fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << open << ")\n";
-      for (std::size_t i = 0; i < val.fe_ty.elements.size(); ++i) {
+      for (std::size_t i = 0; i < val.mir_ty.elements.size(); ++i) {
         if (i > 0) {
           fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << sep << ")\n";
         }
-        std::string ety = ll_val_type(val.fe_ty.elements[i]);
+        std::string ety = ll_val_type(val.mir_ty.elements[i]);
         std::string ev = fresh_tmp("ptup");
         fn_body_ << "  " << ev << " = extractvalue " << val.ll_ty << " "
                  << val.reg << ", " << i << "\n";
-        emit_print_value(ValueRef{ev, ety, val.fe_ty.elements[i]});
+        emit_print_value(ValueRef{ev, ety, val.mir_ty.elements[i]});
       }
       fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << close << ")\n";
       break;
     }
-    case FeTypeKind::Callable: {
+    case MirTypeKind::Callable: {
       std::string cs = intern_cstr("<callable>");
       fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << cs << ")\n";
       break;
@@ -2277,7 +2277,7 @@ private:
     return arr;
   }
 
-  ValueRef emit_call(const FeCallExpr& call, const FeType& expr_ty) {
+  ValueRef emit_call(const MirCallExpr& call, const MirType& expr_ty) {
     // 1. User-defined function or layer.
     if (const CallableMeta* cm = find_callable(call.callee)) {
       std::vector<std::optional<ValueRef>> ordered(cm->params.size());
@@ -2345,7 +2345,7 @@ private:
 
     const char* dtype_cstr =
         expr_ty.tensorDtype ? expr_ty.tensorDtype->c_str() : "float32";
-    if (expr_ty.kind == FeTypeKind::Callable && expr_ty.callableReturn &&
+    if (expr_ty.kind == MirTypeKind::Callable && expr_ty.callableReturn &&
         expr_ty.callableReturn->tensorDtype) {
       dtype_cstr = expr_ty.callableReturn->tensorDtype->c_str();
     }
@@ -2366,7 +2366,7 @@ private:
     case OpId::Len: {
       ValueRef v = emit_expr(call.args[0].value, std::nullopt);
       std::string r = fresh_tmp("len");
-      if (v.fe_ty.kind == FeTypeKind::Str) {
+      if (v.mir_ty.kind == MirTypeKind::Str) {
         fn_body_ << "  " << r << " = call i64 @tysor_rt_str_len(ptr " << v.reg
                  << ")\n";
       } else {
@@ -2374,45 +2374,45 @@ private:
                  << ")\n";
       }
       emit_release_value(v);
-      return ValueRef{r, "i64", FeType::intType()};
+      return ValueRef{r, "i64", MirType::intType()};
     }
     case OpId::CharAt: {
-      ValueRef s = emit_expr(call.args[0].value, FeType::strType());
-      ValueRef idx = emit_expr(call.args[1].value, FeType::intType());
+      ValueRef s = emit_expr(call.args[0].value, MirType::strType());
+      ValueRef idx = emit_expr(call.args[1].value, MirType::intType());
       std::string r = fresh_tmp("ch");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_str_char_at(ptr " << s.reg
                << ", i64 " << idx.reg << ")\n";
       emit_release_value(s);
-      return ValueRef{r, "ptr", FeType::strType()};
+      return ValueRef{r, "ptr", MirType::strType()};
     }
     case OpId::Substr: {
-      ValueRef s = emit_expr(call.args[0].value, FeType::strType());
-      ValueRef st = emit_expr(call.args[1].value, FeType::intType());
-      ValueRef cnt = emit_expr(call.args[2].value, FeType::intType());
+      ValueRef s = emit_expr(call.args[0].value, MirType::strType());
+      ValueRef st = emit_expr(call.args[1].value, MirType::intType());
+      ValueRef cnt = emit_expr(call.args[2].value, MirType::intType());
       std::string r = fresh_tmp("sub");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_str_substr(ptr " << s.reg
                << ", i64 " << st.reg << ", i64 " << cnt.reg << ")\n";
       emit_release_value(s);
-      return ValueRef{r, "ptr", FeType::strType()};
+      return ValueRef{r, "ptr", MirType::strType()};
     }
     case OpId::IntToStr: {
-      ValueRef n = emit_expr(call.args[0].value, FeType::intType());
+      ValueRef n = emit_expr(call.args[0].value, MirType::intType());
       std::string r = fresh_tmp("itos");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_int_to_str(i64 " << n.reg
                << ")\n";
-      return ValueRef{r, "ptr", FeType::strType()};
+      return ValueRef{r, "ptr", MirType::strType()};
     }
     case OpId::ListGet: {
       ValueRef lst = emit_expr(call.args[0].value, std::nullopt);
-      ValueRef idx = emit_expr(call.args[1].value, FeType::intType());
+      ValueRef idx = emit_expr(call.args[1].value, MirType::intType());
       std::string raw = fresh_tmp("lg");
       fn_body_ << "  " << raw << " = call i64 @tysor_rt_list_get(ptr "
                << lst.reg << ", i64 " << idx.reg << ")\n";
-      FeType elem_ty = expr_ty;
-      if ((elem_ty.kind == FeTypeKind::Unknown ||
-           elem_ty.kind == FeTypeKind::None) &&
-          !lst.fe_ty.elements.empty()) {
-        elem_ty = lst.fe_ty.elements.front();
+      MirType elem_ty = expr_ty;
+      if ((elem_ty.kind == MirTypeKind::Unknown ||
+           elem_ty.kind == MirTypeKind::None) &&
+          !lst.mir_ty.elements.empty()) {
+        elem_ty = lst.mir_ty.elements.front();
       }
       ValueRef res = unpack_from_i64(raw, elem_ty, true);
       emit_release_value(lst);
@@ -2420,9 +2420,9 @@ private:
     }
     case OpId::ListAppend: {
       ValueRef lst = emit_expr(call.args[0].value, std::nullopt);
-      std::optional<FeType> elem_hint;
-      if (!lst.fe_ty.elements.empty()) {
-        elem_hint = lst.fe_ty.elements.front();
+      std::optional<MirType> elem_hint;
+      if (!lst.mir_ty.elements.empty()) {
+        elem_hint = lst.mir_ty.elements.front();
       }
       ValueRef item = emit_expr(call.args[1].value, elem_hint);
       ValueRef packed = pack_to_i64(item);
@@ -2430,7 +2430,7 @@ private:
       fn_body_ << "  " << r << " = call ptr @tysor_rt_list_append(ptr "
                << lst.reg << ", i64 " << packed.reg << ", i8 0)\n";
       emit_release_value(lst);
-      return ValueRef{r, "ptr", expr_ty.kind == FeTypeKind::List ? expr_ty : lst.fe_ty};
+      return ValueRef{r, "ptr", expr_ty.kind == MirTypeKind::List ? expr_ty : lst.mir_ty};
     }
     case OpId::ListPop: {
       ValueRef lst = emit_expr(call.args[0].value, std::nullopt);
@@ -2438,7 +2438,7 @@ private:
       fn_body_ << "  " << r << " = call ptr @tysor_rt_list_pop(ptr " << lst.reg
                << ", i8 0)\n";
       emit_release_value(lst);
-      return ValueRef{r, "ptr", expr_ty.kind == FeTypeKind::List ? expr_ty : lst.fe_ty};
+      return ValueRef{r, "ptr", expr_ty.kind == MirTypeKind::List ? expr_ty : lst.mir_ty};
     }
     case OpId::Tensor: {
       if (call.args.empty()) {
@@ -2454,7 +2454,7 @@ private:
       std::vector<float> static_vals;
       static_vals.reserve(flat.leaves.size());
       bool all_const = true;
-      for (FeExprPtr leaf : flat.leaves) {
+      for (MirExprPtr leaf : flat.leaves) {
         if (auto v = eval_static_number(leaf)) {
           static_vals.push_back(static_cast<float>(*v));
         } else {
@@ -2496,7 +2496,7 @@ private:
       fn_allocas_ << "  " << darr << " = alloca [" << flat.leaves.size()
                   << " x float]\n";
       for (std::size_t i = 0; i < flat.leaves.size(); ++i) {
-        ValueRef lv = emit_expr(flat.leaves[i], FeType::floatType());
+        ValueRef lv = emit_expr(flat.leaves[i], MirType::floatType());
         std::string f32 = fresh_tmp("f32");
         fn_body_ << "  " << f32 << " = fptrunc double " << lv.reg
                  << " to float\n";
@@ -2519,7 +2519,7 @@ private:
       std::vector<ValueRef> dims;
       dims.reserve(call.args.size());
       for (const auto& arg : call.args) {
-        dims.push_back(emit_expr(arg.value, FeType::intType()));
+        dims.push_back(emit_expr(arg.value, MirType::intType()));
       }
       std::string dims_arr = make_i64_dims_array(dims);
       std::string dtype_ptr = intern_cstr(dtype_cstr);
@@ -2547,7 +2547,7 @@ private:
     }
     case OpId::Scale: {
       ValueRef t = emit_expr(call.args[0].value, std::nullopt);
-      ValueRef s = emit_expr(call.args[1].value, FeType::floatType());
+      ValueRef s = emit_expr(call.args[1].value, MirType::floatType());
       std::string r = fresh_tmp("scl");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_tensor_scale(ptr "
                << t.reg << ", double " << s.reg << ")\n";
@@ -2626,7 +2626,7 @@ private:
         return emit_zero_value(expr_ty);
       }
       ValueRef t = emit_expr(call.args[0].value, std::nullopt);
-      ValueRef hidden = emit_expr(call.args[1].value, FeType::intType());
+      ValueRef hidden = emit_expr(call.args[1].value, MirType::intType());
       std::string r = fresh_tmp("rms");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_tensor_rms_norm(ptr "
                << t.reg << ", i64 " << hidden.reg << ")\n";
@@ -2649,7 +2649,7 @@ private:
       std::string has_axis = call.args.size() > 1 ? "1" : "0";
       std::string axis_reg = "0";
       if (call.args.size() > 1) {
-        axis_reg = emit_expr(call.args[1].value, FeType::intType()).reg;
+        axis_reg = emit_expr(call.args[1].value, MirType::intType()).reg;
       }
       const char* callee = *op_id == OpId::Sum ? "@tysor_rt_tensor_sum"
                                                : "@tysor_rt_tensor_mean";
@@ -2663,7 +2663,7 @@ private:
       ValueRef t = emit_expr(call.args[0].value, std::nullopt);
       std::vector<ValueRef> dims;
       for (std::size_t i = 1; i < call.args.size(); ++i) {
-        dims.push_back(emit_expr(call.args[i].value, FeType::intType()));
+        dims.push_back(emit_expr(call.args[i].value, MirType::intType()));
       }
       std::string dims_arr = make_i64_dims_array(dims);
       std::string r = fresh_tmp("rsh");
@@ -2675,7 +2675,7 @@ private:
     }
     case OpId::RepeatKv: {
       ValueRef t = emit_expr(call.args[0].value, std::nullopt);
-      ValueRef rep = emit_expr(call.args[1].value, FeType::intType());
+      ValueRef rep = emit_expr(call.args[1].value, MirType::intType());
       std::string r = fresh_tmp("rkv");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_tensor_repeat_kv(ptr "
                << t.reg << ", i64 " << rep.reg << ")\n";
@@ -2684,8 +2684,8 @@ private:
     }
     case OpId::Rope: {
       ValueRef t = emit_expr(call.args[0].value, std::nullopt);
-      ValueRef hdim = emit_expr(call.args[1].value, FeType::intType());
-      ValueRef theta = emit_expr(call.args[2].value, FeType::floatType());
+      ValueRef hdim = emit_expr(call.args[1].value, MirType::intType());
+      ValueRef theta = emit_expr(call.args[2].value, MirType::floatType());
       std::string r = fresh_tmp("rope");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_tensor_rope(ptr " << t.reg
                << ", i64 " << hdim.reg << ", double " << theta.reg << ")\n";
@@ -2700,26 +2700,26 @@ private:
       for (const auto& a : call.args) {
         if (a.name) {
           if (*a.name == "in_features" || *a.name == "in") {
-            in_f = emit_expr(a.value, FeType::intType());
+            in_f = emit_expr(a.value, MirType::intType());
           } else if (*a.name == "out_features" || *a.name == "out") {
-            out_f = emit_expr(a.value, FeType::intType());
+            out_f = emit_expr(a.value, MirType::intType());
           } else if (*a.name == "bias" || *a.name == "with_bias") {
-            with_bias = emit_expr(a.value, FeType::boolType());
+            with_bias = emit_expr(a.value, MirType::boolType());
           }
         } else {
           pos.push_back(emit_expr(a.value, std::nullopt));
         }
       }
       if (!out_f && pos.size() == 1 && !in_f) {
-        out_f = coerce_value(pos[0], FeType::intType());
+        out_f = coerce_value(pos[0], MirType::intType());
       } else if (pos.size() >= 2 && !in_f && !out_f) {
-        in_f = coerce_value(pos[0], FeType::intType());
-        out_f = coerce_value(pos[1], FeType::intType());
+        in_f = coerce_value(pos[0], MirType::intType());
+        out_f = coerce_value(pos[1], MirType::intType());
         if (pos.size() >= 3 && !with_bias) {
-          with_bias = coerce_value(pos[2], FeType::boolType());
+          with_bias = coerce_value(pos[2], MirType::boolType());
         }
       } else if (!out_f && pos.size() == 1 && in_f) {
-        out_f = coerce_value(pos[0], FeType::intType());
+        out_f = coerce_value(pos[0], MirType::intType());
       }
       std::string bias_i8 = "1";
       if (with_bias) {
@@ -2736,8 +2736,8 @@ private:
       return ValueRef{r, "ptr", expr_ty};
     }
     case OpId::Embedding: {
-      ValueRef n = emit_expr(call.args[0].value, FeType::intType());
-      ValueRef d = emit_expr(call.args[1].value, FeType::intType());
+      ValueRef n = emit_expr(call.args[0].value, MirType::intType());
+      ValueRef d = emit_expr(call.args[1].value, MirType::intType());
       std::string dtype_ptr = intern_cstr(dtype_cstr);
       std::string r = fresh_tmp("emb");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_make_embedding(i64 "
@@ -2745,7 +2745,7 @@ private:
       return ValueRef{r, "ptr", expr_ty};
     }
     case OpId::Dropout: {
-      ValueRef prob = emit_expr(call.args[0].value, FeType::floatType());
+      ValueRef prob = emit_expr(call.args[0].value, MirType::floatType());
       std::string op_cstr = intern_cstr("Dropout");
       std::string r = fresh_tmp("drop");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_make_activation(ptr "
@@ -2757,19 +2757,19 @@ private:
     return emit_zero_value(expr_ty);
   }
 
-  ValueRef emit_expr(FeExprPtr expr, const std::optional<FeType>& expected) {
+  ValueRef emit_expr(MirExprPtr expr, const std::optional<MirType>& expected) {
     if (error_) {
-      return emit_zero_value(expected.value_or(FeType::intType()));
+      return emit_zero_value(expected.value_or(MirType::intType()));
     }
     if (expr == nullptr) {
-      return emit_zero_value(expected.value_or(FeType::none()));
+      return emit_zero_value(expected.value_or(MirType::none()));
     }
 
     ValueRef out = [&]() -> ValueRef {
-      if (const auto* c = std::get_if<FeConstantExpr>(&expr->kind)) {
+      if (const auto* c = std::get_if<MirConstantExpr>(&expr->kind)) {
         return emit_constant(*c, expr->type);
       }
-      if (const auto* v = std::get_if<FeVarExpr>(&expr->kind)) {
+      if (const auto* v = std::get_if<MirVarExpr>(&expr->kind)) {
         auto slot = lookup_slot(v->symbol);
         if (!slot) {
           fail("Undefined variable in LLVM codegen: " + v->symbol);
@@ -2778,14 +2778,14 @@ private:
         std::string r = fresh_tmp("v");
         fn_body_ << "  " << r << " = load " << slot->ll_ty << ", ptr "
                  << slot->ptr_reg << "\n";
-        ValueRef loaded{r, slot->ll_ty, slot->fe_ty};
+        ValueRef loaded{r, slot->ll_ty, slot->mir_ty};
         emit_retain_value(loaded);
         return loaded;
       }
-      if (const auto* call = std::get_if<FeCallExpr>(&expr->kind)) {
+      if (const auto* call = std::get_if<MirCallExpr>(&expr->kind)) {
         return emit_call(*call, expr->type);
       }
-      if (const auto* app = std::get_if<FeApplyExpr>(&expr->kind)) {
+      if (const auto* app = std::get_if<MirApplyExpr>(&expr->kind)) {
         ValueRef callee = emit_expr(app->callee, std::nullopt);
         if (app->args.empty()) {
           emit_release_value(callee);
@@ -2803,11 +2803,11 @@ private:
         emit_release_value(t);
         return ValueRef{r, "ptr", expr->type};
       }
-      if (const auto* tup = std::get_if<FeTupleExpr>(&expr->kind)) {
+      if (const auto* tup = std::get_if<MirTupleExpr>(&expr->kind)) {
         std::string ty = ll_val_type(expr->type);
         std::string cur = "zeroinitializer";
         for (std::size_t i = 0; i < tup->elements.size(); ++i) {
-          std::optional<FeType> ety;
+          std::optional<MirType> ety;
           if (i < expr->type.elements.size()) {
             ety = expr->type.elements[i];
           }
@@ -2819,7 +2819,7 @@ private:
         }
         return ValueRef{cur, ty, expr->type};
       }
-      if (const auto* lst = std::get_if<FeListExpr>(&expr->kind)) {
+      if (const auto* lst = std::get_if<MirListExpr>(&expr->kind)) {
         auto [ret_cb, rel_cb] = list_callbacks(expr->type);
         if (lst->elements.empty()) {
           std::string r = fresh_tmp("lst");
@@ -2828,7 +2828,7 @@ private:
                    << ret_cb << ", " << rel_cb << ")\n";
           return ValueRef{r, "ptr", expr->type};
         }
-        std::optional<FeType> elem_ty;
+        std::optional<MirType> elem_ty;
         if (!expr->type.elements.empty()) {
           elem_ty = expr->type.elements.front();
         }
@@ -2850,11 +2850,11 @@ private:
                  << ", " << rel_cb << ")\n";
         return ValueRef{r, "ptr", expr->type};
       }
-      if (const auto* bin = std::get_if<FeBinaryExpr>(&expr->kind)) {
+      if (const auto* bin = std::get_if<MirBinaryExpr>(&expr->kind)) {
         return emit_binary(*bin, expr->type);
       }
-      if (const auto* ite = std::get_if<FeIfThenElseExpr>(&expr->kind)) {
-        ValueRef cond = emit_expr(ite->condition, FeType::boolType());
+      if (const auto* ite = std::get_if<MirIfThenElseExpr>(&expr->kind)) {
+        ValueRef cond = emit_expr(ite->condition, MirType::boolType());
         const std::string then_bb = fresh_label("ite.then");
         const std::string else_bb = fresh_label("ite.else");
         const std::string merge_bb = fresh_label("ite.end");
@@ -2879,21 +2879,21 @@ private:
                  << " ]\n";
         return ValueRef{r, ll_ty, expr->type};
       }
-      if (const auto* con = std::get_if<FeConstructExpr>(&expr->kind)) {
+      if (const auto* con = std::get_if<MirConstructExpr>(&expr->kind)) {
         auto sm_it = structs_.find(con->structName);
         if (sm_it == structs_.end()) {
           fail("Unknown struct in construct: " + con->structName);
           return emit_zero_value(expr->type);
         }
         const StructMeta& sm = sm_it->second;
-        std::unordered_map<std::string, FeExprPtr> provided;
+        std::unordered_map<std::string, MirExprPtr> provided;
         for (const auto& [fname, fval] : con->fields) {
           provided[fname] = fval;
         }
         std::string cur = "zeroinitializer";
         for (std::size_t i = 0; i < sm.decl->fields.size(); ++i) {
           const auto& fd = sm.decl->fields[i];
-          FeExprPtr fexpr = fd.defaultValue;
+          MirExprPtr fexpr = fd.defaultValue;
           auto pit = provided.find(fd.name);
           if (pit != provided.end()) {
             fexpr = pit->second;
@@ -2908,15 +2908,15 @@ private:
         }
         return ValueRef{cur, sm.ll_name, expr->type};
       }
-      if (const auto* fa = std::get_if<FeFieldAccessExpr>(&expr->kind)) {
+      if (const auto* fa = std::get_if<MirFieldAccessExpr>(&expr->kind)) {
         ValueRef obj = emit_expr(fa->object, std::nullopt);
-        if (obj.fe_ty.kind != FeTypeKind::Struct || !obj.fe_ty.structName) {
+        if (obj.mir_ty.kind != MirTypeKind::Struct || !obj.mir_ty.structName) {
           fail("Field access on non-struct value");
           return emit_zero_value(expr->type);
         }
-        auto sm_it = structs_.find(*obj.fe_ty.structName);
+        auto sm_it = structs_.find(*obj.mir_ty.structName);
         if (sm_it == structs_.end()) {
-          fail("Unknown struct in field access: " + *obj.fe_ty.structName);
+          fail("Unknown struct in field access: " + *obj.mir_ty.structName);
           return emit_zero_value(expr->type);
         }
         const StructMeta& sm = sm_it->second;
@@ -2927,12 +2927,12 @@ private:
           return emit_zero_value(expr->type);
         }
         std::size_t idx = fi_it->second;
-        const FeType& fty = sm.decl->fields[idx].type;
+        const MirType& fty = sm.decl->fields[idx].type;
         std::string r = fresh_tmp("fld");
         fn_body_ << "  " << r << " = extractvalue " << sm.ll_name << " "
                  << obj.reg << ", " << idx << "\n";
         ValueRef out_fld{r, ll_val_type(fty), fty};
-        if (type_has_handles(obj.fe_ty)) {
+        if (type_has_handles(obj.mir_ty)) {
           emit_retain_value(out_fld);
           emit_release_value(obj);
         }
@@ -2950,7 +2950,7 @@ private:
   void emit_main(
       const CallableMeta& entry,
       const std::map<std::string, std::vector<std::int64_t>>& tensor_shapes) {
-    reset_fn_state(FeType::intType());
+    reset_fn_state(MirType::intType());
     begin_block("start");
     fn_body_ << "  call void @tysor_rt_init()\n";
     if (!module_.globals.empty()) {
@@ -2959,7 +2959,7 @@ private:
 
     std::vector<ValueRef> args;
     for (const auto& [pname, ptype] : entry.params) {
-      if (ptype.kind == FeTypeKind::Tensor) {
+      if (ptype.kind == MirTypeKind::Tensor) {
         std::vector<std::int64_t> dims;
         auto it = tensor_shapes.find(pname);
         if (it != tensor_shapes.end() && !it->second.empty()) {
@@ -3014,30 +3014,30 @@ private:
 
     if (ret_ll != "void") {
       switch (entry.return_type.kind) {
-      case FeTypeKind::Int:
+      case MirTypeKind::Int:
         fn_body_ << "  call void @tysor_rt_print_result_i64(i64 " << res_reg
                  << ")\n";
         break;
-      case FeTypeKind::Float:
+      case MirTypeKind::Float:
         fn_body_ << "  call void @tysor_rt_print_result_f64(double " << res_reg
                  << ")\n";
         break;
-      case FeTypeKind::Bool: {
+      case MirTypeKind::Bool: {
         std::string z = fresh_tmp("rb");
         fn_body_ << "  " << z << " = zext i1 " << res_reg << " to i8\n";
         fn_body_ << "  call void @tysor_rt_print_result_bool(i8 " << z
                  << ")\n";
         break;
       }
-      case FeTypeKind::Str:
+      case MirTypeKind::Str:
         fn_body_ << "  call void @tysor_rt_print_result_str(ptr " << res_reg
                  << ")\n";
         break;
-      case FeTypeKind::Tensor:
+      case MirTypeKind::Tensor:
         fn_body_ << "  call void @tysor_rt_print_result_tensor(ptr " << res_reg
                  << ")\n";
         break;
-      case FeTypeKind::Enum: {
+      case MirTypeKind::Enum: {
         if (entry.return_type.enumName) {
           auto tbl_it = enum_table_globals_.find(*entry.return_type.enumName);
           auto em_it = enums_.find(*entry.return_type.enumName);
@@ -3062,9 +3062,9 @@ private:
                  << ")\n";
         break;
       }
-      case FeTypeKind::Struct:
-      case FeTypeKind::List:
-      case FeTypeKind::Tuple: {
+      case MirTypeKind::Struct:
+      case MirTypeKind::List:
+      case MirTypeKind::Tuple: {
         std::string hdr = intern_cstr("\n--- Execution Output ---\nvalue=");
         std::string ftr = intern_cstr("\n------------------------\n");
         fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << hdr << ")\n";
@@ -3080,13 +3080,13 @@ private:
 
     for (const auto& [gname, gslot] : global_slots_) {
       (void)gname;
-      if (!type_has_handles(gslot.fe_ty)) {
+      if (!type_has_handles(gslot.mir_ty)) {
         continue;
       }
       std::string gv = fresh_tmp("grel");
       fn_body_ << "  " << gv << " = load " << gslot.ll_ty << ", ptr "
                << gslot.ptr_reg << "\n";
-      emit_release_value(ValueRef{gv, gslot.ll_ty, gslot.fe_ty});
+      emit_release_value(ValueRef{gv, gslot.ll_ty, gslot.mir_ty});
     }
 
     fn_body_ << "  call void @tysor_rt_shutdown()\n";
@@ -3195,7 +3195,7 @@ run_subprocess(const std::vector<std::string>& args) {
 } // namespace
 
 std::variant<std::string, Diagnostic> generate_llvm_ir(
-    const LoweredModule& module,
+    const MirModule& module,
     const std::string& entry_function,
     const std::map<std::string, std::vector<std::int64_t>>& tensor_shapes) {
   LlvmCodeGenerator gen(module);
@@ -3203,7 +3203,7 @@ std::variant<std::string, Diagnostic> generate_llvm_ir(
 }
 
 std::optional<Diagnostic> compile_llvm_executable(
-    const LoweredModule& module,
+    const MirModule& module,
     const std::string& entry_function,
     const std::map<std::string, std::vector<std::int64_t>>& tensor_shapes,
     const std::string& output_binary_path) {
@@ -3274,7 +3274,7 @@ std::optional<Diagnostic> compile_llvm_executable(
 }
 
 std::variant<int, Diagnostic> execute_llvm_module(
-    const LoweredModule& module,
+    const MirModule& module,
     const std::string& entry_function,
     const std::map<std::string, std::vector<std::int64_t>>& tensor_shapes) {
   static std::atomic<std::uint64_t> counter{0};

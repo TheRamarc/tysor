@@ -282,7 +282,7 @@ inline std::variant<Tensor, Diagnostic> build_tensor_from_plan_constant(
     RuntimeTensorWorkspace* workspace = nullptr,
     DiagnosticCode code = DiagnosticCode::RuntimeError
 ) {
-    const auto* list = std::get_if<FeListValue>(&op.constant.value);
+    const auto* list = std::get_if<MirListValue>(&op.constant.value);
     if (list == nullptr) {
         return Diagnostic::error(code, "tensor() op is missing constant element list");
     }
@@ -302,7 +302,7 @@ inline std::variant<Tensor, Diagnostic> build_tensor_from_plan_constant(
     }
     TensorData data = workspace != nullptr ? workspace->acquire(list->values.size()) : TensorData{};
     data.reserve(list->values.size());
-    for (const FeValue& item : list->values) {
+    for (const MirValue& item : list->values) {
         if (const auto* f = std::get_if<double>(&item.value)) {
             data.push_back(static_cast<float>(*f));
         } else if (const auto* i = std::get_if<std::int64_t>(&item.value)) {

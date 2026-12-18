@@ -50,14 +50,14 @@ struct OptimizerState {
 /**
  * @brief Parses an optimizer identifier from an execution run configuration.
  */
-std::variant<OptimizerKind, Diagnostic> parse_optimizer_kind(const FeExecutionRun& run);
+std::variant<OptimizerKind, Diagnostic> parse_optimizer_kind(const MirExecutionRun& run);
 
 /**
  * @brief Builds and validates an OptimizerConfig from lowered execution and train metadata.
  */
 std::variant<OptimizerConfig, Diagnostic> build_optimizer_config(
-    const FeExecutionRun& run,
-    const FeTrain* train_config
+    const MirExecutionRun& run,
+    const MirTrain* train_config
 );
 
 /**

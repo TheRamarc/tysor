@@ -1,45 +1,45 @@
-# `ir/` — Frontend IR Lowering, Graph IR, Shapes & Scheduling
+# `ir/` — MIR Lowering, Graph IR, Shapes & Scheduling
 
 `ir/` converts the AST + `SemanticInfo` into two intermediate representations inside `tysor_frontend`:
-1. **Frontend IR (`LoweredModule`)** — semantically resolved, constant-folded, desugared representation used both by `FrontendInterpreter` and as input to Graph lowering.
+1. **MIR (`MirModule`)** — semantically resolved, constant-folded, desugared representation used both by `FrontendInterpreter` and as input to Graph lowering.
 2. **Graph IR & Execution Plan (`GraphModule`)** — static SSA-like tensor computation DAG with inferred shapes, explicit trainable parameters, and backend-placed execution steps.
 
 ## Files
 
 | File | Purpose |
 | :--- | :--- |
-| [mir.h](../ir/mir.h), [mir.cpp](../ir/mir.cpp) | `Fe*` types/IR nodes, `FrontendLowerer` (AST -> `LoweredModule`), compile-time evaluator, and `--ir` printer |
+| [mir.h](../ir/mir.h), [mir.cpp](../ir/mir.cpp) | `Fe*` types/IR nodes, `MirLowerer` (AST -> `MirModule`), compile-time evaluator, and `--ir` printer |
 | [graph_internal.h](../ir/graph_internal.h), [graph_ir.h](../ir/graph_ir.h), [graph_ir.cpp](../ir/graph_ir.cpp) | `GraphModule` / `Graph` / `GraphNode` / `GraphValue` / `GraphStep` data model and `validateGraph` |
-| [graph_builder.cpp](../ir/graph_builder.cpp) | `buildGraphModule`: lowers straight-line `FeLayer`/`FeFunction` bodies into `Graph`s or records `GraphBuildSkipped` |
+| [graph_builder.cpp](../ir/graph_builder.cpp) | `buildGraphModule`: lowers straight-line `MirLayer`/`MirFunction` bodies into `Graph`s or records `GraphBuildSkipped` |
 | [graph_params.cpp](../ir/graph_params.cpp) | Resolves trainable `Linear`/`Embedding` weights & biases and lowers known-dim `linear` calls to `matmul` + `Add` |
 | [graph_shape.cpp](../ir/graph_shape.cpp) | Propagates static/symbolic tensor shapes (`GraphDim`) and validates operator shape rules |
 | [graph_scheduler.cpp](../ir/graph_scheduler.cpp) | Capability checks (`BackendKind`), `Host`/`Device` placement, `GraphStep` emission, and `optimizeGraph` (`MatmulRelu` fusion) |
 
 ---
 
-## 1. Frontend IR / MIR & `FrontendLowerer` (`mir.h`, `mir.cpp`)
+## 1. MIR & `MirLowerer` (`mir.h`, `mir.cpp`)
 
-`LoweredModule` contains `arena` (owning all `FeExpr` nodes), `configs`, `enums`, `structs` (`FeStructDecl`), `trains` (`FeTrain`), `functions` (`FeFunction`), `layers` (`FeLayer`), `globals`, and an optional `FeExecutionPlan`.
+`MirModule` contains `arena` (owning all `MirExpr` nodes), `configs`, `enums`, `structs` (`MirStructDecl`), `trains` (`MirTrain`), `functions` (`MirFunction`), `layers` (`MirLayer`), `globals`, and an optional `MirExecutionPlan`.
 
-### Key Lowering Transformations (`FrontendLowerer::lower`)
+### Key Lowering Transformations (`MirLowerer::lower`)
 - **Pipeline `->` desugaring (`lowerArrowExpr` / `lowerArrowStageExpr`):** Threads `current` left-to-right across stages:
-  - Calling a local `callable` variable (`CallableLocal`) lowers to `FeApplyExpr(FeVarExpr, {current})`.
-  - Calling a `Callable`-returning constructor/builtin (`linear`, `Embedding`, `SiLU`, etc.) lowers to `FeApplyExpr(FeCallExpr(args), {current})`.
-  - Calling a plain function/op prepends `current` as arg 0 in `FeCallExpr`.
+  - Calling a local `callable` variable (`CallableLocal`) lowers to `MirApplyExpr(MirVarExpr, {current})`.
+  - Calling a `Callable`-returning constructor/builtin (`linear`, `Embedding`, `SiLU`, etc.) lowers to `MirApplyExpr(MirCallExpr(args), {current})`.
+  - Calling a plain function/op prepends `current` as arg 0 in `MirCallExpr`.
   - Compound stage expressions (`+`, `*`, ternary, etc.) recurse only into sub-expressions containing a stage placeholder (`countStageSites(sub) > 0`).
 - **Repeat `[n]` expansion:** Inside arrow stages, `RepeatExpr` evaluates its constant count via `evalConstantExpr` and unrolls `stage` `n` times in series.
-- **Configs & Enums (`lowerBinaryExpr`):** `Config.field` accesses are folded to `FeConstantExpr` via `evalConfigField` (memoized with cycle detection); `Enum.Variant` accesses become `FeConstantExpr` holding `FeValue::enumValue(enumName, variantName, ordinal)`.
-- **Struct Constructors (`FeConstructExpr`):** Binds positional and named args onto `FeStructDecl::fields` and populates omitted fields with lowered default initializers.
-- **Execution Plan Binding (`buildExecutionPlan`):** When both `layer model` and a training `config model` (`FeTrain`) exist, builds `FeExecutionPlan` with `variantCount` `FeExecutionRun` records (broadcasting scalar hyperparameters across sweep tuples) and resolves `objectiveSymbol` against outputs, params, or locals.
+- **Configs & Enums (`lowerBinaryExpr`):** `Config.field` accesses are folded to `MirConstantExpr` via `evalConfigField` (memoized with cycle detection); `Enum.Variant` accesses become `MirConstantExpr` holding `MirValue::enumValue(enumName, variantName, ordinal)`.
+- **Struct Constructors (`MirConstructExpr`):** Binds positional and named args onto `MirStructDecl::fields` and populates omitted fields with lowered default initializers.
+- **Execution Plan Binding (`buildExecutionPlan`):** When both `layer model` and a training `config model` (`MirTrain`) exist, builds `MirExecutionPlan` with `variantCount` `MirExecutionRun` records (broadcasting scalar hyperparameters across sweep tuples) and resolves `objectiveSymbol` against outputs, params, or locals.
 
 ---
 
 ## 2. Graph IR Building (`graph_builder.cpp`, `graph_ir.cpp`)
 
-`buildGraphModule(LoweredModule)` attempts to lower every `FeLayer` and `FeFunction` into a `Graph`:
+`buildGraphModule(MirModule)` attempts to lower every `MirLayer` and `MirFunction` into a `Graph`:
 
-- **Accepted constructs:** Straight-line `FeVarDeclStmt`, `FeAssignStmt`, `FeReturnStmt`, `FeExprStmt` over constants, variables, binary ops, calls, and applies. `tensor([[...]])` validates rectangular numeric list literals via `extract_tensor_literal` and stores flat float data on the `LibraryCall` node.
-- **Skipped callables (`GraphBuildSkipped`):** Callables containing `FeIfStmt`, `FeLoopStmt`, `FeBreakStmt`, `FeFieldAssignStmt`, `FeListExpr`/`FeTupleExpr`/`FeConstructExpr`/`FeFieldAccessExpr`, or other graph-unsupported expressions are appended to `GraphModule::skipped` with diagnostic context instead of failing compilation—allowing the `host` runtime to execute them via `FrontendInterpreter` while `--graph`, `--backward`, `--train`, and `--backend metal` report why a function was skipped.
+- **Accepted constructs:** Straight-line `MirVarDeclStmt`, `MirAssignStmt`, `MirReturnStmt`, `MirExprStmt` over constants, variables, binary ops, calls, and applies. `tensor([[...]])` validates rectangular numeric list literals via `extract_tensor_literal` and stores flat float data on the `LibraryCall` node.
+- **Skipped callables (`GraphBuildSkipped`):** Callables containing `MirIfStmt`, `MirLoopStmt`, `MirBreakStmt`, `MirFieldAssignStmt`, `MirListExpr`/`MirTupleExpr`/`MirConstructExpr`/`MirFieldAccessExpr`, or other graph-unsupported expressions are appended to `GraphModule::skipped` with diagnostic context instead of failing compilation—allowing the `host` runtime to execute them via `FrontendInterpreter` while `--graph`, `--backward`, `--train`, and `--backend metal` report why a function was skipped.
 - **Structural Verification (`validateGraph`):** Confirms dense `0..N-1` `GraphValue` IDs, SSA single-assignment/topological ordering, valid input IDs and arities, and step consistency.
 
 ---
@@ -49,7 +49,7 @@
 Every `graph_detail::append_node` call runs type/shape inference first and parameter materialization second:
 
 - **Shape propagation (`graph_shape.cpp`):**
-  - `tensor_type_from_fe_type` parses `tensor[dtype, shape]` specs into `GraphDim` (`Known`, `Symbolic`, or `Unknown`).
+  - `tensor_type_from_mir_type` parses `tensor[dtype, shape]` specs into `GraphDim` (`Known`, `Symbolic`, or `Unknown`).
   - Enforces rank/shape compatibility across ops: trailing-vector `[N, M] + [M]` broadcast for binary `Add`/`Sub`/`Mul`, rank-2 `matmul` `[M, K] x [K, N] -> [M, N]` (preserving symbolic dims like `"batch"`), `cross_entropy -> [prefix_product, 1]`, `repeat_kv`, `flatten_heads`, `rms_norm`, `rope`, `sum`/`mean`, `reshape`, `linear`, and `Embedding`.
 - **Trainable parameter registration (`graph_params.cpp`, layer graphs only):**
   - **`linear`:** Registers `"linear_<ctor>_weight"` (`[in_dim, out_dim]`) and, when `with_bias` is true, `"linear_<ctor>_bias"` (`[out_dim]`) with `isModelParameter = true, requiresGrad = true`. If weight and bias dims are statically `GraphDimKind::Known`, `try_lower_linear_apply` lowers `Apply(linear, x)` directly into `matmul(x, weight) [+ bias]` (otherwise keeping an `Apply` node).

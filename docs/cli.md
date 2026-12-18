@@ -34,7 +34,7 @@
 1. **Lexing:** `tokenizeWithDiagnostic(source)` (fills `token_dump` if `--tokens`).
 2. **Parsing:** `Parser(compiled.tokens).parseProgram()` (fills `ast_dump` if `--ast`).
 3. **Semantic Analysis:** `SemanticAnalyzer().analyzeWithInfo(compiled.program)` (fills `semantics_dump` if `--semantics`).
-4. **Frontend Lowering:** `FrontendLowerer(compiled.program, compiled.semantic_info).lower()` (fills `ir_dump` if `--ir`).
+4. **MIR Lowering:** `MirLowerer(compiled.program, compiled.semantic_info).lower()` (fills `ir_dump` if `--ir`).
 5. **Graph IR:** Built when `options.graph || options.plan || options.run || options.backward || options.train` via `buildGraphModule(compiled.lowered)` (fills `graph_dump` if `--graph`).
 6. **Scheduling:** Scheduled in-place when `options.plan || options.run || options.backward || options.train` via `scheduleGraphModule(std::move(*compiled.graph), options.backend)` (fills `plan_dump` if `--plan`).
 
@@ -55,4 +55,4 @@
      - Prints single returned runtime value (or succeeds silently if the entry returns `None`).
    - **`--backward`:** Calls `run_backward_graph_module`.
    - **`--train`:** Calls `run_train_graph_module`.
-   - **`--print-pipeline`:** Prints `pipeline=lexer->parser->semantic->frontend_ir->graph_ir->runtime`.
+   - **`--print-pipeline`:** Prints `pipeline=lexer->parser->semantic->mir->graph_ir->runtime`.

@@ -35,7 +35,7 @@
 
 - `find_graph` / `require_entry_graph`: locates an entry `Graph` in `layers` then `functions`, or surfaces helpful diagnostics if the entry was skipped into `GraphModule::skipped`.
 - `resolve_tensor_argument_shape(value, options, code)`: prefers CLI `--shape` entries (`options.tensor_shapes`), validating rank & known-dim compatibility against `value.tensorType`, then falls back to fully-known static `value.tensorType->shape`.
-- `build_tensor_from_plan_constant`: converts `tensor([[...]])` IR `FeListValue` constants into `SimpleTensor`s.
+- `build_tensor_from_plan_constant`: converts `tensor([[...]])` IR `MirListValue` constants into `SimpleTensor`s.
 - `build_linear_closure` / `build_embedding_closure`: validates positive dimensions and checked weight element counts before creating closures.
 
 ---
@@ -44,7 +44,7 @@
 
 `run_train_graph_module(lowered, module, entry, options)` orchestrates `--train`:
 
-1. **Setup:** Requires `BackendKind::Host`, entry `Graph`, and a matching `FeExecutionRun` in `lowered.executionPlan->runs` (`find_train_run`). Parses `OptimizerKind` (`Sgd`, `Adam`, `AdamW`), `lr` (default `0.01`), `iterations` (default `1`), `objective_id` (from `run.objectiveSymbol` or `plan.outputs.front()`), and optional `FeTrain` properties (`beta1 = 0.9`, `beta2 = 0.999`, `eps = 1e-8`, `weight_decay = 0.01` for `AdamW` / `0.0` otherwise).
+1. **Setup:** Requires `BackendKind::Host`, entry `Graph`, and a matching `MirExecutionRun` in `lowered.executionPlan->runs` (`find_train_run`). Parses `OptimizerKind` (`Sgd`, `Adam`, `AdamW`), `lr` (default `0.01`), `iterations` (default `1`), `objective_id` (from `run.objectiveSymbol` or `plan.outputs.front()`), and optional `MirTrain` properties (`beta1 = 0.9`, `beta2 = 0.999`, `eps = 1e-8`, `weight_decay = 0.01` for `AdamW` / `0.0` otherwise).
 2. **Step Loop:** Creates `std::map<std::string, SimpleTensor> parameters` and `std::map<std::string, AdamMoments> moments`, sets `collect_intermediate_values = true` and `persistent_parameters = &parameters`, and repeats for `iterations` steps:
    - `execute_graph(*graph, step_options)` (forward pass)
    - `compute_parameter_gradients(*graph, result, objective_id, &parameters)` (backward pass)

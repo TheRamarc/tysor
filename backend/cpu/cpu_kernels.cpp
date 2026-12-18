@@ -52,27 +52,27 @@ Tensor copy_tensor(const Tensor& tensor, RuntimeTensorWorkspace* workspace) {
     return Tensor{tensor.shape, std::move(data), tensor.dtype};
 }
 
-float apply_binary_scalar(FeBinaryOp op, float lhs, float rhs, std::optional<Diagnostic>& error) {
+float apply_binary_scalar(MirBinaryOp op, float lhs, float rhs, std::optional<Diagnostic>& error) {
     switch (op) {
-        case FeBinaryOp::Add:
+        case MirBinaryOp::Add:
             return lhs + rhs;
-        case FeBinaryOp::Sub:
+        case MirBinaryOp::Sub:
             return lhs - rhs;
-        case FeBinaryOp::Mul:
+        case MirBinaryOp::Mul:
             return lhs * rhs;
-        case FeBinaryOp::Div:
+        case MirBinaryOp::Div:
             return lhs / rhs;
-        case FeBinaryOp::FloorDiv:
+        case MirBinaryOp::FloorDiv:
             return std::floor(lhs / rhs);
-        case FeBinaryOp::Eq:
-        case FeBinaryOp::NotEq:
-        case FeBinaryOp::Lt:
-        case FeBinaryOp::Gt:
-        case FeBinaryOp::LtEq:
-        case FeBinaryOp::GtEq:
-        case FeBinaryOp::And:
-        case FeBinaryOp::Or:
-        case FeBinaryOp::Not:
+        case MirBinaryOp::Eq:
+        case MirBinaryOp::NotEq:
+        case MirBinaryOp::Lt:
+        case MirBinaryOp::Gt:
+        case MirBinaryOp::LtEq:
+        case MirBinaryOp::GtEq:
+        case MirBinaryOp::And:
+        case MirBinaryOp::Or:
+        case MirBinaryOp::Not:
             error = runtime_error("unsupported tensor binary operation");
             return 0.0F;
     }
@@ -181,7 +181,7 @@ std::variant<Tensor, Diagnostic> matmul_impl(
 } // namespace
 
 std::variant<Tensor, Diagnostic> elementwise_binary(
-    FeBinaryOp op,
+    MirBinaryOp op,
     const Tensor& lhs,
     const Tensor& rhs,
     RuntimeTensorWorkspace* workspace
@@ -223,7 +223,7 @@ std::variant<Tensor, Diagnostic> elementwise_binary(
 }
 
 std::variant<Tensor, Diagnostic> tensor_scalar_binary(
-    FeBinaryOp op,
+    MirBinaryOp op,
     const Tensor& lhs,
     double rhs,
     RuntimeTensorWorkspace* workspace
@@ -242,7 +242,7 @@ std::variant<Tensor, Diagnostic> tensor_scalar_binary(
 }
 
 std::variant<Tensor, Diagnostic> scalar_tensor_binary(
-    FeBinaryOp op,
+    MirBinaryOp op,
     double lhs,
     const Tensor& rhs,
     RuntimeTensorWorkspace* workspace

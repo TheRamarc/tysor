@@ -36,13 +36,13 @@ std::variant<GraphModule, Diagnostic> plan_module(const std::string& source) {
         return *diagnostic;
     }
 
-    FrontendLowerer lowerer(program, std::get<SemanticInfo>(semantic_result));
-    FrontendResult frontend_result = lowerer.lower();
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&frontend_result)) {
+    MirLowerer lowerer(program, std::get<SemanticInfo>(semantic_result));
+    MirResult mir_result = lowerer.lower();
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&mir_result)) {
         return *diagnostic;
     }
 
-    auto graph_result = buildGraphModule(std::get<LoweredModule>(std::move(frontend_result)));
+    auto graph_result = buildGraphModule(std::get<MirModule>(std::move(mir_result)));
     if (const auto* diagnostic = std::get_if<Diagnostic>(&graph_result)) {
         return *diagnostic;
     }
@@ -338,7 +338,7 @@ bool none_return_and_implicit_none_execute() {
         }
         const GraphModule& module = std::get<GraphModule>(module_result);
         const Graph* model = find_graph(module, "model");
-        if (model == nullptr || model->returnType.kind != FeTypeKind::None || !model->outputs.empty()) {
+        if (model == nullptr || model->returnType.kind != MirTypeKind::None || !model->outputs.empty()) {
             std::cerr << "executor-none-return: expected None return type with 0 outputs\n";
             return false;
         }
@@ -355,7 +355,7 @@ bool none_return_and_implicit_none_execute() {
     return true;
 }
 
-std::variant<LoweredModule, Diagnostic> compile_to_fe(const std::string& source) {
+std::variant<MirModule, Diagnostic> compile_to_mir(const std::string& source) {
     TokenizeResult tokenized = tokenizeWithDiagnostic(source);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&tokenized)) {
         return *diagnostic;
@@ -370,12 +370,12 @@ std::variant<LoweredModule, Diagnostic> compile_to_fe(const std::string& source)
     if (const auto* diagnostic = std::get_if<Diagnostic>(&semantic_result)) {
         return *diagnostic;
     }
-    FrontendLowerer lowerer(std::get<Program>(parsed), std::get<SemanticInfo>(semantic_result));
+    MirLowerer lowerer(std::get<Program>(parsed), std::get<SemanticInfo>(semantic_result));
     return lowerer.lower();
 }
 
 bool loop_and_control_flow_execute() {
-    auto compile = compile_to_fe;
+    auto compile = compile_to_mir;
 
     // Range loop 1 to 5 (half-open: 1 + 2 + 3 + 4 = 10) + anonymous range (3 iters = 30)
     {
@@ -392,7 +392,7 @@ bool loop_and_control_flow_execute() {
             std::cerr << "executor-loop-range: compile failed: " << diagnostic->toString() << '\n';
             return false;
         }
-        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        auto exec = execute_frontend_module(std::get<MirModule>(lowered), "model", GraphExecutorOptions{});
         if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
             std::cerr << "executor-loop-range: run failed: " << diagnostic->toString() << '\n';
             return false;
@@ -428,7 +428,7 @@ bool loop_and_control_flow_execute() {
             std::cerr << "executor-loop-cond-break: compile failed: " << diagnostic->toString() << '\n';
             return false;
         }
-        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        auto exec = execute_frontend_module(std::get<MirModule>(lowered), "model", GraphExecutorOptions{});
         if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
             std::cerr << "executor-loop-cond-break: run failed: " << diagnostic->toString() << '\n';
             return false;
@@ -453,7 +453,7 @@ bool loop_and_control_flow_execute() {
             std::cerr << "executor-loop-tensor: compile failed: " << diagnostic->toString() << '\n';
             return false;
         }
-        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        auto exec = execute_frontend_module(std::get<MirModule>(lowered), "model", GraphExecutorOptions{});
         if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
             std::cerr << "executor-loop-tensor: run failed: " << diagnostic->toString() << '\n';
             return false;
@@ -470,7 +470,7 @@ bool loop_and_control_flow_execute() {
 bool structs_execute_with_copy_semantics() {
     // Positional, named, default, copy-on-assign, nested mutation, fn pass-by-value, and struct return
     {
-        auto lowered = compile_to_fe(
+        auto lowered = compile_to_mir(
             "struct Point:\n"
             "  x: float64\n"
             "  y: float64 = 2.0\n"
@@ -500,7 +500,7 @@ bool structs_execute_with_copy_semantics() {
             std::cerr << "executor-struct-copy: compile failed: " << diagnostic->toString() << '\n';
             return false;
         }
-        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        auto exec = execute_frontend_module(std::get<MirModule>(lowered), "model", GraphExecutorOptions{});
         if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
             std::cerr << "executor-struct-copy: run failed: " << diagnostic->toString() << '\n';
             return false;
@@ -515,7 +515,7 @@ bool structs_execute_with_copy_semantics() {
 
     // Returning a struct directly into GraphExecutionResult + tensor field inside struct
     {
-        auto lowered = compile_to_fe(
+        auto lowered = compile_to_mir(
             "struct State:\n"
             "  step: int32\n"
             "  w: tensor[float32]\n"
@@ -530,7 +530,7 @@ bool structs_execute_with_copy_semantics() {
             std::cerr << "executor-struct-tensor: compile failed: " << diagnostic->toString() << '\n';
             return false;
         }
-        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        auto exec = execute_frontend_module(std::get<MirModule>(lowered), "model", GraphExecutorOptions{});
         if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
             std::cerr << "executor-struct-tensor: run failed: " << diagnostic->toString() << '\n';
             return false;
@@ -555,7 +555,7 @@ bool structs_execute_with_copy_semantics() {
 bool enums_execute_with_structs_and_equality() {
     // Enum in FrontendInterpreter (with if branching, structs, and function pass/return)
     {
-        auto lowered = compile_to_fe(
+        auto lowered = compile_to_mir(
             "enum Color:\n"
             "  Red\n"
             "  Green\n"
@@ -582,7 +582,7 @@ bool enums_execute_with_structs_and_equality() {
             std::cerr << "executor-enum-fe: compile failed: " << diagnostic->toString() << '\n';
             return false;
         }
-        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        auto exec = execute_frontend_module(std::get<MirModule>(lowered), "model", GraphExecutorOptions{});
         if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
             std::cerr << "executor-enum-fe: run failed: " << diagnostic->toString() << '\n';
             return false;
@@ -632,7 +632,7 @@ bool enums_execute_with_structs_and_equality() {
 }
 
 bool strings_and_lists_execute() {
-    auto lowered = compile_to_fe(
+    auto lowered = compile_to_mir(
         "layer model(): str:\n"
         "  s = \"ab\" + \"cd\\n\"\n"
         "  xs: [int32] = [10, 20]\n"
@@ -650,7 +650,7 @@ bool strings_and_lists_execute() {
         std::cerr << "executor-str-list: compile failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+    auto exec = execute_frontend_module(std::get<MirModule>(lowered), "model", GraphExecutorOptions{});
     if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
         std::cerr << "executor-str-list: run failed: " << diagnostic->toString() << '\n';
         return false;
@@ -666,7 +666,7 @@ bool strings_and_lists_execute() {
 bool edge_cases_and_runtime_errors() {
     // 1. 3-level deep nested struct CoW + list CoW + nested loop break + negative floor div
     {
-        auto lowered = compile_to_fe(
+        auto lowered = compile_to_mir(
             "struct Leaf:\n"
             "  v: int32\n"
             "struct Mid:\n"
@@ -701,7 +701,7 @@ bool edge_cases_and_runtime_errors() {
             std::cerr << "executor-edge-cases: compile failed: " << diagnostic->toString() << '\n';
             return false;
         }
-        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        auto exec = execute_frontend_module(std::get<MirModule>(lowered), "model", GraphExecutorOptions{});
         if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
             std::cerr << "executor-edge-cases: run failed: " << diagnostic->toString() << '\n';
             return false;
@@ -734,13 +734,13 @@ bool edge_cases_and_runtime_errors() {
         } else {
             body += "  return " + error_cases[idx].first + "\n";
         }
-        auto lowered = compile_to_fe(body);
+        auto lowered = compile_to_mir(body);
         if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
             std::cerr << "executor-runtime-error[" << idx << "]: compile failed: "
                       << diagnostic->toString() << '\n';
             return false;
         }
-        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        auto exec = execute_frontend_module(std::get<MirModule>(lowered), "model", GraphExecutorOptions{});
         if (std::holds_alternative<GraphExecutionResult>(exec)) {
             std::cerr << "executor-runtime-error[" << idx << "]: expected runtime error\n";
             return false;
@@ -755,7 +755,7 @@ bool edge_cases_and_runtime_errors() {
 
     // 3. Local struct variable shadows config of the same name
     {
-        auto lowered = compile_to_fe(
+        auto lowered = compile_to_mir(
             "config cfg:\n"
             "  val: int32 = 99\n"
             "struct Box:\n"
@@ -768,7 +768,7 @@ bool edge_cases_and_runtime_errors() {
             std::cerr << "executor-config-shadow: compile failed: " << diagnostic->toString() << '\n';
             return false;
         }
-        auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+        auto exec = execute_frontend_module(std::get<MirModule>(lowered), "model", GraphExecutorOptions{});
         if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
             std::cerr << "executor-config-shadow: run failed: " << diagnostic->toString() << '\n';
             return false;
@@ -838,7 +838,7 @@ bool tensor_safety_bounds_and_overflow_checks() {
 }
 
 bool vm_cow_list_append_and_dyn_tensor_execute() {
-    auto lowered = compile_to_fe(
+    auto lowered = compile_to_mir(
         "layer model(): int32:\n"
         "  a = [1, 2]\n"
         "  b = a\n"
@@ -854,7 +854,7 @@ bool vm_cow_list_append_and_dyn_tensor_execute() {
         std::cerr << "vm-cow-dyn: compile failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    auto exec = execute_frontend_module(std::get<LoweredModule>(lowered), "model", GraphExecutorOptions{});
+    auto exec = execute_frontend_module(std::get<MirModule>(lowered), "model", GraphExecutorOptions{});
     if (const auto* diagnostic = std::get_if<Diagnostic>(&exec)) {
         std::cerr << "vm-cow-dyn: run failed: " << diagnostic->toString() << '\n';
         return false;

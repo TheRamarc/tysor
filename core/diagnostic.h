@@ -34,7 +34,7 @@ enum class DiagnosticCode : uint16_t {
   LexerError,            // L0001
   ParserError,           // P0001
   SemanticError,         // S0001
-  FrontendIrError,       // F0001
+  MirError,              // M0001
   GraphIrError,          // G0001
   BackendError,          // B0001
   RuntimeError,          // R0001

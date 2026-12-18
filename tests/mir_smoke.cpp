@@ -25,7 +25,7 @@ std::variant<Program, Diagnostic> parseProgram(const std::string &source) {
   return std::get<Program>(std::move(parsed));
 }
 
-std::variant<LoweredModule, Diagnostic> lowerModule(const std::string &source) {
+std::variant<MirModule, Diagnostic> lowerModule(const std::string &source) {
   auto parsed = parseProgram(source);
   if (const auto *diagnostic = std::get_if<Diagnostic>(&parsed)) {
     return *diagnostic;
@@ -38,30 +38,30 @@ std::variant<LoweredModule, Diagnostic> lowerModule(const std::string &source) {
     return *diagnostic;
   }
 
-  FrontendLowerer lowerer(std::get<Program>(parsed),
+  MirLowerer lowerer(std::get<Program>(parsed),
                           std::get<SemanticInfo>(semantic_result));
-  FrontendResult frontend_result = lowerer.lower();
-  if (const auto *diagnostic = std::get_if<Diagnostic>(&frontend_result)) {
+  MirResult mir_result = lowerer.lower();
+  if (const auto *diagnostic = std::get_if<Diagnostic>(&mir_result)) {
     return *diagnostic;
   }
-  return std::get<LoweredModule>(std::move(frontend_result));
+  return std::get<MirModule>(std::move(mir_result));
 }
 
 bool lower_ok(const std::string &name, const std::string &source,
               std::size_t functions, std::size_t trains) {
-  auto frontend_result = lowerModule(source);
-  if (const auto *diagnostic = std::get_if<Diagnostic>(&frontend_result)) {
+  auto mir_result = lowerModule(source);
+  if (const auto *diagnostic = std::get_if<Diagnostic>(&mir_result)) {
     std::cerr << name
               << ": frontend lowering failed: " << diagnostic->toString()
               << '\n';
     return false;
   }
 
-  const LoweredModule &module = std::get<LoweredModule>(frontend_result);
+  const MirModule &module = std::get<MirModule>(mir_result);
   if ((module.functions.size() + module.layers.size()) != functions ||
       module.trains.size() != trains) {
     std::cerr << name
-              << ": unexpected lowered shape: " << loweredModuleSummary(module)
+              << ": unexpected lowered shape: " << mirModuleSummary(module)
               << '\n';
     return false;
   }
@@ -70,14 +70,14 @@ bool lower_ok(const std::string &name, const std::string &source,
 
 bool contains_ir(const std::string &name, const std::string &source,
                  const std::string &expected) {
-  auto frontend_result = lowerModule(source);
-  if (const auto *diagnostic = std::get_if<Diagnostic>(&frontend_result)) {
+  auto mir_result = lowerModule(source);
+  if (const auto *diagnostic = std::get_if<Diagnostic>(&mir_result)) {
     std::cerr << name
               << ": frontend lowering failed: " << diagnostic->toString()
               << '\n';
     return false;
   }
-  std::string ir = frontendIrToString(std::get<LoweredModule>(frontend_result));
+  std::string ir = mirToString(std::get<MirModule>(mir_result));
   if (ir.find(expected) == std::string::npos) {
     std::cerr << name << ": expected IR fragment not found: " << expected
               << "\n"
@@ -88,7 +88,7 @@ bool contains_ir(const std::string &name, const std::string &source,
 }
 
 bool local_objective_ok() {
-  auto frontend_result =
+  auto mir_result =
       lowerModule("layer model(x: tensor[float16]): tensor[float16]:\n"
                   "  loss = relu(x)\n"
                   "  return x\n"
@@ -96,12 +96,12 @@ bool local_objective_ok() {
                   "config model:\n"
                   "  optimizer = adam\n"
                   "  objective = loss\n");
-  if (const auto *diagnostic = std::get_if<Diagnostic>(&frontend_result)) {
+  if (const auto *diagnostic = std::get_if<Diagnostic>(&mir_result)) {
     std::cerr << "local-objective: frontend lowering failed: "
               << diagnostic->toString() << '\n';
     return false;
   }
-  const auto &module = std::get<LoweredModule>(frontend_result);
+  const auto &module = std::get<MirModule>(mir_result);
   if (!module.executionPlan || module.executionPlan->runs.empty()) {
     std::cerr << "local-objective: missing execution plan\n";
     return false;

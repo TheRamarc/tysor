@@ -8,7 +8,7 @@ Tysor is a C++17 compiler and runtime for the **Tysor** (`.ty`) language. It sep
 | :--- | :--- | :--- |
 | `core/` | [core.md](core.md) | `SourceSpan`, `BackendKind`, bump `Arena` allocation, `Diagnostic` codes & formatting |
 | `frontend/` | [frontend.md](frontend.md) | `Lexer` indentation/tokens, `OpRegistry`, `Parser` & AST, 7-stage `SemanticAnalyzer` |
-| `ir/` | [ir.md](ir.md) | `FrontendLowerer`, constant folding, `GraphBuilder`, parameter registration, shapes & scheduling |
+| `ir/` | [ir.md](ir.md) | `MirLowerer`, constant folding, `GraphBuilder`, parameter registration, shapes & scheduling |
 | `runtime/` | [runtime.md](runtime.md) | 64-byte aligned CoW `TensorData`, `RuntimeTensorWorkspace` pool, `train_executor` (SGD/Adam/AdamW) |
 | `backend/` | [backend.md](backend.md) | CPU Graph forward, `FrontendInterpreter`, CPU kernels, autodiff, Metal GPU & MSL shaders |
 | `cli/` | [cli.md](cli.md) | `CliOptions`/`--shape` parsing, 6-stage `compile_source`, host/Metal `run_entry_function` routing |
@@ -22,7 +22,7 @@ source (.ty)
   └─▶ Lexer (frontend/lexer.cpp)                  ──▶ std::vector<Token>
         └─▶ Parser (frontend/parser*.cpp)         ──▶ Program (AST + Arena)
               └─▶ SemanticAnalyzer (frontend/semantic*.cpp) ──▶ SemanticInfo
-                    └─▶ FrontendLowerer (ir/mir.cpp) ──▶ LoweredModule
+                    └─▶ MirLowerer (ir/mir.cpp) ──▶ MirModule
                           │
                           ├─[--run host with non-graph entry]─▶ FrontendInterpreter (backend/cpu/cpu_frontend_eval.cpp)
                           │
@@ -47,7 +47,7 @@ During lowering in `buildGraphModule`:
 
 At `--run` time on the `host` backend (`cli/cli_driver.cpp`):
 1. If the `--entry` target is present as a scheduled `Graph`, `execute_graph_module` executes the planned DAG with buffer pooling (`RuntimeTensorWorkspace`).
-2. If the `--entry` target was skipped from graph lowering, `run_entry_function` falls back to `execute_frontend_module` (`FrontendInterpreter`), which evaluates `LoweredModule` directly (supporting `struct` copy-on-write mutation, `enum` variants, lists, strings, control flow, and host CPU tensor ops).
+2. If the `--entry` target was skipped from graph lowering, `run_entry_function` falls back to `execute_frontend_module` (`FrontendInterpreter`), which evaluates `MirModule` directly (supporting `struct` copy-on-write mutation, `enum` variants, lists, strings, control flow, and host CPU tensor ops).
 
 `--backward`, `--train`, and `--backend metal` currently require a scheduled `Graph`.
 
@@ -59,7 +59,7 @@ Defined in [meson.build](../meson.build):
 
 | Target | Directory / Files | Responsibility |
 | :--- | :--- | :--- |
-| `tysor_frontend` | `core/`, `frontend/`, `ir/` | Source spans, bump `Arena`, `Diagnostic`, lexer, recursive-descent parser, type checker, Frontend IR lowering, Graph IR builder, shape inference, parameter resolution, execution-plan scheduler |
+| `tysor_frontend` | `core/`, `frontend/`, `ir/` | Source spans, bump `Arena`, `Diagnostic`, lexer, recursive-descent parser, type checker, MIR lowering, Graph IR builder, shape inference, parameter resolution, execution-plan scheduler |
 | `tysor_cli_common` | `cli/cli_args.cpp`, `cli/cli_pipeline.cpp` | CLI option & `--shape` parsing, end-to-end compilation & debug dump generation |
 | `tysor_cpu_forward` | `runtime/runtime_tensor.cpp`, `backend/cpu/cpu_forward*.cpp`, `cpu_frontend_eval.cpp`, `cpu_kernels.cpp` | Aligned tensor storage & buffer workspace pool, Graph forward executor, `FrontendInterpreter`, CPU tensor kernels |
 | `tysor_cpu_backward` | `backend/cpu/cpu_backward*.cpp` | Reverse-mode autograd over scheduled host `Graph`s (`Matmul`, `Linear`, `Embedding`, `RMSNorm`, `RoPE`, `RepeatKv`, `CausalMask`, `CrossEntropy`, activations, reductions, binary ops) |
@@ -73,7 +73,7 @@ Defined in [meson.build](../meson.build):
 ### 1. Error Propagation (`std::variant<T, Diagnostic>` / `std::optional<Diagnostic>`)
 Compilation and runtime APIs avoid throwing exceptions across subsystem boundaries for user errors. Instead, failures return `Diagnostic` (`core/diagnostic.h`) tagged by stage code:
 - `L0001` (`LexerError`), `P0001` (`ParserError`), `S0001` (`SemanticError`)
-- `F0001` (`FrontendIrError`), `G0001` (`GraphIrError`), `B0001` (`BackendError`)
+- `F0001` (`MirError`), `G0001` (`GraphIrError`), `B0001` (`BackendError`)
 - `R0001`–`R0004` (`RuntimeError`, `RuntimeExecutionError`, `RuntimeBackwardError`, `RuntimeTrainError`)
 - `C0001`–`C0003` (`CliError`, `CliFileError`, `CliArgsError`), `T0001` (`TestError`)
 
@@ -100,7 +100,7 @@ Compilation and runtime APIs avoid throwing exceptions across subsystem boundari
 1. **Register the Op ID** in `frontend/ops.h` (`OpId`) and `frontend/ops.cpp` (`lookupOpId`, `opIdName`, category helpers).
 2. **Type-Check & Validate Arity** in `frontend/semantic_analyzer.cpp` / `frontend/semantic_expr.cpp` (register return type, parameter requirements, callable constructors if applicable).
 3. **Lower to IR**:
-   - Emit `FeCallExpr` / `FeApplyExpr` in `ir/mir.cpp`.
+   - Emit `MirCallExpr` / `MirApplyExpr` in `ir/mir.cpp`.
    - Map into `GraphNode` and infer output shape in `ir/graph_builder.cpp` and `ir/graph_shape.cpp`.
    - Declare backend support in `ir/graph_scheduler.cpp` (`checkGraphOpCapability`) and `backend/metal/metal_executor.cpp` (`is_supported_metal_op`).
 4. **Implement Execution**:

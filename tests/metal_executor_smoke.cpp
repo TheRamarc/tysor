@@ -20,8 +20,8 @@ bool unsupported_plan_rejects_before_native_context() {
         0,
         "unsupported_metal_op",
         std::string("unsupported_metal_op"),
-        FeBinaryOp::Add,
-        FeValue::none(),
+        MirBinaryOp::Add,
+        MirValue::none(),
         {},
         BackendKind::Metal,
     });
@@ -63,12 +63,12 @@ bool activation_plan_passes_preflight() {
     Graph plan;
     plan.backend = BackendKind::Metal;
     plan.name = "model";
-    plan.values.push_back(GraphValue{0, "x", FeType::tensor("float32", std::nullopt, 2), true, true, false, std::nullopt, Placement::Host});
-    plan.values.push_back(GraphValue{1, "act", FeType::callable(FeType::tensor("float32", std::nullopt, 2)), false, false, false, std::nullopt, Placement::Host});
-    plan.values.push_back(GraphValue{2, "", FeType::tensor("float32", std::nullopt, 2), false, false, false, std::nullopt, Placement::Device});
+    plan.values.push_back(GraphValue{0, "x", MirType::tensor("float32", std::nullopt, 2), true, true, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{1, "act", MirType::callable(MirType::tensor("float32", std::nullopt, 2)), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{2, "", MirType::tensor("float32", std::nullopt, 2), false, false, false, std::nullopt, Placement::Device});
     plan.outputs = {2};
-    plan.nodes.push_back(GraphNode{GraphNodeKind::LibraryCtor, 1, "GELU", std::string("Gelu"), FeBinaryOp::Add, FeValue::none(), {}, BackendKind::Metal});
-    plan.nodes.push_back(GraphNode{GraphNodeKind::Apply, 2, "", std::nullopt, FeBinaryOp::Add, FeValue::none(), {1, 0}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::LibraryCtor, 1, "GELU", std::string("Gelu"), MirBinaryOp::Add, MirValue::none(), {}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::Apply, 2, "", std::nullopt, MirBinaryOp::Add, MirValue::none(), {1, 0}, BackendKind::Metal});
     plan.steps.push_back(GraphStep{GraphStepKind::AllocateHostValue, 0, std::nullopt});
     plan.steps.push_back(GraphStep{GraphStepKind::UploadToDevice, 0, std::nullopt});
     plan.steps.push_back(GraphStep{GraphStepKind::AllocateHostValue, 1, std::nullopt});
@@ -100,16 +100,16 @@ bool linear_plan_passes_preflight() {
     Graph plan;
     plan.backend = BackendKind::Metal;
     plan.name = "model";
-    plan.values.push_back(GraphValue{0, "x", FeType::tensor("float32", std::nullopt, 2), true, true, false, std::nullopt, Placement::Host});
-    plan.values.push_back(GraphValue{1, "", FeType::intType(), false, false, false, std::nullopt, Placement::Host});
-    plan.values.push_back(GraphValue{2, "", FeType::intType(), false, false, false, std::nullopt, Placement::Host});
-    plan.values.push_back(GraphValue{3, "proj", FeType::callable(FeType::tensor("float32", std::nullopt, 2)), false, false, false, std::nullopt, Placement::Host});
-    plan.values.push_back(GraphValue{4, "", FeType::tensor("float32", std::nullopt, 2), false, false, false, std::nullopt, Placement::Device});
+    plan.values.push_back(GraphValue{0, "x", MirType::tensor("float32", std::nullopt, 2), true, true, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{1, "", MirType::intType(), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{2, "", MirType::intType(), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{3, "proj", MirType::callable(MirType::tensor("float32", std::nullopt, 2)), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{4, "", MirType::tensor("float32", std::nullopt, 2), false, false, false, std::nullopt, Placement::Device});
     plan.outputs = {4};
-    plan.nodes.push_back(GraphNode{GraphNodeKind::Constant, 1, "", std::nullopt, FeBinaryOp::Add, FeValue::intValue(3), {}, BackendKind::Metal});
-    plan.nodes.push_back(GraphNode{GraphNodeKind::Constant, 2, "", std::nullopt, FeBinaryOp::Add, FeValue::intValue(2), {}, BackendKind::Metal});
-    plan.nodes.push_back(GraphNode{GraphNodeKind::LibraryCtor, 3, "linear", std::string("Linear"), FeBinaryOp::Add, FeValue::none(), {1, 2}, BackendKind::Metal});
-    plan.nodes.push_back(GraphNode{GraphNodeKind::Apply, 4, "", std::nullopt, FeBinaryOp::Add, FeValue::none(), {3, 0}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::Constant, 1, "", std::nullopt, MirBinaryOp::Add, MirValue::intValue(3), {}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::Constant, 2, "", std::nullopt, MirBinaryOp::Add, MirValue::intValue(2), {}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::LibraryCtor, 3, "linear", std::string("Linear"), MirBinaryOp::Add, MirValue::none(), {1, 2}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::Apply, 4, "", std::nullopt, MirBinaryOp::Add, MirValue::none(), {3, 0}, BackendKind::Metal});
     plan.steps.push_back(GraphStep{GraphStepKind::AllocateHostValue, 0, std::nullopt});
     plan.steps.push_back(GraphStep{GraphStepKind::UploadToDevice, 0, std::nullopt});
     plan.steps.push_back(GraphStep{GraphStepKind::AllocateHostValue, 1, std::nullopt});
@@ -145,11 +145,11 @@ bool embedding_oob_rejects_safely() {
     Graph plan;
     plan.backend = BackendKind::Metal;
     plan.name = "model";
-    plan.values.push_back(GraphValue{0, "idx", FeType::tensor("float32", std::nullopt, 2), false, false, false, std::nullopt, Placement::Host});
-    plan.values.push_back(GraphValue{1, "", FeType::intType(), false, false, false, std::nullopt, Placement::Host});
-    plan.values.push_back(GraphValue{2, "", FeType::intType(), false, false, false, std::nullopt, Placement::Host});
-    plan.values.push_back(GraphValue{3, "emb", FeType::callable(FeType::tensor("float32", std::nullopt, 3)), false, false, false, std::nullopt, Placement::Host});
-    plan.values.push_back(GraphValue{4, "", FeType::tensor("float32", std::nullopt, 3), false, false, false, std::nullopt, Placement::Device});
+    plan.values.push_back(GraphValue{0, "idx", MirType::tensor("float32", std::nullopt, 2), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{1, "", MirType::intType(), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{2, "", MirType::intType(), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{3, "emb", MirType::callable(MirType::tensor("float32", std::nullopt, 3)), false, false, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{4, "", MirType::tensor("float32", std::nullopt, 3), false, false, false, std::nullopt, Placement::Device});
     plan.values[0].tensorType = GraphTensorType{"float32", {GraphDim::known(1), GraphDim::known(1)}, true};
     plan.outputs = {4};
 
@@ -159,15 +159,15 @@ bool embedding_oob_rejects_safely() {
         0,
         "tensor",
         std::string("Tensor"),
-        FeBinaryOp::Add,
-        FeValue::listValue({FeValue::floatValue(99.0)}),
+        MirBinaryOp::Add,
+        MirValue::listValue({MirValue::floatValue(99.0)}),
         {},
         BackendKind::Metal,
     });
-    plan.nodes.push_back(GraphNode{GraphNodeKind::Constant, 1, "", std::nullopt, FeBinaryOp::Add, FeValue::intValue(4), {}, BackendKind::Metal});
-    plan.nodes.push_back(GraphNode{GraphNodeKind::Constant, 2, "", std::nullopt, FeBinaryOp::Add, FeValue::intValue(2), {}, BackendKind::Metal});
-    plan.nodes.push_back(GraphNode{GraphNodeKind::LibraryCtor, 3, "Embedding", std::string("Embedding"), FeBinaryOp::Add, FeValue::none(), {1, 2}, BackendKind::Metal});
-    plan.nodes.push_back(GraphNode{GraphNodeKind::Apply, 4, "", std::nullopt, FeBinaryOp::Add, FeValue::none(), {3, 0}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::Constant, 1, "", std::nullopt, MirBinaryOp::Add, MirValue::intValue(4), {}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::Constant, 2, "", std::nullopt, MirBinaryOp::Add, MirValue::intValue(2), {}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::LibraryCtor, 3, "Embedding", std::string("Embedding"), MirBinaryOp::Add, MirValue::none(), {1, 2}, BackendKind::Metal});
+    plan.nodes.push_back(GraphNode{GraphNodeKind::Apply, 4, "", std::nullopt, MirBinaryOp::Add, MirValue::none(), {3, 0}, BackendKind::Metal});
 
     plan.steps.push_back(GraphStep{GraphStepKind::DispatchDeviceOp, 0, 0});
     plan.steps.push_back(GraphStep{GraphStepKind::DispatchDeviceOp, 1, 1});

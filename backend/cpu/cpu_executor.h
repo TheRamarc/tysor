@@ -63,7 +63,7 @@ using GraphExecutionResultVariant = std::variant<GraphExecutionResult, Diagnosti
 // Forward execution routines for the local CPU backend.
 GraphExecutionResultVariant execute_graph(const Graph& graph, const GraphExecutorOptions& options);
 GraphExecutionResultVariant execute_graph_module(const GraphModule& module, const std::string& entry, const GraphExecutorOptions& options);
-GraphExecutionResultVariant execute_frontend_module(const LoweredModule& module, const std::string& entry, const GraphExecutorOptions& options);
+GraphExecutionResultVariant execute_frontend_module(const MirModule& module, const std::string& entry, const GraphExecutorOptions& options);
 void print_graph_runtime_value(const GraphRuntimeValue& value);
 
 struct BackwardResult {
@@ -81,7 +81,7 @@ std::variant<BackwardResult, Diagnostic> compute_parameter_gradients(
 
 // Runs forward + backward pass for a named entry and prints parameter gradients.
 std::optional<Diagnostic> run_backward_graph_module(
-    const LoweredModule& lowered,
+    const MirModule& lowered,
     const GraphModule& module,
     const std::string& entry,
     const GraphExecutorOptions& options

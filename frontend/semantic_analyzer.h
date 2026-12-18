@@ -583,7 +583,7 @@ private:
    * @brief The accumulated semantic information side-table.
    *
    * Why it exists: Completely decouples AST validation from IR generation. By
-   * building this side-table, the `FrontendLowerer` can perform O(1) lookups
+   * building this side-table, the `MirLowerer` can perform O(1) lookups
    * for type and target info without needing to understand scope rules or
    * perform type inference. What it tracks: The `SemanticInfo` structure,
    * containing parallel arrays (`exprs`, `identifiers`, `calls`, etc.) mapping

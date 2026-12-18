@@ -9,7 +9,7 @@
 | Directory | Files | Purpose |
 | :--- | :--- | :--- |
 | `backend/cpu/` | [cpu_executor.h](../backend/cpu/cpu_executor.h), [cpu_forward_internal.h](../backend/cpu/cpu_forward_internal.h), [cpu_forward.cpp](../backend/cpu/cpu_forward.cpp), [cpu_forward_ops.cpp](../backend/cpu/cpu_forward_ops.cpp) | `GraphExecutionResult`, `GraphRuntimeValue`, `RuntimeValueStore`, scheduled forward pass & liveness buffer recycling |
-| `backend/cpu/` | [cpu_frontend_eval.cpp](../backend/cpu/cpu_frontend_eval.cpp) | `FrontendInterpreter` executing `LoweredModule` directly for control flow, structs, enums, lists, strings |
+| `backend/cpu/` | [cpu_frontend_eval.cpp](../backend/cpu/cpu_frontend_eval.cpp) | `FrontendInterpreter` executing `MirModule` directly for control flow, structs, enums, lists, strings |
 | `backend/cpu/` | [cpu_kernels.h](../backend/cpu/cpu_kernels.h), [cpu_kernels.cpp](../backend/cpu/cpu_kernels.cpp) | Bounds-checked CPU float32 kernels (`matmul`, `linear`, `embedding`, `softmax`, `rms_norm`, `rope`, `cross_entropy`, etc.) |
 | `backend/cpu/` | [cpu_backward_internal.h](../backend/cpu/cpu_backward_internal.h), [cpu_backward.cpp](../backend/cpu/cpu_backward.cpp), [cpu_backward_ops.cpp](../backend/cpu/cpu_backward_ops.cpp) | Reverse-mode autodiff (`compute_parameter_gradients`, `run_backward_graph_module`) |
 | `backend/metal/` | [metal_executor.h](../backend/metal/metal_executor.h), [metal_internal.h](../backend/metal/metal_internal.h), [metal_executor.cpp](../backend/metal/metal_executor.cpp), [metal_dispatch.cpp](../backend/metal/metal_dispatch.cpp), [metal_shaders.h](../backend/metal/metal_shaders.h) | Metal preflight & step loop, `DeviceTensor`/`MetalBufferPtr`, `uint32_t` & embedding bounds checks, embedded MSL kernels |
@@ -32,9 +32,9 @@
 
 ## 2. CPU Frontend Interpreter (`cpu_frontend_eval.cpp`)
 
-`execute_frontend_module(lowered, entry, options)` runs `FrontendInterpreter` directly on `LoweredModule` (used automatically on `--backend host` when `GraphBuilder` skipped an entry due to control flow or data structures):
+`execute_frontend_module(lowered, entry, options)` runs `FrontendInterpreter` directly on `MirModule` (used automatically on `--backend host` when `GraphBuilder` skipped an entry due to control flow or data structures):
 
-- **Lexical Scoping & Call Protection:** Maintains a stack of variable maps (`scopes_`), handles `ControlFlowSignal { None, Break, Return }` across `FeIfStmt` and `FeLoopStmt` (both `isRange` and `while` condition loops), and rejects recursion via `active_calls_`.
+- **Lexical Scoping & Call Protection:** Maintains a stack of variable maps (`scopes_`), handles `ControlFlowSignal { None, Break, Return }` across `MirIfStmt` and `MirLoopStmt` (both `isRange` and `while` condition loops), and rejects recursion via `active_calls_`.
 - **Copy-on-Write Structs & Lists:** `RuntimeStruct` (`set_struct_field_cow` along `field_path`) and `RuntimeList` (`OpId::ListAppend`, `OpId::ListPop`) clone shared `std::shared_ptr` storage when `use_count() > 1`.
 - **Builtins & Tensor Delegation:** Directly handles `tensor(...)`, `len`, `char_at`, `substr`, `int_to_str`, `list_get`, `list_append`, `list_pop`, plus `eval_binary` (`Not`, short-circuit `And`/`Or`, `Eq`/`NotEq`, strings, `int64_t`, `double`, tensors). Standard tensor ops (`PrimitiveCall`, `LibraryCtor`, `LibraryCall`, `Apply`) pack evaluated inputs into a `RuntimeValueStore` and delegate to `cpu_forward_ops.cpp` & `cpu_kernels.cpp` using the shared `RuntimeTensorWorkspace`.
 

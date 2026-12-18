@@ -14,7 +14,7 @@ std::size_t append_tensor_value(
     bool isModelParameter
 ) {
     const std::size_t id = graph.values.size();
-    FeType type = fe_tensor_type_from_graph_tensor(tensorType);
+    MirType type = mir_tensor_type_from_graph_tensor(tensorType);
     graph.values.push_back(GraphValue{id, name, std::move(type), false, isModelParameter, isModelParameter, tensorType});
     if (!name.empty()) {
         graph.namedValues[name] = id;
@@ -208,10 +208,10 @@ void append_trainable_parameters_for_node(
 
 } // namespace
 
-std::size_t append_value(Graph& graph, std::string name, FeType type, bool isParameter) {
+std::size_t append_value(Graph& graph, std::string name, MirType type, bool isParameter) {
     const std::size_t id = graph.values.size();
-    const bool requiresGrad = isParameter && type.kind == FeTypeKind::Tensor;
-    const auto tensorType = tensor_type_from_fe_type(type);
+    const bool requiresGrad = isParameter && type.kind == MirTypeKind::Tensor;
+    const auto tensorType = tensor_type_from_mir_type(type);
     graph.values.push_back(GraphValue{id, name, std::move(type), isParameter, requiresGrad, false, tensorType});
     if (!name.empty()) {
         graph.namedValues[name] = id;
@@ -230,7 +230,7 @@ std::variant<std::optional<std::size_t>, Diagnostic> try_lower_linear_apply(
     Graph& graph,
     std::size_t callee_id,
     std::size_t input_id,
-    const FeType& output_type
+    const MirType& output_type
 ) {
     const GraphNode* ctor = producer_node(graph, callee_id);
     if (ctor == nullptr || ctor->kind != GraphNodeKind::LibraryCtor || ctor->op != "linear") {
@@ -272,8 +272,8 @@ std::variant<std::optional<std::size_t>, Diagnostic> try_lower_linear_apply(
         matmul_output,
         "matmul",
         graph_op_id_name("matmul"),
-        FeBinaryOp::Add,
-        FeValue::none(),
+        MirBinaryOp::Add,
+        MirValue::none(),
         {input_id, weight->valueId},
     };
     TYSOR_RETURN_IF_ERROR(append_node(graph, std::move(matmul_node)));
@@ -287,8 +287,8 @@ std::variant<std::optional<std::size_t>, Diagnostic> try_lower_linear_apply(
         output,
         std::string{},
         std::nullopt,
-        FeBinaryOp::Add,
-        FeValue::none(),
+        MirBinaryOp::Add,
+        MirValue::none(),
         {matmul_output, bias->valueId},
     };
     TYSOR_RETURN_IF_ERROR(append_node(graph, std::move(bias_node)));

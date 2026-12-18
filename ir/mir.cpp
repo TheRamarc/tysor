@@ -21,32 +21,32 @@ bool owner_matches(const std::optional<std::string>& lhs, const std::optional<st
     return lhs == rhs;
 }
 
-bool is_none(const FeValue& value) {
+bool is_none(const MirValue& value) {
     return std::holds_alternative<std::monostate>(value.value);
 }
 
-std::variant<double, Diagnostic> as_double(const FeValue& value, const SourceSpan& span) {
+std::variant<double, Diagnostic> as_double(const MirValue& value, const SourceSpan& span) {
     if (const auto* intValue = std::get_if<std::int64_t>(&value.value)) {
         return static_cast<double>(*intValue);
     }
     if (const auto* floatValue = std::get_if<double>(&value.value)) {
         return *floatValue;
     }
-    return Diagnostic::error(DiagnosticCode::FrontendIrError, "Expected numeric constant").withSourceSpan(span);
+    return Diagnostic::error(DiagnosticCode::MirError, "Expected numeric constant").withSourceSpan(span);
 }
 
-std::variant<std::int64_t, Diagnostic> as_int(const FeValue& value, const SourceSpan& span) {
+std::variant<std::int64_t, Diagnostic> as_int(const MirValue& value, const SourceSpan& span) {
     if (const auto* intValue = std::get_if<std::int64_t>(&value.value)) {
         return *intValue;
     }
-    return Diagnostic::error(DiagnosticCode::FrontendIrError, "Expected integer constant").withSourceSpan(span);
+    return Diagnostic::error(DiagnosticCode::MirError, "Expected integer constant").withSourceSpan(span);
 }
 
-std::variant<bool, Diagnostic> as_bool(const FeValue& value, const SourceSpan& span) {
+std::variant<bool, Diagnostic> as_bool(const MirValue& value, const SourceSpan& span) {
     if (const auto* boolValue = std::get_if<bool>(&value.value)) {
         return *boolValue;
     }
-    return Diagnostic::error(DiagnosticCode::FrontendIrError, "Expected boolean constant").withSourceSpan(span);
+    return Diagnostic::error(DiagnosticCode::MirError, "Expected boolean constant").withSourceSpan(span);
 }
 
 bool is_train_config_field(const std::string& name) {
@@ -75,12 +75,12 @@ std::optional<T> pick_broadcast(const std::vector<T>& values, std::size_t index)
     return std::nullopt;
 }
 
-bool body_has_return(const std::vector<FeStmt>& body) {
+bool body_has_return(const std::vector<MirStmt>& body) {
     for (const auto& stmt : body) {
-        if (std::holds_alternative<FeReturnStmt>(stmt.kind)) {
+        if (std::holds_alternative<MirReturnStmt>(stmt.kind)) {
             return true;
         }
-        if (const auto* if_stmt = std::get_if<FeIfStmt>(&stmt.kind)) {
+        if (const auto* if_stmt = std::get_if<MirIfStmt>(&stmt.kind)) {
             if (body_has_return(if_stmt->thenBody) || body_has_return(if_stmt->elseBody)) {
                 return true;
             }
@@ -89,7 +89,7 @@ bool body_has_return(const std::vector<FeStmt>& body) {
                     return true;
                 }
             }
-        } else if (const auto* loop_stmt = std::get_if<FeLoopStmt>(&stmt.kind)) {
+        } else if (const auto* loop_stmt = std::get_if<MirLoopStmt>(&stmt.kind)) {
             if (body_has_return(loop_stmt->body)) {
                 return true;
             }
@@ -98,19 +98,19 @@ bool body_has_return(const std::vector<FeStmt>& body) {
     return false;
 }
 
-std::string fe_type_to_string(const FeType& type) {
+std::string mir_type_to_string(const MirType& type) {
     switch (type.kind) {
-        case FeTypeKind::Unknown:
+        case MirTypeKind::Unknown:
             return "unknown";
-        case FeTypeKind::Int:
+        case MirTypeKind::Int:
             return type.scalarDtype.value_or("int");
-        case FeTypeKind::Float:
+        case MirTypeKind::Float:
             return type.scalarDtype.value_or("float");
-        case FeTypeKind::Bool:
+        case MirTypeKind::Bool:
             return "bool";
-        case FeTypeKind::Str:
+        case MirTypeKind::Str:
             return "str";
-        case FeTypeKind::Tensor:
+        case MirTypeKind::Tensor:
             if (type.tensorDtype && type.tensorShapeExpr) {
                 return "tensor[" + *type.tensorDtype + ", " + *type.tensorShapeExpr + "]";
             }
@@ -121,43 +121,43 @@ std::string fe_type_to_string(const FeType& type) {
                 return "tensor[" + *type.tensorShapeExpr + "]";
             }
             return "tensor";
-        case FeTypeKind::Tuple: {
+        case MirTypeKind::Tuple: {
             std::ostringstream out;
             out << '(';
             for (std::size_t index = 0; index < type.elements.size(); ++index) {
                 if (index != 0) {
                     out << ", ";
                 }
-                out << fe_type_to_string(type.elements[index]);
+                out << mir_type_to_string(type.elements[index]);
             }
             out << ')';
             return out.str();
         }
-        case FeTypeKind::List: {
+        case MirTypeKind::List: {
             std::ostringstream out;
             out << '[';
             for (std::size_t index = 0; index < type.elements.size(); ++index) {
                 if (index != 0) {
                     out << ", ";
                 }
-                out << fe_type_to_string(type.elements[index]);
+                out << mir_type_to_string(type.elements[index]);
             }
             out << ']';
             return out.str();
         }
-        case FeTypeKind::Callable:
-            return "callable -> " + (type.callableReturn ? fe_type_to_string(*type.callableReturn) : "void");
-        case FeTypeKind::None:
+        case MirTypeKind::Callable:
+            return "callable -> " + (type.callableReturn ? mir_type_to_string(*type.callableReturn) : "void");
+        case MirTypeKind::None:
             return "none";
-        case FeTypeKind::Struct:
+        case MirTypeKind::Struct:
             return type.structName.value_or("struct");
-        case FeTypeKind::Enum:
+        case MirTypeKind::Enum:
             return type.enumName.value_or("enum");
     }
     return "unknown";
 }
 
-std::string fe_value_to_string(const FeValue& value) {
+std::string mir_value_to_string(const MirValue& value) {
     return std::visit(
         [](const auto& inner) -> std::string {
             using T = std::decay_t<decltype(inner)>;
@@ -173,29 +173,29 @@ std::string fe_value_to_string(const FeValue& value) {
                 return inner ? "true" : "false";
             } else if constexpr (std::is_same_v<T, std::string>) {
                 return '"' + inner + '"';
-            } else if constexpr (std::is_same_v<T, FeTupleValue>) {
+            } else if constexpr (std::is_same_v<T, MirTupleValue>) {
                 std::ostringstream out;
                 out << '[';
                 for (std::size_t index = 0; index < inner.values.size(); ++index) {
                     if (index != 0) {
                         out << ", ";
                     }
-                    out << fe_value_to_string(inner.values[index]);
+                    out << mir_value_to_string(inner.values[index]);
                 }
                 out << ']';
                 return out.str();
-            } else if constexpr (std::is_same_v<T, FeListValue>) {
+            } else if constexpr (std::is_same_v<T, MirListValue>) {
                 std::ostringstream out;
                 out << '[';
                 for (std::size_t index = 0; index < inner.values.size(); ++index) {
                     if (index != 0) {
                         out << ", ";
                     }
-                    out << fe_value_to_string(inner.values[index]);
+                    out << mir_value_to_string(inner.values[index]);
                 }
                 out << ']';
                 return out.str();
-            } else if constexpr (std::is_same_v<T, FeEnumValue>) {
+            } else if constexpr (std::is_same_v<T, MirEnumValue>) {
                 return inner.enumName + "." + inner.variantName;
             }
         },
@@ -203,43 +203,43 @@ std::string fe_value_to_string(const FeValue& value) {
     );
 }
 
-std::string fe_binary_op_name(FeBinaryOp op) {
+std::string mir_binary_op_name(MirBinaryOp op) {
     switch (op) {
-        case FeBinaryOp::Add:
+        case MirBinaryOp::Add:
             return "+";
-        case FeBinaryOp::Sub:
+        case MirBinaryOp::Sub:
             return "-";
-        case FeBinaryOp::Mul:
+        case MirBinaryOp::Mul:
             return "*";
-        case FeBinaryOp::Div:
+        case MirBinaryOp::Div:
             return "/";
-        case FeBinaryOp::FloorDiv:
+        case MirBinaryOp::FloorDiv:
             return "//";
-        case FeBinaryOp::Eq:
+        case MirBinaryOp::Eq:
             return "==";
-        case FeBinaryOp::NotEq:
+        case MirBinaryOp::NotEq:
             return "!=";
-        case FeBinaryOp::Lt:
+        case MirBinaryOp::Lt:
             return "<";
-        case FeBinaryOp::Gt:
+        case MirBinaryOp::Gt:
             return ">";
-        case FeBinaryOp::LtEq:
+        case MirBinaryOp::LtEq:
             return "<=";
-        case FeBinaryOp::GtEq:
+        case MirBinaryOp::GtEq:
             return ">=";
-        case FeBinaryOp::And:
+        case MirBinaryOp::And:
             return "&&";
-        case FeBinaryOp::Or:
+        case MirBinaryOp::Or:
             return "||";
-        case FeBinaryOp::Not:
+        case MirBinaryOp::Not:
             return "!";
     }
     return "?";
 }
 
-void append_expr(std::ostringstream& out, const FeExprPtr& expr);
+void append_expr(std::ostringstream& out, const MirExprPtr& expr);
 
-void append_args(std::ostringstream& out, const std::vector<FeCallArg>& args) {
+void append_args(std::ostringstream& out, const std::vector<MirCallArg>& args) {
     for (std::size_t index = 0; index < args.size(); ++index) {
         if (index != 0) {
             out << ", ";
@@ -251,19 +251,19 @@ void append_args(std::ostringstream& out, const std::vector<FeCallArg>& args) {
     }
 }
 
-void append_expr(std::ostringstream& out, const FeExprPtr& expr) {
+void append_expr(std::ostringstream& out, const MirExprPtr& expr) {
     std::visit(
         [&](const auto& value) {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, FeConstantExpr>) {
-                out << fe_value_to_string(value.value);
-            } else if constexpr (std::is_same_v<T, FeVarExpr>) {
+            if constexpr (std::is_same_v<T, MirConstantExpr>) {
+                out << mir_value_to_string(value.value);
+            } else if constexpr (std::is_same_v<T, MirVarExpr>) {
                 out << value.symbol;
-            } else if constexpr (std::is_same_v<T, FeCallExpr>) {
+            } else if constexpr (std::is_same_v<T, MirCallExpr>) {
                 out << value.callee << '(';
                 append_args(out, value.args);
                 out << ')';
-            } else if constexpr (std::is_same_v<T, FeApplyExpr>) {
+            } else if constexpr (std::is_same_v<T, MirApplyExpr>) {
                 out << "apply(";
                 append_expr(out, value.callee);
                 if (!value.args.empty()) {
@@ -271,7 +271,7 @@ void append_expr(std::ostringstream& out, const FeExprPtr& expr) {
                     append_args(out, value.args);
                 }
                 out << ')';
-            } else if constexpr (std::is_same_v<T, FeTupleExpr>) {
+            } else if constexpr (std::is_same_v<T, MirTupleExpr>) {
                 out << '(';
                 for (std::size_t index = 0; index < value.elements.size(); ++index) {
                     if (index != 0) {
@@ -280,7 +280,7 @@ void append_expr(std::ostringstream& out, const FeExprPtr& expr) {
                     append_expr(out, value.elements[index]);
                 }
                 out << ')';
-            } else if constexpr (std::is_same_v<T, FeListExpr>) {
+            } else if constexpr (std::is_same_v<T, MirListExpr>) {
                 out << '[';
                 for (std::size_t index = 0; index < value.elements.size(); ++index) {
                     if (index != 0) {
@@ -289,20 +289,20 @@ void append_expr(std::ostringstream& out, const FeExprPtr& expr) {
                     append_expr(out, value.elements[index]);
                 }
                 out << ']';
-            } else if constexpr (std::is_same_v<T, FeBinaryExpr>) {
+            } else if constexpr (std::is_same_v<T, MirBinaryExpr>) {
                 out << '(';
                 append_expr(out, value.lhs);
-                out << ' ' << fe_binary_op_name(value.op) << ' ';
+                out << ' ' << mir_binary_op_name(value.op) << ' ';
                 append_expr(out, value.rhs);
                 out << ')';
-            } else if constexpr (std::is_same_v<T, FeIfThenElseExpr>) {
+            } else if constexpr (std::is_same_v<T, MirIfThenElseExpr>) {
                 out << "if ";
                 append_expr(out, value.condition);
                 out << " then ";
                 append_expr(out, value.thenExpr);
                 out << " else ";
                 append_expr(out, value.elseExpr);
-            } else if constexpr (std::is_same_v<T, FeConstructExpr>) {
+            } else if constexpr (std::is_same_v<T, MirConstructExpr>) {
                 out << value.structName << '(';
                 for (std::size_t index = 0; index < value.fields.size(); ++index) {
                     if (index != 0) {
@@ -312,7 +312,7 @@ void append_expr(std::ostringstream& out, const FeExprPtr& expr) {
                     append_expr(out, value.fields[index].second);
                 }
                 out << ')';
-            } else if constexpr (std::is_same_v<T, FeFieldAccessExpr>) {
+            } else if constexpr (std::is_same_v<T, MirFieldAccessExpr>) {
                 append_expr(out, value.object);
                 out << '.' << value.fieldName;
             }
@@ -321,25 +321,25 @@ void append_expr(std::ostringstream& out, const FeExprPtr& expr) {
     );
 }
 
-void append_stmt(std::ostringstream& out, const FeStmt& stmt, std::size_t indent) {
+void append_stmt(std::ostringstream& out, const MirStmt& stmt, std::size_t indent) {
     const std::string pad(indent, ' ');
     std::visit(
         [&](const auto& value) {
             using T = std::decay_t<decltype(value)>;
             out << pad;
-            if constexpr (std::is_same_v<T, FeVarDeclStmt>) {
+            if constexpr (std::is_same_v<T, MirVarDeclStmt>) {
                 out  << value.name << ": "
-                    << fe_type_to_string(value.type);
+                    << mir_type_to_string(value.type);
                 if (value.hasValue && value.value) {
                     out << " = ";
                     append_expr(out, value.value);
                 }
                 out << '\n';
-            } else if constexpr (std::is_same_v<T, FeAssignStmt>) {
+            } else if constexpr (std::is_same_v<T, MirAssignStmt>) {
                 out << "assign " << value.name << " = ";
                 append_expr(out, value.value);
                 out << '\n';
-            } else if constexpr (std::is_same_v<T, FeFieldAssignStmt>) {
+            } else if constexpr (std::is_same_v<T, MirFieldAssignStmt>) {
                 out << "assign " << value.rootVar;
                 for (const auto& field : value.fieldPath) {
                     out << '.' << field;
@@ -347,15 +347,15 @@ void append_stmt(std::ostringstream& out, const FeStmt& stmt, std::size_t indent
                 out << " = ";
                 append_expr(out, value.value);
                 out << '\n';
-            } else if constexpr (std::is_same_v<T, FeReturnStmt>) {
+            } else if constexpr (std::is_same_v<T, MirReturnStmt>) {
                 out << "return ";
                 append_expr(out, value.value);
                 out << '\n';
-            } else if constexpr (std::is_same_v<T, FeExprStmt>) {
+            } else if constexpr (std::is_same_v<T, MirExprStmt>) {
                 out << "expr ";
                 append_expr(out, value.value);
                 out << '\n';
-            } else if constexpr (std::is_same_v<T, FeIfStmt>) {
+            } else if constexpr (std::is_same_v<T, MirIfStmt>) {
                 out << "if ";
                 append_expr(out, value.condition);
                 out << '\n';
@@ -376,7 +376,7 @@ void append_stmt(std::ostringstream& out, const FeStmt& stmt, std::size_t indent
                         append_stmt(out, child, indent + 2);
                     }
                 }
-            } else if constexpr (std::is_same_v<T, FeLoopStmt>) {
+            } else if constexpr (std::is_same_v<T, MirLoopStmt>) {
                 out << "loop ";
                 if (value.isRange) {
                     if (value.iterVar) {
@@ -392,7 +392,7 @@ void append_stmt(std::ostringstream& out, const FeStmt& stmt, std::size_t indent
                 for (const auto& child : value.body) {
                     append_stmt(out, child, indent + 2);
                 }
-            } else if constexpr (std::is_same_v<T, FeBreakStmt>) {
+            } else if constexpr (std::is_same_v<T, MirBreakStmt>) {
                 out << "break\n";
             }
         },
@@ -402,345 +402,345 @@ void append_stmt(std::ostringstream& out, const FeStmt& stmt, std::size_t indent
 
 } // namespace
 
-FeType FeType::unknown() {
-    FeType type;
-    type.kind = FeTypeKind::Unknown;
+MirType MirType::unknown() {
+    MirType type;
+    type.kind = MirTypeKind::Unknown;
     return type;
 }
 
-FeType FeType::intType() {
-    FeType type;
-    type.kind = FeTypeKind::Int;
+MirType MirType::intType() {
+    MirType type;
+    type.kind = MirTypeKind::Int;
     return type;
 }
 
-FeType FeType::int16() {
-    FeType type = intType();
+MirType MirType::int16() {
+    MirType type = intType();
     type.scalarDtype = "int16";
     return type;
 }
 
-FeType FeType::int32() {
-    FeType type = intType();
+MirType MirType::int32() {
+    MirType type = intType();
     type.scalarDtype = "int32";
     return type;
 }
 
-FeType FeType::int64() {
-    FeType type = intType();
+MirType MirType::int64() {
+    MirType type = intType();
     type.scalarDtype = "int64";
     return type;
 }
 
-FeType FeType::floatType() {
-    FeType type;
-    type.kind = FeTypeKind::Float;
+MirType MirType::floatType() {
+    MirType type;
+    type.kind = MirTypeKind::Float;
     return type;
 }
 
-FeType FeType::float16() {
-    FeType type = floatType();
+MirType MirType::float16() {
+    MirType type = floatType();
     type.scalarDtype = "float16";
     return type;
 }
 
-FeType FeType::float32() {
-    FeType type = floatType();
+MirType MirType::float32() {
+    MirType type = floatType();
     type.scalarDtype = "float32";
     return type;
 }
 
-FeType FeType::float64() {
-    FeType type = floatType();
+MirType MirType::float64() {
+    MirType type = floatType();
     type.scalarDtype = "float64";
     return type;
 }
 
-FeType FeType::strType() {
-    FeType type;
-    type.kind = FeTypeKind::Str;
+MirType MirType::strType() {
+    MirType type;
+    type.kind = MirTypeKind::Str;
     return type;
 }
 
-FeType FeType::boolType() {
-    FeType type;
-    type.kind = FeTypeKind::Bool;
+MirType MirType::boolType() {
+    MirType type;
+    type.kind = MirTypeKind::Bool;
     return type;
 }
 
-FeType FeType::tensor(
+MirType MirType::tensor(
     std::optional<std::string> dtype,
     std::optional<std::string> shape_expr,
     std::optional<std::size_t> rank
 ) {
-    FeType type;
-    type.kind = FeTypeKind::Tensor;
+    MirType type;
+    type.kind = MirTypeKind::Tensor;
     type.tensorDtype = std::move(dtype);
     type.tensorShapeExpr = std::move(shape_expr);
     type.tensorRank = rank;
     return type;
 }
 
-FeType FeType::tuple(std::vector<FeType> elements) {
-    FeType type;
-    type.kind = FeTypeKind::Tuple;
+MirType MirType::tuple(std::vector<MirType> elements) {
+    MirType type;
+    type.kind = MirTypeKind::Tuple;
     type.elements = std::move(elements);
     return type;
 }
 
-FeType FeType::list(std::vector<FeType> elements) {
-    FeType type;
-    type.kind = FeTypeKind::List;
+MirType MirType::list(std::vector<MirType> elements) {
+    MirType type;
+    type.kind = MirTypeKind::List;
     type.elements = std::move(elements);
     return type;
 }
 
-FeType FeType::callable(FeType returnType) {
-    FeType type;
-    type.kind = FeTypeKind::Callable;
-    type.callableReturn = std::make_shared<FeType>(std::move(returnType));
+MirType MirType::callable(MirType returnType) {
+    MirType type;
+    type.kind = MirTypeKind::Callable;
+    type.callableReturn = std::make_shared<MirType>(std::move(returnType));
     return type;
 }
 
-FeType FeType::voidType() {
-    return FeType{};
+MirType MirType::voidType() {
+    return MirType{};
 }
 
-FeType FeType::none() {
-    FeType type;
-    type.kind = FeTypeKind::None;
+MirType MirType::none() {
+    MirType type;
+    type.kind = MirTypeKind::None;
     return type;
 }
 
-FeType FeType::structType(std::string name) {
-    FeType type;
-    type.kind = FeTypeKind::Struct;
+MirType MirType::structType(std::string name) {
+    MirType type;
+    type.kind = MirTypeKind::Struct;
     type.structName = std::move(name);
     return type;
 }
 
-FeType FeType::enumType(std::string name) {
-    FeType type;
-    type.kind = FeTypeKind::Enum;
+MirType MirType::enumType(std::string name) {
+    MirType type;
+    type.kind = MirTypeKind::Enum;
     type.enumName = std::move(name);
     return type;
 }
 
-FeValue FeValue::none() {
-    return FeValue{};
+MirValue MirValue::none() {
+    return MirValue{};
 }
 
-FeValue FeValue::intValue(std::int64_t value) {
-    FeValue result;
+MirValue MirValue::intValue(std::int64_t value) {
+    MirValue result;
     result.value = value;
     return result;
 }
 
-FeValue FeValue::floatValue(double value) {
-    FeValue result;
+MirValue MirValue::floatValue(double value) {
+    MirValue result;
     result.value = value;
     return result;
 }
 
-FeValue FeValue::boolValue(bool value) {
-    FeValue result;
+MirValue MirValue::boolValue(bool value) {
+    MirValue result;
     result.value = value;
     return result;
 }
 
-FeValue FeValue::stringValue(std::string value) {
-    FeValue result;
+MirValue MirValue::stringValue(std::string value) {
+    MirValue result;
     result.value = std::move(value);
     return result;
 }
 
-FeValue FeValue::tupleValue(std::vector<FeValue> values) {
-    FeValue result;
-    result.value = FeTupleValue{std::move(values)};
+MirValue MirValue::tupleValue(std::vector<MirValue> values) {
+    MirValue result;
+    result.value = MirTupleValue{std::move(values)};
     return result;
 }
 
-FeValue FeValue::listValue(std::vector<FeValue> values) {
-    FeValue result;
-    result.value = FeListValue{std::move(values)};
+MirValue MirValue::listValue(std::vector<MirValue> values) {
+    MirValue result;
+    result.value = MirListValue{std::move(values)};
     return result;
 }
 
-FeValue FeValue::enumValue(std::string enumName, std::string variantName, std::int64_t ordinal) {
-    FeValue result;
-    result.value = FeEnumValue{std::move(enumName), std::move(variantName), ordinal};
+MirValue MirValue::enumValue(std::string enumName, std::string variantName, std::int64_t ordinal) {
+    MirValue result;
+    result.value = MirEnumValue{std::move(enumName), std::move(variantName), ordinal};
     return result;
 }
 
-FeExprPtr FeExpr::constant(Arena& arena, FeValue value, FeType type) {
-    auto expr = arena.allocate<FeExpr>();
+MirExprPtr MirExpr::constant(Arena& arena, MirValue value, MirType type) {
+    auto expr = arena.allocate<MirExpr>();
     expr->type = std::move(type);
-    expr->kind = FeConstantExpr{std::move(value)};
+    expr->kind = MirConstantExpr{std::move(value)};
     return expr;
 }
 
-FeExprPtr FeExpr::var(Arena& arena, std::string symbol, FeType type) {
-    auto expr = arena.allocate<FeExpr>();
+MirExprPtr MirExpr::var(Arena& arena, std::string symbol, MirType type) {
+    auto expr = arena.allocate<MirExpr>();
     expr->type = std::move(type);
-    expr->kind = FeVarExpr{std::move(symbol)};
+    expr->kind = MirVarExpr{std::move(symbol)};
     return expr;
 }
 
-FeExprPtr FeExpr::call(Arena& arena, std::string callee, std::vector<FeCallArg> args, FeType type) {
-    auto expr = arena.allocate<FeExpr>();
+MirExprPtr MirExpr::call(Arena& arena, std::string callee, std::vector<MirCallArg> args, MirType type) {
+    auto expr = arena.allocate<MirExpr>();
     expr->type = std::move(type);
-    expr->kind = FeCallExpr{std::move(callee), std::move(args)};
+    expr->kind = MirCallExpr{std::move(callee), std::move(args)};
     return expr;
 }
 
-FeExprPtr FeExpr::layerCtor(Arena& arena, std::string callee, std::vector<FeCallArg> args, FeType type) {
-    return FeExpr::call(arena, std::move(callee), std::move(args), std::move(type));
+MirExprPtr MirExpr::layerCtor(Arena& arena, std::string callee, std::vector<MirCallArg> args, MirType type) {
+    return MirExpr::call(arena, std::move(callee), std::move(args), std::move(type));
 }
 
-FeExprPtr FeExpr::apply(Arena& arena, FeExprPtr callee, std::vector<FeCallArg> args, FeType type) {
-    auto expr = arena.allocate<FeExpr>();
+MirExprPtr MirExpr::apply(Arena& arena, MirExprPtr callee, std::vector<MirCallArg> args, MirType type) {
+    auto expr = arena.allocate<MirExpr>();
     expr->type = std::move(type);
-    expr->kind = FeApplyExpr{std::move(callee), std::move(args)};
+    expr->kind = MirApplyExpr{std::move(callee), std::move(args)};
     return expr;
 }
 
-FeExprPtr FeExpr::tuple(Arena& arena, std::vector<FeExprPtr> elements, FeType type) {
-    auto expr = arena.allocate<FeExpr>();
+MirExprPtr MirExpr::tuple(Arena& arena, std::vector<MirExprPtr> elements, MirType type) {
+    auto expr = arena.allocate<MirExpr>();
     expr->type = std::move(type);
-    expr->kind = FeTupleExpr{std::move(elements)};
+    expr->kind = MirTupleExpr{std::move(elements)};
     return expr;
 }
 
-FeExprPtr FeExpr::list(Arena& arena, std::vector<FeExprPtr> elements, FeType type) {
-    auto expr = arena.allocate<FeExpr>();
+MirExprPtr MirExpr::list(Arena& arena, std::vector<MirExprPtr> elements, MirType type) {
+    auto expr = arena.allocate<MirExpr>();
     expr->type = std::move(type);
-    expr->kind = FeListExpr{std::move(elements)};
+    expr->kind = MirListExpr{std::move(elements)};
     return expr;
 }
 
-FeExprPtr FeExpr::binary(Arena& arena, FeBinaryOp op, FeExprPtr lhs, FeExprPtr rhs, FeType type) {
-    auto expr = arena.allocate<FeExpr>();
+MirExprPtr MirExpr::binary(Arena& arena, MirBinaryOp op, MirExprPtr lhs, MirExprPtr rhs, MirType type) {
+    auto expr = arena.allocate<MirExpr>();
     expr->type = std::move(type);
-    expr->kind = FeBinaryExpr{op, std::move(lhs), std::move(rhs)};
+    expr->kind = MirBinaryExpr{op, std::move(lhs), std::move(rhs)};
     return expr;
 }
 
-FeExprPtr FeExpr::ifThenElse(Arena& arena, FeExprPtr condition, FeExprPtr thenExpr, FeExprPtr elseExpr, FeType type) {
-    auto expr = arena.allocate<FeExpr>();
+MirExprPtr MirExpr::ifThenElse(Arena& arena, MirExprPtr condition, MirExprPtr thenExpr, MirExprPtr elseExpr, MirType type) {
+    auto expr = arena.allocate<MirExpr>();
     expr->type = std::move(type);
-    expr->kind = FeIfThenElseExpr{std::move(condition), std::move(thenExpr), std::move(elseExpr)};
+    expr->kind = MirIfThenElseExpr{std::move(condition), std::move(thenExpr), std::move(elseExpr)};
     return expr;
 }
 
-FeExprPtr FeExpr::construct(Arena& arena, std::string structName, std::vector<std::pair<std::string, FeExprPtr>> fields, FeType type) {
-    auto expr = arena.allocate<FeExpr>();
+MirExprPtr MirExpr::construct(Arena& arena, std::string structName, std::vector<std::pair<std::string, MirExprPtr>> fields, MirType type) {
+    auto expr = arena.allocate<MirExpr>();
     expr->type = std::move(type);
-    expr->kind = FeConstructExpr{std::move(structName), std::move(fields)};
+    expr->kind = MirConstructExpr{std::move(structName), std::move(fields)};
     return expr;
 }
 
-FeExprPtr FeExpr::fieldAccess(Arena& arena, FeExprPtr object, std::string fieldName, FeType type) {
-    auto expr = arena.allocate<FeExpr>();
+MirExprPtr MirExpr::fieldAccess(Arena& arena, MirExprPtr object, std::string fieldName, MirType type) {
+    auto expr = arena.allocate<MirExpr>();
     expr->type = std::move(type);
-    expr->kind = FeFieldAccessExpr{std::move(object), std::move(fieldName)};
+    expr->kind = MirFieldAccessExpr{std::move(object), std::move(fieldName)};
     return expr;
 }
 
-FeType lowerType(const Type& type) {
+MirType lowerType(const Type& type) {
     switch (type.base) {
         case TypeBase::Unknown:
-            return FeType::unknown();
+            return MirType::unknown();
         case TypeBase::Int:
             if (type.scalarDtype == "int16") {
-                return FeType::int16();
+                return MirType::int16();
             }
             if (type.scalarDtype == "int32") {
-                return FeType::int32();
+                return MirType::int32();
             }
             if (type.scalarDtype == "int64") {
-                return FeType::int64();
+                return MirType::int64();
             }
-            return FeType::intType();
+            return MirType::intType();
         case TypeBase::Float:
             if (type.scalarDtype == "float16") {
-                return FeType::float16();
+                return MirType::float16();
             }
             if (type.scalarDtype == "float32") {
-                return FeType::float32();
+                return MirType::float32();
             }
             if (type.scalarDtype == "float64") {
-                return FeType::float64();
+                return MirType::float64();
             }
-            return FeType::floatType();
+            return MirType::floatType();
         case TypeBase::Bool:
-            return FeType::boolType();
+            return MirType::boolType();
         case TypeBase::Str:
-            return FeType::strType();
+            return MirType::strType();
         case TypeBase::Tensor:
-            return FeType::tensor(type.tensorDtype, type.tensorShapeExpr, type.tensorRank);
+            return MirType::tensor(type.tensorDtype, type.tensorShapeExpr, type.tensorRank);
         case TypeBase::Tuple: {
-            std::vector<FeType> elements;
+            std::vector<MirType> elements;
             for (const auto& element : type.elements) {
                 elements.push_back(lowerType(element));
             }
-            return FeType::tuple(std::move(elements));
+            return MirType::tuple(std::move(elements));
         }
         case TypeBase::List: {
-            std::vector<FeType> elements;
+            std::vector<MirType> elements;
             for (const auto& element : type.elements) {
                 elements.push_back(lowerType(element));
             }
-            return FeType::list(std::move(elements));
+            return MirType::list(std::move(elements));
         }
         case TypeBase::Callable:
-            return FeType::callable(type.callableReturn ? lowerType(*type.callableReturn)
-                                                         : FeType::voidType());
+            return MirType::callable(type.callableReturn ? lowerType(*type.callableReturn)
+                                                         : MirType::voidType());
         case TypeBase::None:
-            return FeType::none();
+            return MirType::none();
         case TypeBase::Struct:
-            return FeType::structType(type.structName.value_or(""));
+            return MirType::structType(type.structName.value_or(""));
         case TypeBase::Enum:
-            return FeType::enumType(type.structName.value_or(""));
+            return MirType::enumType(type.structName.value_or(""));
     }
-    return FeType::unknown();
+    return MirType::unknown();
 }
 
-std::variant<FeBinaryOp, Diagnostic> lowerBinaryOp(TokenType token, const SourceSpan& span) {
+std::variant<MirBinaryOp, Diagnostic> lowerBinaryOp(TokenType token, const SourceSpan& span) {
     switch (token) {
         case TokenType::Plus:
-            return FeBinaryOp::Add;
+            return MirBinaryOp::Add;
         case TokenType::Minus:
-            return FeBinaryOp::Sub;
+            return MirBinaryOp::Sub;
         case TokenType::Star:
-            return FeBinaryOp::Mul;
+            return MirBinaryOp::Mul;
         case TokenType::Slash:
-            return FeBinaryOp::Div;
+            return MirBinaryOp::Div;
         case TokenType::DoubleSlash:
-            return FeBinaryOp::FloorDiv;
+            return MirBinaryOp::FloorDiv;
         case TokenType::EqEq:
-            return FeBinaryOp::Eq;
+            return MirBinaryOp::Eq;
         case TokenType::Neq:
-            return FeBinaryOp::NotEq;
+            return MirBinaryOp::NotEq;
         case TokenType::Lt:
-            return FeBinaryOp::Lt;
+            return MirBinaryOp::Lt;
         case TokenType::Gt:
-            return FeBinaryOp::Gt;
+            return MirBinaryOp::Gt;
         case TokenType::LtEq:
-            return FeBinaryOp::LtEq;
+            return MirBinaryOp::LtEq;
         case TokenType::GtEq:
-            return FeBinaryOp::GtEq;
+            return MirBinaryOp::GtEq;
         case TokenType::AmpAmp:
-            return FeBinaryOp::And;
+            return MirBinaryOp::And;
         case TokenType::PipePipe:
-            return FeBinaryOp::Or;
+            return MirBinaryOp::Or;
         case TokenType::Bang:
-            return FeBinaryOp::Not;
+            return MirBinaryOp::Not;
         default:
-            return Diagnostic::error(DiagnosticCode::FrontendIrError, "unsupported binary operator").withSourceSpan(span);
+            return Diagnostic::error(DiagnosticCode::MirError, "unsupported binary operator").withSourceSpan(span);
     }
 }
 
-std::string loweredModuleSummary(const LoweredModule& module) {
+std::string mirModuleSummary(const MirModule& module) {
     std::ostringstream out;
     out << "lowered=configs:" << module.configs.size()
         << " trains:" << module.trains.size()
@@ -750,9 +750,9 @@ std::string loweredModuleSummary(const LoweredModule& module) {
     return out.str();
 }
 
-std::string frontendIrToString(const LoweredModule& module) {
+std::string mirToString(const MirModule& module) {
     std::ostringstream out;
-    out << loweredModuleSummary(module) << '\n';
+    out << mirModuleSummary(module) << '\n';
     for (const auto& config : module.configs) {
         out << "config " << config.name << " fields=" << config.fields.size() << '\n';
     }
@@ -771,9 +771,9 @@ std::string frontendIrToString(const LoweredModule& module) {
             if (index != 0) {
                 out << ", ";
             }
-            out << layer.params[index].first << ": " << fe_type_to_string(layer.params[index].second);
+            out << layer.params[index].first << ": " << mir_type_to_string(layer.params[index].second);
         }
-        out << ") -> " << fe_type_to_string(layer.returnType) << '\n';
+        out << ") -> " << mir_type_to_string(layer.returnType) << '\n';
         for (const auto& stmt : layer.body) {
             append_stmt(out, stmt, 2);
         }
@@ -784,9 +784,9 @@ std::string frontendIrToString(const LoweredModule& module) {
             if (index != 0) {
                 out << ", ";
             }
-            out << function.params[index].first << ": " << fe_type_to_string(function.params[index].second);
+            out << function.params[index].first << ": " << mir_type_to_string(function.params[index].second);
         }
-        out << ") -> " << fe_type_to_string(function.returnType) << '\n';
+        out << ") -> " << mir_type_to_string(function.returnType) << '\n';
         for (const auto& stmt : function.body) {
             append_stmt(out, stmt, 2);
         }
@@ -797,7 +797,7 @@ std::string frontendIrToString(const LoweredModule& module) {
     return out.str();
 }
 
-FrontendLowerer::FrontendLowerer(const Program& program, const SemanticInfo& semantic_info)
+MirLowerer::MirLowerer(const Program& program, const SemanticInfo& semantic_info)
     : program_(program), semanticInfo_(semantic_info), arena_(std::make_unique<Arena>()) {
     for (const auto& config : program_.configs) {
         configDefs_[config.name] = &config;
@@ -820,96 +820,96 @@ FrontendLowerer::FrontendLowerer(const Program& program, const SemanticInfo& sem
     }
 }
 
-std::optional<Diagnostic> FrontendLowerer::takeLastDiagnostic() {
+std::optional<Diagnostic> MirLowerer::takeLastDiagnostic() {
     auto diagnostic = lastDiagnostic_;
     lastDiagnostic_.reset();
     return diagnostic;
 }
 
-FrontendResult FrontendLowerer::lower() {
+MirResult MirLowerer::lower() {
     if (!arena_) {
         arena_ = std::make_unique<Arena>();
     }
-    LoweredModule module;
+    MirModule module;
     for (const auto& config : program_.configs) {
-        TYSOR_ASSIGN_OR_RETURN(FeConfig lowered_config, lowerConfig(config));
+        TYSOR_ASSIGN_OR_RETURN(MirConfig lowered_config, lowerConfig(config));
         module.configs.push_back(std::move(lowered_config));
         if (is_train_config(config)) {
-            TYSOR_ASSIGN_OR_RETURN(FeTrain lowered_train, lowerTrainConfig(config));
+            TYSOR_ASSIGN_OR_RETURN(MirTrain lowered_train, lowerTrainConfig(config));
             module.trains.push_back(std::move(lowered_train));
         }
     }
 
     for (const auto& e : program_.enums) {
-        module.enums.push_back(FeEnumDecl{e.name, e.variants});
+        module.enums.push_back(MirEnumDecl{e.name, e.variants});
     }
 
     for (const auto& s : program_.structs) {
-        TYSOR_ASSIGN_OR_RETURN(FeStructDecl lowered_struct, lowerStructDecl(s));
+        TYSOR_ASSIGN_OR_RETURN(MirStructDecl lowered_struct, lowerStructDecl(s));
         module.structs.push_back(std::move(lowered_struct));
     }
 
     currentSymbols_.clear();
     // Lower global statements.
     for (const auto& stmt : program_.globals) {
-        TYSOR_ASSIGN_OR_RETURN(FeStmt lowered, lowerStmt(stmt));
+        TYSOR_ASSIGN_OR_RETURN(MirStmt lowered, lowerStmt(stmt));
         module.globals.push_back(std::move(lowered));
     }
     for (const auto& layer : program_.layers) {
-        TYSOR_ASSIGN_OR_RETURN(FeLayer lowered, lowerLayer(layer));
+        TYSOR_ASSIGN_OR_RETURN(MirLayer lowered, lowerLayer(layer));
         module.layers.push_back(std::move(lowered));
     }
     for (const auto& function : program_.functions) {
-        TYSOR_ASSIGN_OR_RETURN(FeFunction lowered, lowerFunction(function));
+        TYSOR_ASSIGN_OR_RETURN(MirFunction lowered, lowerFunction(function));
         module.functions.push_back(std::move(lowered));
     }
 
-    const bool has_model_layer = std::any_of(module.layers.begin(), module.layers.end(), [](const FeLayer& layer) {
+    const bool has_model_layer = std::any_of(module.layers.begin(), module.layers.end(), [](const MirLayer& layer) {
         return layer.name == "model";
     });
-    const bool has_model_train = std::any_of(module.trains.begin(), module.trains.end(), [](const FeTrain& train) {
+    const bool has_model_train = std::any_of(module.trains.begin(), module.trains.end(), [](const MirTrain& train) {
         return train.name == "model";
     });
     if (has_model_layer && has_model_train) {
-        TYSOR_ASSIGN_OR_RETURN(FeExecutionPlan plan, buildExecutionPlan(module));
+        TYSOR_ASSIGN_OR_RETURN(MirExecutionPlan plan, buildExecutionPlan(module));
         module.executionPlan = std::move(plan);
     }
     module.arena = std::move(arena_);
     return module;
 }
 
-std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerIdentifierExpr(const Expr& expr, const IdentifierExpr& ident) {
+std::variant<MirExprPtr, Diagnostic> MirLowerer::lowerIdentifierExpr(const Expr& expr, const IdentifierExpr& ident) {
     if (ident.name == "None") {
-        return FeExpr::constant(*arena_, FeValue::none(), FeType::none());
+        return MirExpr::constant(*arena_, MirValue::none(), MirType::none());
     }
     auto identifier = semanticIdentifierForExpr(expr, ident.name);
     if (!identifier) {
-        return errorSpan(expr.span, "Frontend lowering missing semantic identifier info for '" + ident.name + "'");
+        return errorSpan(expr.span, "MIR lowering missing semantic identifier info for '" + ident.name + "'");
     }
     if (identifier->target == SemanticSymbolKind::Config) {
         return errorSpan(expr.span, "Config object '" + ident.name + "' cannot appear directly in lowered IR");
     }
-    return FeExpr::var(*arena_, ident.name, lowerType(identifier->type));
+    return MirExpr::var(*arena_, ident.name, lowerType(identifier->type));
 }
 
-std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerCallExpr(const Expr& expr, const CallExpr& call) {
+std::variant<MirExprPtr, Diagnostic> MirLowerer::lowerCallExpr(const Expr& expr, const CallExpr& call) {
     auto semantic_call = semanticCallForExpr(expr, call.callee);
     if (!semantic_call) {
-        return errorSpan(expr.span, "Frontend lowering missing semantic call info for '" + call.callee + "'");
+        return errorSpan(expr.span, "MIR lowering missing semantic call info for '" + call.callee + "'");
     }
-    std::vector<FeCallArg> args;
+    std::vector<MirCallArg> args;
     for (const auto& arg : call.args) {
-        TYSOR_ASSIGN_OR_RETURN(FeExprPtr lowered, lowerExpr(*arg.value));
-        args.push_back(FeCallArg{arg.name, std::move(lowered)});
+        TYSOR_ASSIGN_OR_RETURN(MirExprPtr lowered, lowerExpr(*arg.value));
+        args.push_back(MirCallArg{arg.name, std::move(lowered)});
     }
-    FeType resultType = lowerType(semantic_call->resultType);
+    MirType resultType = lowerType(semantic_call->resultType);
     if (semantic_call->target == SemanticCallTargetKind::StructConstructor) {
         auto s_it = structDefs_.find(call.callee);
         if (s_it == structDefs_.end()) {
-            return errorSpan(expr.span, "Frontend lowering missing struct definition for '" + call.callee + "'");
+            return errorSpan(expr.span, "MIR lowering missing struct definition for '" + call.callee + "'");
         }
         const StructDecl* s = s_it->second;
-        std::vector<FeExprPtr> slot_values(s->fields.size(), nullptr);
+        std::vector<MirExprPtr> slot_values(s->fields.size(), nullptr);
         for (std::size_t idx = 0; idx < call.args.size(); ++idx) {
             std::size_t field_idx = idx;
             if (call.args[idx].name) {
@@ -926,10 +926,10 @@ std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerCallExpr(const Expr& e
             }
             slot_values[field_idx] = args[idx].value;
         }
-        std::vector<std::pair<std::string, FeExprPtr>> ordered_fields;
+        std::vector<std::pair<std::string, MirExprPtr>> ordered_fields;
         ordered_fields.reserve(s->fields.size());
         for (std::size_t idx = 0; idx < s->fields.size(); ++idx) {
-            FeExprPtr val = slot_values[idx];
+            MirExprPtr val = slot_values[idx];
             if (val == nullptr) {
                 if (s->fields[idx].init == nullptr) {
                     return errorSpan(expr.span, "Missing required field '" + s->fields[idx].name + "' for struct '" + call.callee + "'");
@@ -942,81 +942,81 @@ std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerCallExpr(const Expr& e
             }
             ordered_fields.push_back({s->fields[idx].name, std::move(val)});
         }
-        return FeExpr::construct(*arena_, call.callee, std::move(ordered_fields), resultType);
+        return MirExpr::construct(*arena_, call.callee, std::move(ordered_fields), resultType);
     }
     if (semantic_call->target == SemanticCallTargetKind::CallableLocal) {
         auto symbol = findSymbol(call.callee);
         if (!symbol) {
-            return errorSpan(expr.span, "Frontend lowering could not resolve callable '" + call.callee + "'");
+            return errorSpan(expr.span, "MIR lowering could not resolve callable '" + call.callee + "'");
         }
-        return FeExpr::apply(*arena_, FeExpr::var(*arena_, call.callee, *symbol), std::move(args), resultType);
+        return MirExpr::apply(*arena_, MirExpr::var(*arena_, call.callee, *symbol), std::move(args), resultType);
     }
-    if (isCallableLibraryOp(call.callee) && resultType.kind == FeTypeKind::Callable) {
-        return FeExpr::layerCtor(*arena_, call.callee, std::move(args), resultType);
+    if (isCallableLibraryOp(call.callee) && resultType.kind == MirTypeKind::Callable) {
+        return MirExpr::layerCtor(*arena_, call.callee, std::move(args), resultType);
     }
-    return FeExpr::call(*arena_, call.callee, std::move(args), resultType);
+    return MirExpr::call(*arena_, call.callee, std::move(args), resultType);
 }
 
-std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerBinaryExpr(const Expr& expr, const BinaryExpr& binary) {
+std::variant<MirExprPtr, Diagnostic> MirLowerer::lowerBinaryExpr(const Expr& expr, const BinaryExpr& binary) {
     if (binary.op == TokenType::Dot) {
         if (auto access = semanticConfigFieldAccessForExpr(expr)) {
-            TYSOR_ASSIGN_OR_RETURN(FeValue constant, evalConfigField(access->configName, access->fieldName, expr.span));
-            return FeExpr::constant(*arena_, std::move(constant), lowerType(access->fieldType));
+            TYSOR_ASSIGN_OR_RETURN(MirValue constant, evalConfigField(access->configName, access->fieldName, expr.span));
+            return MirExpr::constant(*arena_, std::move(constant), lowerType(access->fieldType));
         }
         if (auto enum_access = semanticEnumAccessForExpr(expr)) {
-            return FeExpr::constant(
+            return MirExpr::constant(
                 *arena_,
-                FeValue::enumValue(enum_access->enumName, enum_access->variantName,
+                MirValue::enumValue(enum_access->enumName, enum_access->variantName,
                                    static_cast<std::int64_t>(enum_access->ordinal)),
-                FeType::enumType(enum_access->enumName));
+                MirType::enumType(enum_access->enumName));
         }
         const auto* rhs_id = std::get_if<IdentifierExpr>(&binary.rhs->kind);
         if (rhs_id == nullptr) {
             return errorSpan(expr.span, "Expected field identifier after '.'");
         }
-        TYSOR_ASSIGN_OR_RETURN(FeExprPtr object, lowerExpr(*binary.lhs));
-        TYSOR_ASSIGN_OR_RETURN(FeType type, requiredSemanticTypeForExpr(expr, "field access"));
-        return FeExpr::fieldAccess(*arena_, std::move(object), rhs_id->name, std::move(type));
+        TYSOR_ASSIGN_OR_RETURN(MirExprPtr object, lowerExpr(*binary.lhs));
+        TYSOR_ASSIGN_OR_RETURN(MirType type, requiredSemanticTypeForExpr(expr, "field access"));
+        return MirExpr::fieldAccess(*arena_, std::move(object), rhs_id->name, std::move(type));
     }
-    TYSOR_ASSIGN_OR_RETURN(FeBinaryOp op, lowerBinaryOp(binary.op, expr.span));
-    TYSOR_ASSIGN_OR_RETURN(FeExprPtr lhs, lowerExpr(*binary.lhs));
-    TYSOR_ASSIGN_OR_RETURN(FeExprPtr rhs, lowerExpr(*binary.rhs));
-    TYSOR_ASSIGN_OR_RETURN(FeType type, requiredSemanticTypeForExpr(expr, "binary expression"));
-    return FeExpr::binary(*arena_, op, std::move(lhs), std::move(rhs), std::move(type));
+    TYSOR_ASSIGN_OR_RETURN(MirBinaryOp op, lowerBinaryOp(binary.op, expr.span));
+    TYSOR_ASSIGN_OR_RETURN(MirExprPtr lhs, lowerExpr(*binary.lhs));
+    TYSOR_ASSIGN_OR_RETURN(MirExprPtr rhs, lowerExpr(*binary.rhs));
+    TYSOR_ASSIGN_OR_RETURN(MirType type, requiredSemanticTypeForExpr(expr, "binary expression"));
+    return MirExpr::binary(*arena_, op, std::move(lhs), std::move(rhs), std::move(type));
 }
 
-std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerUnaryExpr(const Expr& expr, const UnaryExpr& unary) {
-    TYSOR_ASSIGN_OR_RETURN(FeExprPtr operand, lowerExpr(*unary.operand));
-    TYSOR_ASSIGN_OR_RETURN(FeType type, requiredSemanticTypeForExpr(expr, "unary expression"));
+std::variant<MirExprPtr, Diagnostic> MirLowerer::lowerUnaryExpr(const Expr& expr, const UnaryExpr& unary) {
+    TYSOR_ASSIGN_OR_RETURN(MirExprPtr operand, lowerExpr(*unary.operand));
+    TYSOR_ASSIGN_OR_RETURN(MirType type, requiredSemanticTypeForExpr(expr, "unary expression"));
     if (unary.op == TokenType::Minus) {
-        return FeExpr::binary(*arena_,
-            FeBinaryOp::Sub,
-            FeExpr::constant(*arena_, FeValue::intValue(0), FeType::intType()),
+        return MirExpr::binary(*arena_,
+            MirBinaryOp::Sub,
+            MirExpr::constant(*arena_, MirValue::intValue(0), MirType::intType()),
             std::move(operand),
             std::move(type)
         );
     }
-    TYSOR_ASSIGN_OR_RETURN(FeBinaryOp op, lowerBinaryOp(unary.op, expr.span));
-    return FeExpr::binary(*arena_,
+    TYSOR_ASSIGN_OR_RETURN(MirBinaryOp op, lowerBinaryOp(unary.op, expr.span));
+    return MirExpr::binary(*arena_,
         op,
         std::move(operand),
-        FeExpr::constant(*arena_, FeValue::boolValue(false), FeType::boolType()),
+        MirExpr::constant(*arena_, MirValue::boolValue(false), MirType::boolType()),
         std::move(type)
     );
 }
 
-std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerExpr(const Expr& expr) {
+std::variant<MirExprPtr, Diagnostic> MirLowerer::lowerExpr(const Expr& expr) {
     return std::visit(
-        [&](const auto& value) -> std::variant<FeExprPtr, Diagnostic> {
+        [&](const auto& value) -> std::variant<MirExprPtr, Diagnostic> {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, IntLiteral>) {
-                return FeExpr::constant(*arena_, FeValue::intValue(value.value), FeType::intType());
+                return MirExpr::constant(*arena_, MirValue::intValue(value.value), MirType::intType());
             } else if constexpr (std::is_same_v<T, FloatLiteral>) {
-                return FeExpr::constant(*arena_, FeValue::floatValue(value.value), FeType::floatType());
+                return MirExpr::constant(*arena_, MirValue::floatValue(value.value), MirType::floatType());
             } else if constexpr (std::is_same_v<T, BoolLiteral>) {
-                return FeExpr::constant(*arena_, FeValue::boolValue(value.value), FeType::boolType());
+                return MirExpr::constant(*arena_, MirValue::boolValue(value.value), MirType::boolType());
             } else if constexpr (std::is_same_v<T, StringLiteral>) {
-                return FeExpr::constant(*arena_, FeValue::stringValue(value.value), FeType::voidType());
+                return MirExpr::constant(*arena_, MirValue::stringValue(value.value), MirType::voidType());
             } else if constexpr (std::is_same_v<T, IdentifierExpr>) {
                 return lowerIdentifierExpr(expr, value);
             } else if constexpr (std::is_same_v<T, CallExpr>) {
@@ -1028,22 +1028,22 @@ std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerExpr(const Expr& expr)
             } else if constexpr (std::is_same_v<T, UnaryExpr>) {
                 return lowerUnaryExpr(expr, value);
             } else if constexpr (std::is_same_v<T, TernaryExpr>) {
-                TYSOR_ASSIGN_OR_RETURN(FeExprPtr condition, lowerExpr(*value.condition));
-                TYSOR_ASSIGN_OR_RETURN(FeExprPtr thenExpr, lowerExpr(*value.thenExpr));
-                TYSOR_ASSIGN_OR_RETURN(FeExprPtr elseExpr, lowerExpr(*value.elseExpr));
-                TYSOR_ASSIGN_OR_RETURN(FeType type, requiredSemanticTypeForExpr(expr, "ternary expression"));
-                return FeExpr::ifThenElse(*arena_, std::move(condition), std::move(thenExpr), std::move(elseExpr), std::move(type));
+                TYSOR_ASSIGN_OR_RETURN(MirExprPtr condition, lowerExpr(*value.condition));
+                TYSOR_ASSIGN_OR_RETURN(MirExprPtr thenExpr, lowerExpr(*value.thenExpr));
+                TYSOR_ASSIGN_OR_RETURN(MirExprPtr elseExpr, lowerExpr(*value.elseExpr));
+                TYSOR_ASSIGN_OR_RETURN(MirType type, requiredSemanticTypeForExpr(expr, "ternary expression"));
+                return MirExpr::ifThenElse(*arena_, std::move(condition), std::move(thenExpr), std::move(elseExpr), std::move(type));
             } else if constexpr (std::is_same_v<T, TupleExpr> || std::is_same_v<T, ListExpr>) {
-                std::vector<FeExprPtr> elements;
+                std::vector<MirExprPtr> elements;
                 for (const auto& element : value.elements) {
-                    TYSOR_ASSIGN_OR_RETURN(FeExprPtr lowered, lowerExpr(*element));
+                    TYSOR_ASSIGN_OR_RETURN(MirExprPtr lowered, lowerExpr(*element));
                     elements.push_back(std::move(lowered));
                 }
-                TYSOR_ASSIGN_OR_RETURN(FeType type, requiredSemanticTypeForExpr(expr, std::is_same_v<T, TupleExpr> ? "tuple expression" : "list expression"));
+                TYSOR_ASSIGN_OR_RETURN(MirType type, requiredSemanticTypeForExpr(expr, std::is_same_v<T, TupleExpr> ? "tuple expression" : "list expression"));
                 if constexpr (std::is_same_v<T, TupleExpr>) {
-                    return FeExpr::tuple(*arena_, std::move(elements), std::move(type));
+                    return MirExpr::tuple(*arena_, std::move(elements), std::move(type));
                 } else {
-                    return FeExpr::list(*arena_, std::move(elements), std::move(type));
+                    return MirExpr::list(*arena_, std::move(elements), std::move(type));
                 }
             } else if constexpr (std::is_same_v<T, ArrowExpr>) {
                 return lowerArrowExpr(expr);
@@ -1052,75 +1052,75 @@ std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerExpr(const Expr& expr)
         expr.kind);
 }
 
-std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerArrowExpr(const Expr& expr) {
+std::variant<MirExprPtr, Diagnostic> MirLowerer::lowerArrowExpr(const Expr& expr) {
     // Lowers an arrow expression (pipeline) like `x |> f()` by iteratively lowering
     // the source and applying each stage as if it were a function call or operation on the running value.
     const auto* arrow = std::get_if<ArrowExpr>(&expr.kind);
     if (arrow == nullptr) {
         return lowerExpr(expr);
     }
-    TYSOR_ASSIGN_OR_RETURN(FeExprPtr value, lowerExpr(*arrow->source));
+    TYSOR_ASSIGN_OR_RETURN(MirExprPtr value, lowerExpr(*arrow->source));
     for (const auto& stage : arrow->stages) {
         TYSOR_ASSIGN_OR_RETURN(value, lowerArrowStageExpr(*stage, value));
     }
     return value;
 }
 
-std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerArrowCallStage(
+std::variant<MirExprPtr, Diagnostic> MirLowerer::lowerArrowCallStage(
     const std::string& callee,
     const std::vector<CallArgument>& args,
     const SourceSpan& span,
-    FeExprPtr current
+    MirExprPtr current
 ) {
     auto call = semanticCallForArrowStage(callee, span);
     if (!call) {
-        return errorSpan(span, "Frontend lowering missing semantic call info for arrow stage '" + callee + "'");
+        return errorSpan(span, "MIR lowering missing semantic call info for arrow stage '" + callee + "'");
     }
     return lowerSemanticArrowCallStage(*call, callee, args, std::move(current));
 }
 
-std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerSemanticArrowCallStage(
+std::variant<MirExprPtr, Diagnostic> MirLowerer::lowerSemanticArrowCallStage(
     const SemanticCallInfo& call,
     const std::string& callee,
     const std::vector<CallArgument>& args,
-    FeExprPtr current
+    MirExprPtr current
 ) {
-    auto append_args = [&](std::vector<FeCallArg>& target) -> std::optional<Diagnostic> {
+    auto append_args = [&](std::vector<MirCallArg>& target) -> std::optional<Diagnostic> {
         for (const auto& arg : args) {
-            TYSOR_ASSIGN_OR_RETURN(FeExprPtr lowered, lowerExpr(*arg.value));
-            target.push_back(FeCallArg{arg.name, std::move(lowered)});
+            TYSOR_ASSIGN_OR_RETURN(MirExprPtr lowered, lowerExpr(*arg.value));
+            target.push_back(MirCallArg{arg.name, std::move(lowered)});
         }
         return std::nullopt;
     };
 
-    FeType resultType = lowerType(call.resultType);
+    MirType resultType = lowerType(call.resultType);
     if (call.target == SemanticCallTargetKind::CallableLocal) {
         auto symbol = findSymbol(callee);
         if (!symbol) {
-            return errorSpan(call.span, "Frontend lowering could not resolve callable '" + callee + "'");
+            return errorSpan(call.span, "MIR lowering could not resolve callable '" + callee + "'");
         }
-        std::vector<FeCallArg> apply_args{{std::nullopt, std::move(current)}};
+        std::vector<MirCallArg> apply_args{{std::nullopt, std::move(current)}};
         TYSOR_RETURN_IF_ERROR(append_args(apply_args));
-        return FeExpr::apply(*arena_, FeExpr::var(*arena_, callee, *symbol), std::move(apply_args), resultType);
+        return MirExpr::apply(*arena_, MirExpr::var(*arena_, callee, *symbol), std::move(apply_args), resultType);
     }
 
     if (call.target == SemanticCallTargetKind::BuiltinFunction || call.target == SemanticCallTargetKind::Function) {
         auto global = globalSymbols_.find(callee);
-        if (global != globalSymbols_.end() && global->second.kind == FeTypeKind::Callable) {
-            std::vector<FeCallArg> ctor_args;
+        if (global != globalSymbols_.end() && global->second.kind == MirTypeKind::Callable) {
+            std::vector<MirCallArg> ctor_args;
             TYSOR_RETURN_IF_ERROR(append_args(ctor_args));
-            FeExprPtr callee_expr = FeExpr::call(*arena_, callee, std::move(ctor_args), global->second);
-            return FeExpr::apply(*arena_, callee_expr, std::vector<FeCallArg>{{std::nullopt, std::move(current)}}, resultType);
+            MirExprPtr callee_expr = MirExpr::call(*arena_, callee, std::move(ctor_args), global->second);
+            return MirExpr::apply(*arena_, callee_expr, std::vector<MirCallArg>{{std::nullopt, std::move(current)}}, resultType);
         }
     }
 
-    std::vector<FeCallArg> lowered_args{{std::nullopt, std::move(current)}};
+    std::vector<MirCallArg> lowered_args{{std::nullopt, std::move(current)}};
     TYSOR_RETURN_IF_ERROR(append_args(lowered_args));
-    return FeExpr::call(*arena_, callee, std::move(lowered_args), resultType);
+    return MirExpr::call(*arena_, callee, std::move(lowered_args), resultType);
 }
 
-std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerArrowStageExpr(const Expr& expr, FeExprPtr current) {
-    auto lower_sub = [&](const Expr& sub, const FeExprPtr& input) {
+std::variant<MirExprPtr, Diagnostic> MirLowerer::lowerArrowStageExpr(const Expr& expr, MirExprPtr current) {
+    auto lower_sub = [&](const Expr& sub, const MirExprPtr& input) {
         return countStageSites(sub) > 0 ? lowerArrowStageExpr(sub, input) : lowerExpr(sub);
     };
     if (const auto* call = std::get_if<CallExpr>(&expr.kind)) {
@@ -1131,64 +1131,64 @@ std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerArrowStageExpr(const E
         if (call == nullptr) {
             return errorSpan(repeat->stage->span, "Repeated arrow stage must begin with a call");
         }
-        TYSOR_ASSIGN_OR_RETURN(FeValue count, evalConstantExpr(*repeat->count));
+        TYSOR_ASSIGN_OR_RETURN(MirValue count, evalConstantExpr(*repeat->count));
         TYSOR_ASSIGN_OR_RETURN(std::int64_t repeat_value, as_int(count, repeat->count->span));
-        FeExprPtr value = std::move(current);
+        MirExprPtr value = std::move(current);
         for (std::int64_t index = 0; index < repeat_value; ++index) {
             TYSOR_ASSIGN_OR_RETURN(value, lowerArrowCallStage(call->callee, call->args, repeat->stage->span, value));
         }
         return value;
     }
     if (const auto* binary = std::get_if<BinaryExpr>(&expr.kind)) {
-        TYSOR_ASSIGN_OR_RETURN(FeExprPtr lhs, lower_sub(*binary->lhs, current));
-        TYSOR_ASSIGN_OR_RETURN(FeExprPtr rhs, lower_sub(*binary->rhs, current));
-        TYSOR_ASSIGN_OR_RETURN(FeBinaryOp op, lowerBinaryOp(binary->op, expr.span));
-        TYSOR_ASSIGN_OR_RETURN(FeType type, requiredSemanticTypeForExpr(expr, "arrow binary expression"));
-        return FeExpr::binary(*arena_, op, std::move(lhs), std::move(rhs), std::move(type));
+        TYSOR_ASSIGN_OR_RETURN(MirExprPtr lhs, lower_sub(*binary->lhs, current));
+        TYSOR_ASSIGN_OR_RETURN(MirExprPtr rhs, lower_sub(*binary->rhs, current));
+        TYSOR_ASSIGN_OR_RETURN(MirBinaryOp op, lowerBinaryOp(binary->op, expr.span));
+        TYSOR_ASSIGN_OR_RETURN(MirType type, requiredSemanticTypeForExpr(expr, "arrow binary expression"));
+        return MirExpr::binary(*arena_, op, std::move(lhs), std::move(rhs), std::move(type));
     }
     if (const auto* unary = std::get_if<UnaryExpr>(&expr.kind)) {
-        TYSOR_ASSIGN_OR_RETURN(FeExprPtr operand, lower_sub(*unary->operand, current));
-        TYSOR_ASSIGN_OR_RETURN(FeType type, requiredSemanticTypeForExpr(expr, "arrow unary expression"));
+        TYSOR_ASSIGN_OR_RETURN(MirExprPtr operand, lower_sub(*unary->operand, current));
+        TYSOR_ASSIGN_OR_RETURN(MirType type, requiredSemanticTypeForExpr(expr, "arrow unary expression"));
         if (unary->op == TokenType::Minus) {
-            return FeExpr::binary(*arena_,
-                FeBinaryOp::Sub,
-                FeExpr::constant(*arena_, FeValue::intValue(0), FeType::intType()),
+            return MirExpr::binary(*arena_,
+                MirBinaryOp::Sub,
+                MirExpr::constant(*arena_, MirValue::intValue(0), MirType::intType()),
                 std::move(operand),
                 std::move(type)
             );
         }
-        TYSOR_ASSIGN_OR_RETURN(FeBinaryOp op, lowerBinaryOp(unary->op, expr.span));
-        return FeExpr::binary(*arena_,
+        TYSOR_ASSIGN_OR_RETURN(MirBinaryOp op, lowerBinaryOp(unary->op, expr.span));
+        return MirExpr::binary(*arena_,
             op,
             std::move(operand),
-            FeExpr::constant(*arena_, FeValue::boolValue(false), FeType::boolType()),
+            MirExpr::constant(*arena_, MirValue::boolValue(false), MirType::boolType()),
             std::move(type)
         );
     }
     if (const auto* ternary = std::get_if<TernaryExpr>(&expr.kind)) {
-        TYSOR_ASSIGN_OR_RETURN(FeExprPtr condition, lower_sub(*ternary->condition, current));
-        TYSOR_ASSIGN_OR_RETURN(FeExprPtr thenExpr, lower_sub(*ternary->thenExpr, current));
-        TYSOR_ASSIGN_OR_RETURN(FeExprPtr elseExpr, lower_sub(*ternary->elseExpr, current));
-        TYSOR_ASSIGN_OR_RETURN(FeType type, requiredSemanticTypeForExpr(expr, "arrow ternary expression"));
-        return FeExpr::ifThenElse(*arena_, std::move(condition), std::move(thenExpr), std::move(elseExpr), std::move(type));
+        TYSOR_ASSIGN_OR_RETURN(MirExprPtr condition, lower_sub(*ternary->condition, current));
+        TYSOR_ASSIGN_OR_RETURN(MirExprPtr thenExpr, lower_sub(*ternary->thenExpr, current));
+        TYSOR_ASSIGN_OR_RETURN(MirExprPtr elseExpr, lower_sub(*ternary->elseExpr, current));
+        TYSOR_ASSIGN_OR_RETURN(MirType type, requiredSemanticTypeForExpr(expr, "arrow ternary expression"));
+        return MirExpr::ifThenElse(*arena_, std::move(condition), std::move(thenExpr), std::move(elseExpr), std::move(type));
     }
     if (const auto* tuple = std::get_if<TupleExpr>(&expr.kind)) {
-        std::vector<FeExprPtr> elements;
+        std::vector<MirExprPtr> elements;
         for (const auto& element : tuple->elements) {
-            TYSOR_ASSIGN_OR_RETURN(FeExprPtr lowered, lower_sub(*element, current));
+            TYSOR_ASSIGN_OR_RETURN(MirExprPtr lowered, lower_sub(*element, current));
             elements.push_back(std::move(lowered));
         }
-        TYSOR_ASSIGN_OR_RETURN(FeType type, requiredSemanticTypeForExpr(expr, "arrow tuple expression"));
-        return FeExpr::tuple(*arena_, std::move(elements), std::move(type));
+        TYSOR_ASSIGN_OR_RETURN(MirType type, requiredSemanticTypeForExpr(expr, "arrow tuple expression"));
+        return MirExpr::tuple(*arena_, std::move(elements), std::move(type));
     }
     if (const auto* list = std::get_if<ListExpr>(&expr.kind)) {
-        std::vector<FeExprPtr> elements;
+        std::vector<MirExprPtr> elements;
         for (const auto& element : list->elements) {
-            TYSOR_ASSIGN_OR_RETURN(FeExprPtr lowered, lower_sub(*element, current));
+            TYSOR_ASSIGN_OR_RETURN(MirExprPtr lowered, lower_sub(*element, current));
             elements.push_back(std::move(lowered));
         }
-        TYSOR_ASSIGN_OR_RETURN(FeType type, requiredSemanticTypeForExpr(expr, "arrow list expression"));
-        return FeExpr::list(*arena_, std::move(elements), std::move(type));
+        TYSOR_ASSIGN_OR_RETURN(MirType type, requiredSemanticTypeForExpr(expr, "arrow list expression"));
+        return MirExpr::list(*arena_, std::move(elements), std::move(type));
     }
     if (countStageSites(expr) == 0) {
         return lowerExpr(expr);
@@ -1196,62 +1196,62 @@ std::variant<FeExprPtr, Diagnostic> FrontendLowerer::lowerArrowStageExpr(const E
     return errorSpan(expr.span, "Unsupported compound arrow stage in frontend lowering");
 }
 
-std::variant<std::vector<FeStmt>, Diagnostic> FrontendLowerer::lowerScope(const Stmt& stmt) {
+std::variant<std::vector<MirStmt>, Diagnostic> MirLowerer::lowerScope(const Stmt& stmt) {
     const auto* scope = std::get_if<ScopeStmt>(&stmt.kind);
     if (scope == nullptr) {
         return errorSpan(stmt.span, "Expected scope statement while lowering");
     }
     auto saved = currentSymbols_;
-    std::vector<FeStmt> lowered;
+    std::vector<MirStmt> lowered;
     for (const auto& child : scope->statements) {
         auto stmt_result = lowerStmt(child);
         if (const auto* diagnostic = std::get_if<Diagnostic>(&stmt_result)) {
             currentSymbols_ = saved;
             return *diagnostic;
         }
-        lowered.push_back(std::get<FeStmt>(std::move(stmt_result)));
+        lowered.push_back(std::get<MirStmt>(std::move(stmt_result)));
     }
     currentSymbols_ = saved;
     return lowered;
 }
 
-std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerReturnStmt(const ReturnStmt& stmt) {
-    TYSOR_ASSIGN_OR_RETURN(FeExprPtr lowered, lowerExpr(*stmt.value));
-    return FeStmt{FeReturnStmt{std::move(lowered)}};
+std::variant<MirStmt, Diagnostic> MirLowerer::lowerReturnStmt(const ReturnStmt& stmt) {
+    TYSOR_ASSIGN_OR_RETURN(MirExprPtr lowered, lowerExpr(*stmt.value));
+    return MirStmt{MirReturnStmt{std::move(lowered)}};
 }
 
-std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerExprStmt(const ExprStmt& stmt) {
-    TYSOR_ASSIGN_OR_RETURN(FeExprPtr lowered, lowerExpr(*stmt.value));
-    return FeStmt{FeExprStmt{std::move(lowered)}};
+std::variant<MirStmt, Diagnostic> MirLowerer::lowerExprStmt(const ExprStmt& stmt) {
+    TYSOR_ASSIGN_OR_RETURN(MirExprPtr lowered, lowerExpr(*stmt.value));
+    return MirStmt{MirExprStmt{std::move(lowered)}};
 }
 
-std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerVarDeclStmt(const Stmt& parent, const VarDecl& stmt) {
+std::variant<MirStmt, Diagnostic> MirLowerer::lowerVarDeclStmt(const Stmt& parent, const VarDecl& stmt) {
     auto declaration = semanticDeclarationForStmt(parent, stmt.name);
     if (!declaration) {
-        return errorSpan(parent.span, "Frontend lowering missing semantic declaration info for '" + stmt.name + "'");
+        return errorSpan(parent.span, "MIR lowering missing semantic declaration info for '" + stmt.name + "'");
     }
-    FeExprPtr lowered_value = nullptr;
+    MirExprPtr lowered_value = nullptr;
     bool hasValue = false;
     if (stmt.init) {
         TYSOR_ASSIGN_OR_RETURN(lowered_value, lowerExpr(*stmt.init));
         hasValue = true;
     }
-    FeType type = lowerType(declaration->finalType);
+    MirType type = lowerType(declaration->finalType);
     bindSymbol(stmt.name, type);
-    return FeStmt{FeVarDeclStmt{stmt.name, type, lowered_value, hasValue}};
+    return MirStmt{MirVarDeclStmt{stmt.name, type, lowered_value, hasValue}};
 }
 
-std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerAssignStmt(const Stmt& parent, const AssignStmt& stmt) {
+std::variant<MirStmt, Diagnostic> MirLowerer::lowerAssignStmt(const Stmt& parent, const AssignStmt& stmt) {
     auto assignment = semanticAssignmentForStmt(parent, stmt.name);
     if (!assignment) {
-        return errorSpan(parent.span, "Frontend lowering missing semantic assignment info for '" + stmt.name + "'");
+        return errorSpan(parent.span, "MIR lowering missing semantic assignment info for '" + stmt.name + "'");
     }
-    TYSOR_ASSIGN_OR_RETURN(FeExprPtr lowered, lowerExpr(*stmt.value));
+    TYSOR_ASSIGN_OR_RETURN(MirExprPtr lowered, lowerExpr(*stmt.value));
     bindSymbol(stmt.name, lowerType(assignment->targetType));
-    return FeStmt{FeAssignStmt{stmt.name, std::move(lowered)}};
+    return MirStmt{MirAssignStmt{stmt.name, std::move(lowered)}};
 }
 
-std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerFieldAssignStmt(const Stmt& parent, const FieldAssignStmt& stmt) {
+std::variant<MirStmt, Diagnostic> MirLowerer::lowerFieldAssignStmt(const Stmt& parent, const FieldAssignStmt& stmt) {
     std::vector<std::string> field_path;
     const Expr* cursor = stmt.target;
     while (cursor != nullptr) {
@@ -1273,25 +1273,25 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerFieldAssignStmt(const Stm
         return errorSpan(parent.span, "Field assignment target must be a variable field path");
     }
     std::reverse(field_path.begin(), field_path.end());
-    TYSOR_ASSIGN_OR_RETURN(FeExprPtr lowered_value, lowerExpr(*stmt.value));
-    return FeStmt{FeFieldAssignStmt{root_id->name, std::move(field_path), std::move(lowered_value)}};
+    TYSOR_ASSIGN_OR_RETURN(MirExprPtr lowered_value, lowerExpr(*stmt.value));
+    return MirStmt{MirFieldAssignStmt{root_id->name, std::move(field_path), std::move(lowered_value)}};
 }
 
-std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerIfStmt(const Stmt& parent, const IfStmt& stmt) {
+std::variant<MirStmt, Diagnostic> MirLowerer::lowerIfStmt(const Stmt& parent, const IfStmt& stmt) {
     (void)parent;
-    TYSOR_ASSIGN_OR_RETURN(FeExprPtr condition, lowerExpr(*stmt.condition));
-    TYSOR_ASSIGN_OR_RETURN(std::vector<FeStmt> thenBody, lowerScope(*stmt.thenStmt));
-    std::vector<FeElifBody> elifs;
+    TYSOR_ASSIGN_OR_RETURN(MirExprPtr condition, lowerExpr(*stmt.condition));
+    TYSOR_ASSIGN_OR_RETURN(std::vector<MirStmt> thenBody, lowerScope(*stmt.thenStmt));
+    std::vector<MirElifBody> elifs;
     for (const auto& branch : stmt.elifs) {
-        TYSOR_ASSIGN_OR_RETURN(FeExprPtr branch_condition, lowerExpr(*branch.condition));
-        TYSOR_ASSIGN_OR_RETURN(std::vector<FeStmt> body, lowerScope(*branch.body));
-        elifs.push_back(FeElifBody{std::move(branch_condition), std::move(body)});
+        TYSOR_ASSIGN_OR_RETURN(MirExprPtr branch_condition, lowerExpr(*branch.condition));
+        TYSOR_ASSIGN_OR_RETURN(std::vector<MirStmt> body, lowerScope(*branch.body));
+        elifs.push_back(MirElifBody{std::move(branch_condition), std::move(body)});
     }
-    std::vector<FeStmt> elseBody;
+    std::vector<MirStmt> elseBody;
     if (stmt.elseStmt) {
         TYSOR_ASSIGN_OR_RETURN(elseBody, lowerScope(*stmt.elseStmt));
     }
-    return FeStmt{FeIfStmt{
+    return MirStmt{MirIfStmt{
         std::move(condition),
         std::move(thenBody),
         std::move(elifs),
@@ -1299,19 +1299,19 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerIfStmt(const Stmt& parent
     }};
 }
 
-std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerLoopStmt(const Stmt& parent, const LoopStmt& stmt) {
+std::variant<MirStmt, Diagnostic> MirLowerer::lowerLoopStmt(const Stmt& parent, const LoopStmt& stmt) {
     if (stmt.isRange) {
-        TYSOR_ASSIGN_OR_RETURN(FeExprPtr range_start, lowerExpr(*stmt.rangeStart));
-        TYSOR_ASSIGN_OR_RETURN(FeExprPtr range_end, lowerExpr(*stmt.rangeEnd));
+        TYSOR_ASSIGN_OR_RETURN(MirExprPtr range_start, lowerExpr(*stmt.rangeStart));
+        TYSOR_ASSIGN_OR_RETURN(MirExprPtr range_end, lowerExpr(*stmt.rangeEnd));
         auto saved = currentSymbols_;
-        FeType iter_type = FeType::int32();
+        MirType iter_type = MirType::int32();
         if (stmt.iterVar) {
             if (auto declaration = semanticDeclarationForStmt(parent, *stmt.iterVar)) {
                 iter_type = lowerType(declaration->finalType);
             }
             bindSymbol(*stmt.iterVar, iter_type);
         }
-        std::vector<FeStmt> body;
+        std::vector<MirStmt> body;
         if (const auto* scope = std::get_if<ScopeStmt>(&stmt.body->kind)) {
             for (const auto& child : scope->statements) {
                 auto stmt_result = lowerStmt(child);
@@ -1319,7 +1319,7 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerLoopStmt(const Stmt& pare
                     currentSymbols_ = saved;
                     return *diagnostic;
                 }
-                body.push_back(std::get<FeStmt>(std::move(stmt_result)));
+                body.push_back(std::get<MirStmt>(std::move(stmt_result)));
             }
         } else {
             auto lowered_body = lowerScope(*stmt.body);
@@ -1327,10 +1327,10 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerLoopStmt(const Stmt& pare
                 currentSymbols_ = saved;
                 return *diagnostic;
             }
-            body = std::get<std::vector<FeStmt>>(std::move(lowered_body));
+            body = std::get<std::vector<MirStmt>>(std::move(lowered_body));
         }
         currentSymbols_ = saved;
-        return FeStmt{FeLoopStmt{
+        return MirStmt{MirLoopStmt{
             true,
             stmt.iterVar,
             std::move(iter_type),
@@ -1340,12 +1340,12 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerLoopStmt(const Stmt& pare
             std::move(body),
         }};
     }
-    TYSOR_ASSIGN_OR_RETURN(FeExprPtr condition, lowerExpr(*stmt.condition));
-    TYSOR_ASSIGN_OR_RETURN(std::vector<FeStmt> body, lowerScope(*stmt.body));
-    return FeStmt{FeLoopStmt{
+    TYSOR_ASSIGN_OR_RETURN(MirExprPtr condition, lowerExpr(*stmt.condition));
+    TYSOR_ASSIGN_OR_RETURN(std::vector<MirStmt> body, lowerScope(*stmt.body));
+    return MirStmt{MirLoopStmt{
         false,
         std::nullopt,
-        FeType::none(),
+        MirType::none(),
         std::move(condition),
         nullptr,
         nullptr,
@@ -1353,9 +1353,9 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerLoopStmt(const Stmt& pare
     }};
 }
 
-std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerStmt(const Stmt& stmt) {
+std::variant<MirStmt, Diagnostic> MirLowerer::lowerStmt(const Stmt& stmt) {
     return std::visit(
-        [&](const auto& value) -> std::variant<FeStmt, Diagnostic> {
+        [&](const auto& value) -> std::variant<MirStmt, Diagnostic> {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, ReturnStmt>) {
                 return lowerReturnStmt(value);
@@ -1368,35 +1368,35 @@ std::variant<FeStmt, Diagnostic> FrontendLowerer::lowerStmt(const Stmt& stmt) {
             } else if constexpr (std::is_same_v<T, FieldAssignStmt>) {
                 return lowerFieldAssignStmt(stmt, value);
             } else if constexpr (std::is_same_v<T, ScopeStmt>) {
-                return errorSpan(stmt.span, "Nested standalone scope statements are not supported in FE lowering");
+                return errorSpan(stmt.span, "Nested standalone scope statements are not supported in MIR lowering");
             } else if constexpr (std::is_same_v<T, IfStmt>) {
                 return lowerIfStmt(stmt, value);
             } else if constexpr (std::is_same_v<T, LoopStmt>) {
                 return lowerLoopStmt(stmt, value);
             } else if constexpr (std::is_same_v<T, BreakStmt>) {
-                return FeStmt{FeBreakStmt{}};
+                return MirStmt{MirBreakStmt{}};
             }
         },
         stmt.kind
     );
 }
 
-std::variant<FeStructDecl, Diagnostic> FrontendLowerer::lowerStructDecl(const StructDecl& s) {
-    FeStructDecl lowered;
+std::variant<MirStructDecl, Diagnostic> MirLowerer::lowerStructDecl(const StructDecl& s) {
+    MirStructDecl lowered;
     lowered.name = s.name;
     lowered.fields.reserve(s.fields.size());
     for (const auto& field : s.fields) {
-        FeExprPtr default_val = nullptr;
+        MirExprPtr default_val = nullptr;
         if (field.init != nullptr) {
             TYSOR_ASSIGN_OR_RETURN(default_val, lowerExpr(*field.init));
         }
-        lowered.fields.push_back(FeStructField{field.name, lowerAstType(field.type), default_val});
+        lowered.fields.push_back(MirStructField{field.name, lowerAstType(field.type), default_val});
     }
     return lowered;
 }
 
-std::variant<FeFunction, Diagnostic> FrontendLowerer::lowerFunction(const Function& function) {
-    FeFunction lowered;
+std::variant<MirFunction, Diagnostic> MirLowerer::lowerFunction(const Function& function) {
+    MirFunction lowered;
     lowered.name = function.name;
     lowered.returnType = lowerAstType(function.returnType);
     auto saved_symbols = currentSymbols_;
@@ -1404,7 +1404,7 @@ std::variant<FeFunction, Diagnostic> FrontendLowerer::lowerFunction(const Functi
     currentSymbols_.clear();
     currentOwner_ = function.name;
     for (const auto& arg : function.args) {
-        FeType type = lowerAstType(arg.type);
+        MirType type = lowerAstType(arg.type);
         lowered.params.push_back({arg.name, type});
         bindSymbol(arg.name, type);
     }
@@ -1412,14 +1412,14 @@ std::variant<FeFunction, Diagnostic> FrontendLowerer::lowerFunction(const Functi
     currentSymbols_ = saved_symbols;
     currentOwner_ = saved_owner;
     TYSOR_ASSIGN_OR_RETURN(lowered.body, std::move(body));
-    if (lowered.returnType.kind == FeTypeKind::Unknown && !body_has_return(lowered.body)) {
-        lowered.returnType = FeType::none();
+    if (lowered.returnType.kind == MirTypeKind::Unknown && !body_has_return(lowered.body)) {
+        lowered.returnType = MirType::none();
     }
     return lowered;
 }
 
-std::variant<FeLayer, Diagnostic> FrontendLowerer::lowerLayer(const Layer& layer) {
-    FeLayer lowered;
+std::variant<MirLayer, Diagnostic> MirLowerer::lowerLayer(const Layer& layer) {
+    MirLayer lowered;
     lowered.name = layer.name;
     lowered.returnType = lowerAstType(layer.returnType);
     auto saved_symbols = currentSymbols_;
@@ -1427,7 +1427,7 @@ std::variant<FeLayer, Diagnostic> FrontendLowerer::lowerLayer(const Layer& layer
     currentSymbols_.clear();
     currentOwner_ = layer.name;
     for (const auto& arg : layer.args) {
-        FeType type = lowerAstType(arg.type);
+        MirType type = lowerAstType(arg.type);
         lowered.params.push_back({arg.name, type});
         bindSymbol(arg.name, type);
     }
@@ -1435,16 +1435,16 @@ std::variant<FeLayer, Diagnostic> FrontendLowerer::lowerLayer(const Layer& layer
     currentSymbols_ = saved_symbols;
     currentOwner_ = saved_owner;
     TYSOR_ASSIGN_OR_RETURN(lowered.body, std::move(body));
-    if (lowered.returnType.kind == FeTypeKind::Unknown && !body_has_return(lowered.body)) {
-        lowered.returnType = FeType::none();
+    if (lowered.returnType.kind == MirTypeKind::Unknown && !body_has_return(lowered.body)) {
+        lowered.returnType = MirType::none();
     }
     for (const auto& stmt : lowered.body) {
-        if (const auto* ret = std::get_if<FeReturnStmt>(&stmt.kind)) {
-            if (const auto* var = std::get_if<FeVarExpr>(&ret->value->kind)) {
+        if (const auto* ret = std::get_if<MirReturnStmt>(&stmt.kind)) {
+            if (const auto* var = std::get_if<MirVarExpr>(&ret->value->kind)) {
                 lowered.namedOutputs.push_back({var->symbol, ret->value->type});
-            } else if (const auto* tuple = std::get_if<FeTupleExpr>(&ret->value->kind)) {
+            } else if (const auto* tuple = std::get_if<MirTupleExpr>(&ret->value->kind)) {
                 for (const auto& element : tuple->elements) {
-                    if (const auto* var = std::get_if<FeVarExpr>(&element->kind)) {
+                    if (const auto* var = std::get_if<MirVarExpr>(&element->kind)) {
                         lowered.namedOutputs.push_back({var->symbol, element->type});
                     }
                 }
@@ -1454,26 +1454,26 @@ std::variant<FeLayer, Diagnostic> FrontendLowerer::lowerLayer(const Layer& layer
     return lowered;
 }
 
-std::variant<FeConfig, Diagnostic> FrontendLowerer::lowerConfig(const Config& config) {
-    FeConfig lowered;
+std::variant<MirConfig, Diagnostic> MirLowerer::lowerConfig(const Config& config) {
+    MirConfig lowered;
     lowered.name = config.name;
     for (const auto& field : config.fields) {
-        TYSOR_ASSIGN_OR_RETURN(FeValue value, evalConfigField(config.name, field.name, config.span));
+        TYSOR_ASSIGN_OR_RETURN(MirValue value, evalConfigField(config.name, field.name, config.span));
         lowered.fields[field.name] = std::move(value);
     }
     return lowered;
 }
 
-std::variant<FeTrain, Diagnostic> FrontendLowerer::lowerTrainConfig(const Config& config) {
-    FeTrain lowered;
+std::variant<MirTrain, Diagnostic> MirLowerer::lowerTrainConfig(const Config& config) {
+    MirTrain lowered;
     lowered.name = config.name;
     lowered.variantCount = 1;
     for (const auto& field : config.fields) {
-        std::vector<FeValue> values;
+        std::vector<MirValue> values;
         if (field.init) {
             TYSOR_ASSIGN_OR_RETURN(values, evalConstantFieldValues(*field.init));
         } else {
-            values = {FeValue::none()};
+            values = {MirValue::none()};
         }
         bool assigned = true;
         if (field.name == "backend" || field.name == "target" || field.name == "device") {
@@ -1508,20 +1508,20 @@ std::variant<FeTrain, Diagnostic> FrontendLowerer::lowerTrainConfig(const Config
     return lowered;
 }
 
-std::variant<FeExecutionPlan, Diagnostic> FrontendLowerer::buildExecutionPlan(const LoweredModule& module) {
-    auto model = std::find_if(module.layers.begin(), module.layers.end(), [](const FeLayer& layer) {
+std::variant<MirExecutionPlan, Diagnostic> MirLowerer::buildExecutionPlan(const MirModule& module) {
+    auto model = std::find_if(module.layers.begin(), module.layers.end(), [](const MirLayer& layer) {
         return layer.name == "model";
     });
-    auto train = std::find_if(module.trains.begin(), module.trains.end(), [](const FeTrain& item) {
+    auto train = std::find_if(module.trains.begin(), module.trains.end(), [](const MirTrain& item) {
         return item.name == "model";
     });
     if (model == module.layers.end() || train == module.trains.end()) {
         return error("Training config lowering requires layer model and config model");
     }
-    FeExecutionPlan plan;
+    MirExecutionPlan plan;
     plan.modelEntry = model->name;
     for (std::size_t index = 0; index < train->variantCount; ++index) {
-        FeExecutionRun run;
+        MirExecutionRun run;
         run.runName = train->variantCount == 1 ? "model" : "model_" + std::to_string(index + 1);
         run.modelName = model->name;
         run.trainName = train->name;
@@ -1558,29 +1558,29 @@ std::variant<FeExecutionPlan, Diagnostic> FrontendLowerer::buildExecutionPlan(co
     return plan;
 }
 
-bool FrontendLowerer::resolveObjectiveStmt(
-    const FeStmt& stmt,
+bool MirLowerer::resolveObjectiveStmt(
+    const MirStmt& stmt,
     const std::string& objectiveSymbol,
-    FeExecutionRun& run
+    MirExecutionRun& run
 ) const {
     return std::visit(
         [&](const auto& value) -> bool {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, FeVarDeclStmt>) {
+            if constexpr (std::is_same_v<T, MirVarDeclStmt>) {
                 if (value.name != objectiveSymbol) {
                     return false;
                 }
                 run.objectiveSource = ObjectiveSource::Local;
                 run.objectiveType = value.type;
                 return true;
-            } else if constexpr (std::is_same_v<T, FeAssignStmt>) {
+            } else if constexpr (std::is_same_v<T, MirAssignStmt>) {
                 if (value.name != objectiveSymbol) {
                     return false;
                 }
                 run.objectiveSource = ObjectiveSource::Local;
                 run.objectiveType = value.value->type;
                 return true;
-            } else if constexpr (std::is_same_v<T, FeIfStmt>) {
+            } else if constexpr (std::is_same_v<T, MirIfStmt>) {
                 for (const auto& child : value.thenBody) {
                     if (resolveObjectiveStmt(child, objectiveSymbol, run)) {
                         return true;
@@ -1599,7 +1599,7 @@ bool FrontendLowerer::resolveObjectiveStmt(
                     }
                 }
                 return false;
-            } else if constexpr (std::is_same_v<T, FeLoopStmt>) {
+            } else if constexpr (std::is_same_v<T, MirLoopStmt>) {
                 for (const auto& child : value.body) {
                     if (resolveObjectiveStmt(child, objectiveSymbol, run)) {
                         return true;
@@ -1614,37 +1614,37 @@ bool FrontendLowerer::resolveObjectiveStmt(
     );
 }
 
-std::variant<FeValue, Diagnostic> FrontendLowerer::evalConstantExpr(const Expr& expr) {
+std::variant<MirValue, Diagnostic> MirLowerer::evalConstantExpr(const Expr& expr) {
     return std::visit(
-        [&](const auto& value) -> std::variant<FeValue, Diagnostic> {
+        [&](const auto& value) -> std::variant<MirValue, Diagnostic> {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, IntLiteral>) {
-                return FeValue::intValue(value.value);
+                return MirValue::intValue(value.value);
             } else if constexpr (std::is_same_v<T, FloatLiteral>) {
-                return FeValue::floatValue(value.value);
+                return MirValue::floatValue(value.value);
             } else if constexpr (std::is_same_v<T, BoolLiteral>) {
-                return FeValue::boolValue(value.value);
+                return MirValue::boolValue(value.value);
             } else if constexpr (std::is_same_v<T, StringLiteral>) {
-                return FeValue::stringValue(value.value);
+                return MirValue::stringValue(value.value);
             } else if constexpr (std::is_same_v<T, IdentifierExpr>) {
                 if (value.name == "None") {
-                    return FeValue::none();
+                    return MirValue::none();
                 }
-                return FeValue::stringValue(value.name);
+                return MirValue::stringValue(value.name);
             } else if constexpr (std::is_same_v<T, TupleExpr> || std::is_same_v<T, ListExpr>) {
-                std::vector<FeValue> values;
+                std::vector<MirValue> values;
                 values.reserve(value.elements.size());
                 for (const auto& element : value.elements) {
-                    TYSOR_ASSIGN_OR_RETURN(FeValue item, evalConstantExpr(*element));
+                    TYSOR_ASSIGN_OR_RETURN(MirValue item, evalConstantExpr(*element));
                     values.push_back(std::move(item));
                 }
                 if constexpr (std::is_same_v<T, TupleExpr>) {
-                    return FeValue::tupleValue(std::move(values));
+                    return MirValue::tupleValue(std::move(values));
                 } else {
-                    return FeValue::listValue(std::move(values));
+                    return MirValue::listValue(std::move(values));
                 }
             } else if constexpr (std::is_same_v<T, UnaryExpr>) {
-                TYSOR_ASSIGN_OR_RETURN(FeValue operand, evalConstantExpr(*value.operand));
+                TYSOR_ASSIGN_OR_RETURN(MirValue operand, evalConstantExpr(*value.operand));
                 return evalUnary(value.op, operand, expr.span);
             } else if constexpr (std::is_same_v<T, BinaryExpr>) {
                 if (value.op == TokenType::Dot) {
@@ -1652,16 +1652,16 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalConstantExpr(const Expr& 
                         return evalConfigField(access->configName, access->fieldName, expr.span);
                     }
                     if (auto enum_access = semanticEnumAccessForExpr(expr)) {
-                        return FeValue::enumValue(enum_access->enumName, enum_access->variantName,
+                        return MirValue::enumValue(enum_access->enumName, enum_access->variantName,
                                                   static_cast<std::int64_t>(enum_access->ordinal));
                     }
-                    return errorSpan(expr.span, "Frontend lowering missing semantic config/enum access info");
+                    return errorSpan(expr.span, "MIR lowering missing semantic config/enum access info");
                 }
-                TYSOR_ASSIGN_OR_RETURN(FeValue lhs, evalConstantExpr(*value.lhs));
-                TYSOR_ASSIGN_OR_RETURN(FeValue rhs, evalConstantExpr(*value.rhs));
+                TYSOR_ASSIGN_OR_RETURN(MirValue lhs, evalConstantExpr(*value.lhs));
+                TYSOR_ASSIGN_OR_RETURN(MirValue rhs, evalConstantExpr(*value.rhs));
                 return evalBinary(value.op, lhs, rhs, expr.span);
             } else if constexpr (std::is_same_v<T, TernaryExpr>) {
-                TYSOR_ASSIGN_OR_RETURN(FeValue condition, evalConstantExpr(*value.condition));
+                TYSOR_ASSIGN_OR_RETURN(MirValue condition, evalConstantExpr(*value.condition));
                 TYSOR_ASSIGN_OR_RETURN(bool bool_condition, as_bool(condition, value.condition->span));
                 return bool_condition ? evalConstantExpr(*value.thenExpr)
                                       : evalConstantExpr(*value.elseExpr);
@@ -1673,12 +1673,12 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalConstantExpr(const Expr& 
     );
 }
 
-std::variant<std::vector<FeValue>, Diagnostic> FrontendLowerer::evalConstantFieldValues(const Expr& expr) {
-    auto eval_elements = [&](const std::vector<ExprPtr>& elements) -> std::variant<std::vector<FeValue>, Diagnostic> {
-        std::vector<FeValue> values;
+std::variant<std::vector<MirValue>, Diagnostic> MirLowerer::evalConstantFieldValues(const Expr& expr) {
+    auto eval_elements = [&](const std::vector<ExprPtr>& elements) -> std::variant<std::vector<MirValue>, Diagnostic> {
+        std::vector<MirValue> values;
         values.reserve(elements.size());
         for (const auto& element : elements) {
-            TYSOR_ASSIGN_OR_RETURN(FeValue item, evalConstantExpr(*element));
+            TYSOR_ASSIGN_OR_RETURN(MirValue item, evalConstantExpr(*element));
             values.push_back(std::move(item));
         }
         return values;
@@ -1689,11 +1689,11 @@ std::variant<std::vector<FeValue>, Diagnostic> FrontendLowerer::evalConstantFiel
     if (const auto* list = std::get_if<ListExpr>(&expr.kind)) {
         return eval_elements(list->elements);
     }
-    TYSOR_ASSIGN_OR_RETURN(FeValue value, evalConstantExpr(expr));
-    return std::vector<FeValue>{std::move(value)};
+    TYSOR_ASSIGN_OR_RETURN(MirValue value, evalConstantExpr(expr));
+    return std::vector<MirValue>{std::move(value)};
 }
 
-std::variant<FeValue, Diagnostic> FrontendLowerer::evalConfigField(
+std::variant<MirValue, Diagnostic> MirLowerer::evalConfigField(
     const std::string& configName,
     const std::string& fieldName,
     const SourceSpan& span
@@ -1728,19 +1728,19 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalConfigField(
         cache.inProgress = false;
         return *diagnostic;
     }
-    cache.value = std::get<FeValue>(std::move(value));
+    cache.value = std::get<MirValue>(std::move(value));
     cache.computed = true;
     cache.inProgress = false;
     return cache.value;
 }
 
-std::variant<FeValue, Diagnostic> FrontendLowerer::evalBinary(TokenType op, const FeValue& lhs, const FeValue& rhs, const SourceSpan& span) {
+std::variant<MirValue, Diagnostic> MirLowerer::evalBinary(TokenType op, const MirValue& lhs, const MirValue& rhs, const SourceSpan& span) {
     auto lhs_num = [&]() -> std::variant<double, Diagnostic> { return as_double(lhs, span); };
     auto rhs_num = [&]() -> std::variant<double, Diagnostic> { return as_double(rhs, span); };
     const bool both_int = std::holds_alternative<std::int64_t>(lhs.value) && std::holds_alternative<std::int64_t>(rhs.value);
     if (op == TokenType::Plus && std::holds_alternative<std::string>(lhs.value) &&
         std::holds_alternative<std::string>(rhs.value)) {
-        return FeValue::stringValue(std::get<std::string>(lhs.value) +
+        return MirValue::stringValue(std::get<std::string>(lhs.value) +
                                     std::get<std::string>(rhs.value));
     }
     if (op == TokenType::Lt || op == TokenType::Gt || op == TokenType::LtEq ||
@@ -1749,10 +1749,10 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalBinary(TokenType op, cons
             std::holds_alternative<std::string>(rhs.value)) {
             const auto& l = std::get<std::string>(lhs.value);
             const auto& r = std::get<std::string>(rhs.value);
-            if (op == TokenType::Lt) return FeValue::boolValue(l < r);
-            if (op == TokenType::Gt) return FeValue::boolValue(l > r);
-            if (op == TokenType::LtEq) return FeValue::boolValue(l <= r);
-            return FeValue::boolValue(l >= r);
+            if (op == TokenType::Lt) return MirValue::boolValue(l < r);
+            if (op == TokenType::Gt) return MirValue::boolValue(l > r);
+            if (op == TokenType::LtEq) return MirValue::boolValue(l <= r);
+            return MirValue::boolValue(l >= r);
         }
     }
     if (op == TokenType::Plus || op == TokenType::Minus || op == TokenType::Star || op == TokenType::DoubleSlash) {
@@ -1760,18 +1760,18 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalBinary(TokenType op, cons
             const auto left = std::get<std::int64_t>(lhs.value);
             const auto right = std::get<std::int64_t>(rhs.value);
             if (op == TokenType::Plus) {
-                return FeValue::intValue(left + right);
+                return MirValue::intValue(left + right);
             }
             if (op == TokenType::Minus) {
-                return FeValue::intValue(left - right);
+                return MirValue::intValue(left - right);
             }
             if (op == TokenType::Star) {
-                return FeValue::intValue(left * right);
+                return MirValue::intValue(left * right);
             }
             if (right == 0) {
-                return Diagnostic::error(DiagnosticCode::FrontendIrError, "Division by zero").withSourceSpan(span);
+                return Diagnostic::error(DiagnosticCode::MirError, "Division by zero").withSourceSpan(span);
             }
-            return FeValue::intValue(static_cast<std::int64_t>(std::floor(static_cast<double>(left) / static_cast<double>(right))));
+            return MirValue::intValue(static_cast<std::int64_t>(std::floor(static_cast<double>(left) / static_cast<double>(right))));
         }
     }
     if (op == TokenType::Plus || op == TokenType::Minus || op == TokenType::Star ||
@@ -1781,80 +1781,80 @@ std::variant<FeValue, Diagnostic> FrontendLowerer::evalBinary(TokenType op, cons
         TYSOR_ASSIGN_OR_RETURN(double r, rhs_num());
         switch (op) {
             case TokenType::Plus:
-                return FeValue::floatValue(l + r);
+                return MirValue::floatValue(l + r);
             case TokenType::Minus:
-                return FeValue::floatValue(l - r);
+                return MirValue::floatValue(l - r);
             case TokenType::Star:
-                return FeValue::floatValue(l * r);
+                return MirValue::floatValue(l * r);
             case TokenType::Slash:
                 if (r == 0.0) {
-                    return Diagnostic::error(DiagnosticCode::FrontendIrError, "Division by zero").withSourceSpan(span);
+                    return Diagnostic::error(DiagnosticCode::MirError, "Division by zero").withSourceSpan(span);
                 }
-                return FeValue::floatValue(l / r);
+                return MirValue::floatValue(l / r);
             case TokenType::DoubleSlash:
                 if (r == 0.0) {
-                    return Diagnostic::error(DiagnosticCode::FrontendIrError, "Division by zero").withSourceSpan(span);
+                    return Diagnostic::error(DiagnosticCode::MirError, "Division by zero").withSourceSpan(span);
                 }
-                return FeValue::floatValue(std::floor(l / r));
+                return MirValue::floatValue(std::floor(l / r));
             case TokenType::Lt:
-                return FeValue::boolValue(l < r);
+                return MirValue::boolValue(l < r);
             case TokenType::Gt:
-                return FeValue::boolValue(l > r);
+                return MirValue::boolValue(l > r);
             case TokenType::LtEq:
-                return FeValue::boolValue(l <= r);
+                return MirValue::boolValue(l <= r);
             case TokenType::GtEq:
-                return FeValue::boolValue(l >= r);
+                return MirValue::boolValue(l >= r);
             default:
                 break;
         }
     }
     if (op == TokenType::EqEq) {
         if (is_none(lhs) || is_none(rhs)) {
-            return FeValue::boolValue(is_none(lhs) && is_none(rhs));
+            return MirValue::boolValue(is_none(lhs) && is_none(rhs));
         }
         if (std::holds_alternative<bool>(lhs.value) && std::holds_alternative<bool>(rhs.value)) {
-            return FeValue::boolValue(std::get<bool>(lhs.value) == std::get<bool>(rhs.value));
+            return MirValue::boolValue(std::get<bool>(lhs.value) == std::get<bool>(rhs.value));
         }
         if (std::holds_alternative<std::string>(lhs.value) && std::holds_alternative<std::string>(rhs.value)) {
-            return FeValue::boolValue(std::get<std::string>(lhs.value) == std::get<std::string>(rhs.value));
+            return MirValue::boolValue(std::get<std::string>(lhs.value) == std::get<std::string>(rhs.value));
         }
-        if (std::holds_alternative<FeEnumValue>(lhs.value) && std::holds_alternative<FeEnumValue>(rhs.value)) {
-            const auto& l = std::get<FeEnumValue>(lhs.value);
-            const auto& r = std::get<FeEnumValue>(rhs.value);
-            return FeValue::boolValue(l.enumName == r.enumName && l.ordinal == r.ordinal);
+        if (std::holds_alternative<MirEnumValue>(lhs.value) && std::holds_alternative<MirEnumValue>(rhs.value)) {
+            const auto& l = std::get<MirEnumValue>(lhs.value);
+            const auto& r = std::get<MirEnumValue>(rhs.value);
+            return MirValue::boolValue(l.enumName == r.enumName && l.ordinal == r.ordinal);
         }
         TYSOR_ASSIGN_OR_RETURN(double left, as_double(lhs, span));
         TYSOR_ASSIGN_OR_RETURN(double right, as_double(rhs, span));
-        return FeValue::boolValue(std::abs(left - right) < 1e-12);
+        return MirValue::boolValue(std::abs(left - right) < 1e-12);
     }
     if (op == TokenType::Neq) {
-        TYSOR_ASSIGN_OR_RETURN(FeValue equal, evalBinary(TokenType::EqEq, lhs, rhs, span));
-        return FeValue::boolValue(!std::get<bool>(equal.value));
+        TYSOR_ASSIGN_OR_RETURN(MirValue equal, evalBinary(TokenType::EqEq, lhs, rhs, span));
+        return MirValue::boolValue(!std::get<bool>(equal.value));
     }
     if (op == TokenType::AmpAmp || op == TokenType::PipePipe) {
         TYSOR_ASSIGN_OR_RETURN(bool left, as_bool(lhs, span));
         TYSOR_ASSIGN_OR_RETURN(bool right, as_bool(rhs, span));
-        return FeValue::boolValue(op == TokenType::AmpAmp ? (left && right) : (left || right));
+        return MirValue::boolValue(op == TokenType::AmpAmp ? (left && right) : (left || right));
     }
     return errorSpan(span, "Constant evaluation failed: unsupported binary operator");
 }
 
-std::variant<FeValue, Diagnostic> FrontendLowerer::evalUnary(TokenType op, const FeValue& operand, const SourceSpan& span) {
+std::variant<MirValue, Diagnostic> MirLowerer::evalUnary(TokenType op, const MirValue& operand, const SourceSpan& span) {
     if (op == TokenType::Minus) {
         if (std::holds_alternative<std::int64_t>(operand.value)) {
-            return FeValue::intValue(-std::get<std::int64_t>(operand.value));
+            return MirValue::intValue(-std::get<std::int64_t>(operand.value));
         }
         TYSOR_ASSIGN_OR_RETURN(double value, as_double(operand, span));
-        return FeValue::floatValue(-value);
+        return MirValue::floatValue(-value);
     }
     if (op == TokenType::Bang) {
         TYSOR_ASSIGN_OR_RETURN(bool value, as_bool(operand, span));
-        return FeValue::boolValue(!value);
+        return MirValue::boolValue(!value);
     }
     return errorSpan(span, "Constant evaluation failed: unsupported unary operator");
 }
 
-std::optional<SemanticCallInfo> FrontendLowerer::semanticCallForExpr(const Expr& expr, const std::string& callee) const {
+std::optional<SemanticCallInfo> MirLowerer::semanticCallForExpr(const Expr& expr, const std::string& callee) const {
     for (auto call = semanticInfo_.calls.rbegin(); call != semanticInfo_.calls.rend(); ++call) {
         bool id_match = (expr.id != 0 && call->nodeId == expr.id);
         if (call->callee == callee && (id_match || same_span(call->span, expr.span)) && !call->arrowStage &&
@@ -1865,7 +1865,7 @@ std::optional<SemanticCallInfo> FrontendLowerer::semanticCallForExpr(const Expr&
     return std::nullopt;
 }
 
-std::optional<SemanticCallInfo> FrontendLowerer::semanticCallForArrowStage(const std::string& callee, const SourceSpan& span) const {
+std::optional<SemanticCallInfo> MirLowerer::semanticCallForArrowStage(const std::string& callee, const SourceSpan& span) const {
     for (auto call = semanticInfo_.calls.rbegin(); call != semanticInfo_.calls.rend(); ++call) {
         if (call->callee == callee && same_span(call->span, span) && call->arrowStage &&
             owner_matches(call->owner, currentOwner_)) {
@@ -1875,7 +1875,7 @@ std::optional<SemanticCallInfo> FrontendLowerer::semanticCallForArrowStage(const
     return std::nullopt;
 }
 
-std::optional<SemanticIdentifierInfo> FrontendLowerer::semanticIdentifierForExpr(const Expr& expr, const std::string& name) const {
+std::optional<SemanticIdentifierInfo> MirLowerer::semanticIdentifierForExpr(const Expr& expr, const std::string& name) const {
     for (auto identifier = semanticInfo_.identifiers.rbegin(); identifier != semanticInfo_.identifiers.rend(); ++identifier) {
         bool id_match = (expr.id != 0 && identifier->nodeId == expr.id);
         if (identifier->name == name && (id_match || same_span(identifier->span, expr.span)) &&
@@ -1886,7 +1886,7 @@ std::optional<SemanticIdentifierInfo> FrontendLowerer::semanticIdentifierForExpr
     return std::nullopt;
 }
 
-std::optional<SemanticAssignmentInfo> FrontendLowerer::semanticAssignmentForStmt(const Stmt& stmt, const std::string& name) const {
+std::optional<SemanticAssignmentInfo> MirLowerer::semanticAssignmentForStmt(const Stmt& stmt, const std::string& name) const {
     for (auto assignment = semanticInfo_.assignments.rbegin(); assignment != semanticInfo_.assignments.rend(); ++assignment) {
         bool id_match = (stmt.id != 0 && assignment->nodeId == stmt.id);
         if (assignment->targetName == name && (id_match || same_span(assignment->span, stmt.span)) &&
@@ -1897,7 +1897,7 @@ std::optional<SemanticAssignmentInfo> FrontendLowerer::semanticAssignmentForStmt
     return std::nullopt;
 }
 
-std::optional<SemanticConfigFieldAccessInfo> FrontendLowerer::semanticConfigFieldAccessForExpr(const Expr& expr) const {
+std::optional<SemanticConfigFieldAccessInfo> MirLowerer::semanticConfigFieldAccessForExpr(const Expr& expr) const {
     for (auto access = semanticInfo_.configFieldAccesses.rbegin(); access != semanticInfo_.configFieldAccesses.rend(); ++access) {
         bool id_match = (expr.id != 0 && access->nodeId == expr.id);
         if ((id_match || same_span(access->span, expr.span)) &&
@@ -1908,7 +1908,7 @@ std::optional<SemanticConfigFieldAccessInfo> FrontendLowerer::semanticConfigFiel
     return std::nullopt;
 }
 
-std::optional<SemanticEnumAccessInfo> FrontendLowerer::semanticEnumAccessForExpr(const Expr& expr) const {
+std::optional<SemanticEnumAccessInfo> MirLowerer::semanticEnumAccessForExpr(const Expr& expr) const {
     for (auto access = semanticInfo_.enumAccesses.rbegin(); access != semanticInfo_.enumAccesses.rend(); ++access) {
         bool id_match = (expr.id != 0 && access->nodeId == expr.id);
         if ((id_match || same_span(access->span, expr.span)) &&
@@ -1919,24 +1919,24 @@ std::optional<SemanticEnumAccessInfo> FrontendLowerer::semanticEnumAccessForExpr
     return std::nullopt;
 }
 
-FeType FrontendLowerer::lowerAstType(const Type& type) const {
-    FeType lowered = lowerType(type);
-    if (lowered.kind == FeTypeKind::Struct && lowered.structName &&
+MirType MirLowerer::lowerAstType(const Type& type) const {
+    MirType lowered = lowerType(type);
+    if (lowered.kind == MirTypeKind::Struct && lowered.structName &&
         enumDefs_.count(*lowered.structName) != 0) {
-        return FeType::enumType(*lowered.structName);
+        return MirType::enumType(*lowered.structName);
     }
-    if (lowered.kind == FeTypeKind::Tuple || lowered.kind == FeTypeKind::List) {
+    if (lowered.kind == MirTypeKind::Tuple || lowered.kind == MirTypeKind::List) {
         for (std::size_t i = 0; i < lowered.elements.size() && i < type.elements.size(); ++i) {
             lowered.elements[i] = lowerAstType(type.elements[i]);
         }
     }
-    if (lowered.kind == FeTypeKind::Callable && lowered.callableReturn && type.callableReturn) {
+    if (lowered.kind == MirTypeKind::Callable && lowered.callableReturn && type.callableReturn) {
         *lowered.callableReturn = lowerAstType(*type.callableReturn);
     }
     return lowered;
 }
 
-std::optional<SemanticDeclarationInfo> FrontendLowerer::semanticDeclarationForStmt(const Stmt& stmt, const std::string& name) const {
+std::optional<SemanticDeclarationInfo> MirLowerer::semanticDeclarationForStmt(const Stmt& stmt, const std::string& name) const {
     for (auto declaration = semanticInfo_.declarations.rbegin(); declaration != semanticInfo_.declarations.rend(); ++declaration) {
         bool id_match = (stmt.id != 0 && declaration->nodeId == stmt.id);
         if (declaration->name == name && (id_match || same_span(declaration->span, stmt.span)) &&
@@ -1947,7 +1947,7 @@ std::optional<SemanticDeclarationInfo> FrontendLowerer::semanticDeclarationForSt
     return std::nullopt;
 }
 
-std::optional<FeType> FrontendLowerer::semanticTypeForExpr(const Expr& expr) const {
+std::optional<MirType> MirLowerer::semanticTypeForExpr(const Expr& expr) const {
     for (auto info = semanticInfo_.exprs.rbegin(); info != semanticInfo_.exprs.rend(); ++info) {
         bool id_match = (expr.id != 0 && info->nodeId == expr.id);
         if ((id_match || same_span(info->span, expr.span)) &&
@@ -1958,19 +1958,19 @@ std::optional<FeType> FrontendLowerer::semanticTypeForExpr(const Expr& expr) con
     return std::nullopt;
 }
 
-std::variant<FeType, Diagnostic> FrontendLowerer::requiredSemanticTypeForExpr(const Expr& expr, const std::string& context) {
+std::variant<MirType, Diagnostic> MirLowerer::requiredSemanticTypeForExpr(const Expr& expr, const std::string& context) {
     auto type = semanticTypeForExpr(expr);
     if (!type) {
-        return errorSpan(expr.span, "Frontend lowering missing semantic expression type info for " + context);
+        return errorSpan(expr.span, "MIR lowering missing semantic expression type info for " + context);
     }
     return *type;
 }
 
-void FrontendLowerer::bindSymbol(const std::string& name, FeType type) {
+void MirLowerer::bindSymbol(const std::string& name, MirType type) {
     currentSymbols_[name] = std::move(type);
 }
 
-std::optional<FeType> FrontendLowerer::findSymbol(const std::string& name) const {
+std::optional<MirType> MirLowerer::findSymbol(const std::string& name) const {
     auto local = currentSymbols_.find(name);
     if (local != currentSymbols_.end()) {
         return local->second;
@@ -1982,14 +1982,14 @@ std::optional<FeType> FrontendLowerer::findSymbol(const std::string& name) const
     return std::nullopt;
 }
 
-Diagnostic FrontendLowerer::error(const std::string& message) {
-    Diagnostic diagnostic = Diagnostic::error(DiagnosticCode::FrontendIrError, message);
+Diagnostic MirLowerer::error(const std::string& message) {
+    Diagnostic diagnostic = Diagnostic::error(DiagnosticCode::MirError, message);
     lastDiagnostic_ = diagnostic;
     return diagnostic;
 }
 
-Diagnostic FrontendLowerer::errorSpan(const SourceSpan& span, const std::string& message) {
-    Diagnostic diagnostic = Diagnostic::error(DiagnosticCode::FrontendIrError, message).withSourceSpan(span);
+Diagnostic MirLowerer::errorSpan(const SourceSpan& span, const std::string& message) {
+    Diagnostic diagnostic = Diagnostic::error(DiagnosticCode::MirError, message).withSourceSpan(span);
     lastDiagnostic_ = diagnostic;
     return diagnostic;
 }

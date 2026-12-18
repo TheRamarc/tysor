@@ -166,11 +166,11 @@ dispatch_unary(void *context, const DeviceTensor &input,
 
 std::variant<DeviceTensor, Diagnostic>
 dispatch_tensor_tensor_binary(void *context, const DeviceTensor &lhs,
-                              const DeviceTensor &rhs, FeBinaryOp binaryOp);
+                              const DeviceTensor &rhs, MirBinaryOp binaryOp);
 
 std::variant<DeviceTensor, Diagnostic>
 dispatch_tensor_scalar_binary(void *context, const DeviceTensor &tensor,
-                              double scalar, FeBinaryOp binaryOp,
+                              double scalar, MirBinaryOp binaryOp,
                               bool scalar_first);
 
 std::variant<DeviceTensor, Diagnostic>

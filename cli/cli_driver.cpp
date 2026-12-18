@@ -124,13 +124,13 @@ std::optional<Diagnostic> run_entry_function(const CompiledProgram& compiled, co
     executor_options.tensor_shapes = options.tensor_shapes;
     
     const Graph* entry_graph = find_graph(*compiled.graph, options.entry);
-    bool entry_returns_none = entry_graph != nullptr && entry_graph->returnType.kind == FeTypeKind::None;
+    bool entry_returns_none = entry_graph != nullptr && entry_graph->returnType.kind == MirTypeKind::None;
     bool use_frontend_eval = false;
     if (entry_graph == nullptr && options.backend == BackendKind::Host) {
         for (const auto& layer : compiled.lowered.layers) {
             if (layer.name == options.entry) {
                 use_frontend_eval = true;
-                entry_returns_none = layer.returnType.kind == FeTypeKind::None;
+                entry_returns_none = layer.returnType.kind == MirTypeKind::None;
                 break;
             }
         }
@@ -138,7 +138,7 @@ std::optional<Diagnostic> run_entry_function(const CompiledProgram& compiled, co
             for (const auto& fn : compiled.lowered.functions) {
                 if (fn.name == options.entry) {
                     use_frontend_eval = true;
-                    entry_returns_none = fn.returnType.kind == FeTypeKind::None;
+                    entry_returns_none = fn.returnType.kind == MirTypeKind::None;
                     break;
                 }
             }
@@ -280,7 +280,7 @@ int run_program(CliOptions options) {
     }
 
     if (options.print_pipeline) {
-        std::cout << "pipeline=lexer->parser->semantic->frontend_ir->graph_ir->runtime\n";
+        std::cout << "pipeline=lexer->parser->semantic->mir->graph_ir->runtime\n";
     }
 
     return 0;

@@ -18,7 +18,7 @@ Diagnostic train_error(std::string message) {
     return Diagnostic::error(DiagnosticCode::RuntimeTrainError, std::move(message));
 }
 
-const FeExecutionRun* find_train_run(const LoweredModule& lowered, const std::string& entry) {
+const MirExecutionRun* find_train_run(const MirModule& lowered, const std::string& entry) {
     if (!lowered.executionPlan) {
         return nullptr;
     }
@@ -30,7 +30,7 @@ const FeExecutionRun* find_train_run(const LoweredModule& lowered, const std::st
     return nullptr;
 }
 
-const FeTrain* find_train_config(const LoweredModule& lowered, const std::string& train_name) {
+const MirTrain* find_train_config(const MirModule& lowered, const std::string& train_name) {
     for (const auto& train : lowered.trains) {
         if (train.name == train_name) {
             return &train;
@@ -39,7 +39,7 @@ const FeTrain* find_train_config(const LoweredModule& lowered, const std::string
     return nullptr;
 }
 
-std::int64_t train_iterations(const FeExecutionRun& run) {
+std::int64_t train_iterations(const MirExecutionRun& run) {
     if (!run.iteration) {
         return 1;
     }
@@ -49,7 +49,7 @@ std::int64_t train_iterations(const FeExecutionRun& run) {
     return 1;
 }
 
-std::variant<std::size_t, Diagnostic> resolve_objective_id(const FeExecutionRun& run, const Graph& plan) {
+std::variant<std::size_t, Diagnostic> resolve_objective_id(const MirExecutionRun& run, const Graph& plan) {
     if (run.objectiveSymbol) {
         auto found = plan.namedValues.find(*run.objectiveSymbol);
         if (found == plan.namedValues.end()) {
@@ -70,7 +70,7 @@ float tensor_sum(const Tensor& tensor) {
 } // namespace
 
 std::optional<Diagnostic> run_train_graph_module(
-    const LoweredModule& lowered,
+    const MirModule& lowered,
     const GraphModule& module,
     const std::string& entry,
     const GraphExecutorOptions& options
@@ -82,11 +82,11 @@ std::optional<Diagnostic> run_train_graph_module(
         const Graph* graph,
         require_entry_graph(module, entry, DiagnosticCode::RuntimeTrainError)
     );
-    const FeExecutionRun* run = find_train_run(lowered, entry);
+    const MirExecutionRun* run = find_train_run(lowered, entry);
     if (run == nullptr) {
         return train_error("Train executor requires a resolved 'config model' execution run");
     }
-    const FeTrain* train_config = find_train_config(lowered, run->trainName);
+    const MirTrain* train_config = find_train_config(lowered, run->trainName);
     TYSOR_ASSIGN_OR_RETURN(OptimizerConfig config, build_optimizer_config(*run, train_config));
     TYSOR_ASSIGN_OR_RETURN(std::size_t objective_id, resolve_objective_id(*run, *graph));
 

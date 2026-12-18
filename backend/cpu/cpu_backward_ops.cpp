@@ -466,15 +466,15 @@ backward_binary(const GraphNode &op, const GraphExecutionResult &execution,
     const bool rhs_broadcast =
         is_trailing_vector_broadcast(*lhs_tensor, *rhs_tensor);
     switch (op.binaryOp) {
-    case FeBinaryOp::Add:
+    case MirBinaryOp::Add:
       TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], grad));
       return accumulate_rhs_maybe_broadcast(gradients, op.inputs[1], grad,
                                             rhs_broadcast);
-    case FeBinaryOp::Sub:
+    case MirBinaryOp::Sub:
       TYSOR_RETURN_IF_ERROR(accumulate(gradients, op.inputs[0], grad));
       return accumulate_rhs_maybe_broadcast(gradients, op.inputs[1],
                                             negate(grad), rhs_broadcast);
-    case FeBinaryOp::Mul: {
+    case MirBinaryOp::Mul: {
       TYSOR_ASSIGN_OR_RETURN(Tensor lhs_grad,
                              multiply(grad, *rhs_tensor));
       TYSOR_ASSIGN_OR_RETURN(Tensor rhs_grad,
@@ -483,7 +483,7 @@ backward_binary(const GraphNode &op, const GraphExecutionResult &execution,
       return accumulate_rhs_maybe_broadcast(
           gradients, op.inputs[1], std::move(rhs_grad), rhs_broadcast);
     }
-    case FeBinaryOp::Div: {
+    case MirBinaryOp::Div: {
       TYSOR_ASSIGN_OR_RETURN(Tensor lhs_grad, divide(grad, *rhs_tensor));
       TYSOR_ASSIGN_OR_RETURN(Tensor rhs_sq,
                              multiply(*rhs_tensor, *rhs_tensor));
@@ -500,10 +500,10 @@ backward_binary(const GraphNode &op, const GraphExecutionResult &execution,
   if (lhs_tensor != nullptr) {
     TYSOR_ASSIGN_OR_RETURN(double scalar,
                            require_scalar(execution, op.inputs[1], "binary rhs"));
-    if (op.binaryOp == FeBinaryOp::Add || op.binaryOp == FeBinaryOp::Sub) {
+    if (op.binaryOp == MirBinaryOp::Add || op.binaryOp == MirBinaryOp::Sub) {
       return accumulate(gradients, op.inputs[0], grad);
     }
-    if (op.binaryOp == FeBinaryOp::Mul || op.binaryOp == FeBinaryOp::Div) {
+    if (op.binaryOp == MirBinaryOp::Mul || op.binaryOp == MirBinaryOp::Div) {
       TYSOR_ASSIGN_OR_RETURN(
           Tensor lhs_grad,
           tensor_scalar_binary(op.binaryOp, grad, scalar));
@@ -514,24 +514,24 @@ backward_binary(const GraphNode &op, const GraphExecutionResult &execution,
   if (rhs_tensor != nullptr) {
     TYSOR_ASSIGN_OR_RETURN(double scalar,
                            require_scalar(execution, op.inputs[0], "binary lhs"));
-    if (op.binaryOp == FeBinaryOp::Add) {
+    if (op.binaryOp == MirBinaryOp::Add) {
       return accumulate(gradients, op.inputs[1], grad);
     }
-    if (op.binaryOp == FeBinaryOp::Sub) {
+    if (op.binaryOp == MirBinaryOp::Sub) {
       return accumulate(gradients, op.inputs[1], negate(grad));
     }
-    if (op.binaryOp == FeBinaryOp::Mul) {
+    if (op.binaryOp == MirBinaryOp::Mul) {
       TYSOR_ASSIGN_OR_RETURN(
           Tensor rhs_grad,
-          tensor_scalar_binary(FeBinaryOp::Mul, grad, scalar));
+          tensor_scalar_binary(MirBinaryOp::Mul, grad, scalar));
       return accumulate(gradients, op.inputs[1], rhs_grad);
     }
-    if (op.binaryOp == FeBinaryOp::Div) {
+    if (op.binaryOp == MirBinaryOp::Div) {
       TYSOR_ASSIGN_OR_RETURN(Tensor rhs_sq,
                              multiply(*rhs_tensor, *rhs_tensor));
       TYSOR_ASSIGN_OR_RETURN(
           Tensor scaled_grad,
-          tensor_scalar_binary(FeBinaryOp::Mul, grad, scalar));
+          tensor_scalar_binary(MirBinaryOp::Mul, grad, scalar));
       TYSOR_ASSIGN_OR_RETURN(Tensor rhs_grad, divide(scaled_grad, rhs_sq));
       return accumulate(gradients, op.inputs[1], negate(rhs_grad));
     }

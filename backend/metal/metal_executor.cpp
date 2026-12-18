@@ -164,7 +164,7 @@ std::variant<Tensor, Diagnostic> make_tensor_argument(
     );
 }
 
-std::variant<HostValue, Diagnostic> constant_to_host_value(const FeValue& value) {
+std::variant<HostValue, Diagnostic> constant_to_host_value(const MirValue& value) {
     return std::visit(
         [](const auto& inner) -> std::variant<HostValue, Diagnostic> {
             using T = std::decay_t<decltype(inner)>;
@@ -336,7 +336,7 @@ std::variant<DeviceTensor, Diagnostic> dispatch_node(
             case OpId::Scale: {
                 TYSOR_ASSIGN_OR_RETURN(const DeviceTensor* input, require_device_tensor_checked(values, op.inputs[0], "scale input"));
                 TYSOR_ASSIGN_OR_RETURN(double scalar, require_host_number(values, op.inputs[1], "scale"));
-                return dispatch_tensor_scalar_binary(context, *input, scalar, FeBinaryOp::Mul, false);
+                return dispatch_tensor_scalar_binary(context, *input, scalar, MirBinaryOp::Mul, false);
             }
             default:
                 break;
@@ -477,7 +477,7 @@ std::variant<GraphExecutionResult, Diagnostic> execute_graph_native(
             case GraphStepKind::AllocateHostValue: {
                 const GraphValue& value = plan.values[step.valueId];
                 if (value.isParameter) {
-                    if (value.type.kind != FeTypeKind::Tensor) {
+                    if (value.type.kind != MirTypeKind::Tensor) {
                         return metal_error("Metal executor currently supports tensor parameters only");
                     }
                     TYSOR_ASSIGN_OR_RETURN(Tensor tensor, make_tensor_argument(value, options));

@@ -115,7 +115,7 @@ execute_primitive(const GraphNode &op, const RuntimeValueStore &values,
                            require_number_input(values, op.inputs[1], "scale"));
     TYSOR_ASSIGN_OR_RETURN(
         Tensor out,
-        tensor_scalar_binary(FeBinaryOp::Mul, *tensor, scalar, &workspace));
+        tensor_scalar_binary(MirBinaryOp::Mul, *tensor, scalar, &workspace));
     return RuntimeValue{std::move(out)};
   }
   case OpId::Print: {
@@ -174,11 +174,11 @@ execute_binary(const GraphNode &op, const RuntimeValueStore &values,
 
   if (std::holds_alternative<RuntimeEnum>(lhs) &&
       std::holds_alternative<RuntimeEnum>(rhs) &&
-      (op.binaryOp == FeBinaryOp::Eq || op.binaryOp == FeBinaryOp::NotEq)) {
+      (op.binaryOp == MirBinaryOp::Eq || op.binaryOp == MirBinaryOp::NotEq)) {
     const auto &le = std::get<RuntimeEnum>(lhs);
     const auto &re = std::get<RuntimeEnum>(rhs);
     const bool eq = le.type_name == re.type_name && le.ordinal == re.ordinal;
-    return RuntimeValue{op.binaryOp == FeBinaryOp::Eq ? eq : !eq};
+    return RuntimeValue{op.binaryOp == MirBinaryOp::Eq ? eq : !eq};
   }
 
   if (std::holds_alternative<std::string>(lhs) &&
@@ -186,19 +186,19 @@ execute_binary(const GraphNode &op, const RuntimeValueStore &values,
     const auto &l = std::get<std::string>(lhs);
     const auto &r = std::get<std::string>(rhs);
     switch (op.binaryOp) {
-    case FeBinaryOp::Add:
+    case MirBinaryOp::Add:
       return RuntimeValue{l + r};
-    case FeBinaryOp::Eq:
+    case MirBinaryOp::Eq:
       return RuntimeValue{l == r};
-    case FeBinaryOp::NotEq:
+    case MirBinaryOp::NotEq:
       return RuntimeValue{l != r};
-    case FeBinaryOp::Lt:
+    case MirBinaryOp::Lt:
       return RuntimeValue{l < r};
-    case FeBinaryOp::Gt:
+    case MirBinaryOp::Gt:
       return RuntimeValue{l > r};
-    case FeBinaryOp::LtEq:
+    case MirBinaryOp::LtEq:
       return RuntimeValue{l <= r};
-    case FeBinaryOp::GtEq:
+    case MirBinaryOp::GtEq:
       return RuntimeValue{l >= r};
     default:
       break;
@@ -208,31 +208,31 @@ execute_binary(const GraphNode &op, const RuntimeValueStore &values,
   TYSOR_ASSIGN_OR_RETURN(double lhs_number, require_number(lhs));
   TYSOR_ASSIGN_OR_RETURN(double rhs_number, require_number(rhs));
   switch (op.binaryOp) {
-  case FeBinaryOp::Add:
+  case MirBinaryOp::Add:
     return RuntimeValue{lhs_number + rhs_number};
-  case FeBinaryOp::Sub:
+  case MirBinaryOp::Sub:
     return RuntimeValue{lhs_number - rhs_number};
-  case FeBinaryOp::Mul:
+  case MirBinaryOp::Mul:
     return RuntimeValue{lhs_number * rhs_number};
-  case FeBinaryOp::Div:
+  case MirBinaryOp::Div:
     if (rhs_number == 0.0) {
       return runtime_error("Division by zero");
     }
     return RuntimeValue{lhs_number / rhs_number};
-  case FeBinaryOp::FloorDiv:
+  case MirBinaryOp::FloorDiv:
     if (rhs_number == 0.0) {
       return runtime_error("Division by zero");
     }
     return RuntimeValue{std::floor(lhs_number / rhs_number)};
-  case FeBinaryOp::Eq:
-  case FeBinaryOp::NotEq:
-  case FeBinaryOp::Lt:
-  case FeBinaryOp::Gt:
-  case FeBinaryOp::LtEq:
-  case FeBinaryOp::GtEq:
-  case FeBinaryOp::And:
-  case FeBinaryOp::Or:
-  case FeBinaryOp::Not:
+  case MirBinaryOp::Eq:
+  case MirBinaryOp::NotEq:
+  case MirBinaryOp::Lt:
+  case MirBinaryOp::Gt:
+  case MirBinaryOp::LtEq:
+  case MirBinaryOp::GtEq:
+  case MirBinaryOp::And:
+  case MirBinaryOp::Or:
+  case MirBinaryOp::Not:
     return runtime_error("Unsupported scalar graph binary op");
   }
   return runtime_error("Unsupported scalar graph binary op");

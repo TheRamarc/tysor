@@ -261,7 +261,7 @@ int main(int argc, char **argv) {
       {ex("14_enums.ty"), "--tokens", "--ast", "--semantics", "--ir",
        "--graph", "--plan"},
       {"--- Tokenization Step ---", "--- Parsing Step ---",
-       "--- Semantic Analysis Step ---", "--- Lowered Frontend IR ---",
+       "--- Semantic Analysis Step ---", "--- Lowered MIR ---",
        "--- Lowered Graph IR ---", "--- Execution Plan ---"}));
 
   // 4. LLVM backend IR emission & native execution

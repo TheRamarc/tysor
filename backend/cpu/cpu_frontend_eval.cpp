@@ -22,16 +22,16 @@ constexpr std::size_t kMaxExecSteps = 10'000'000;
 
 struct CallableView {
   std::string name;
-  FeType return_type;
-  const std::vector<std::pair<std::string, FeType>> *params = nullptr;
-  const std::vector<FeStmt> *body = nullptr;
+  MirType return_type;
+  const std::vector<std::pair<std::string, MirType>> *params = nullptr;
+  const std::vector<MirStmt> *body = nullptr;
 };
 
 struct StructLayout {
   std::string name;
   std::shared_ptr<const std::vector<std::string>> field_order;
   std::unordered_map<std::string, std::size_t> field_index;
-  std::unordered_map<std::string, FeType> field_types;
+  std::unordered_map<std::string, MirType> field_types;
 };
 
 enum class OperandKind : std::uint8_t {
@@ -135,7 +135,7 @@ struct ApplyMeta {
 
 struct CompiledFunction {
   std::string name;
-  FeType return_type;
+  MirType return_type;
   std::uint32_t param_count = 0;
   std::uint32_t total_slots = 0;
   std::vector<Instruction> code;
@@ -265,7 +265,7 @@ runtime_values_equal(const RuntimeValue &lhs, const RuntimeValue &rhs) {
 
 class FrontendInterpreter {
 public:
-  FrontendInterpreter(const LoweredModule &module,
+  FrontendInterpreter(const MirModule &module,
                       const GraphExecutorOptions &options,
                       RuntimeTensorWorkspace &workspace)
       : module_(module), options_(options), workspace_(workspace),
@@ -308,7 +308,7 @@ public:
     if (!module_.globals.empty()) {
       CompiledFunction init_fn;
       init_fn.name = "__globals__";
-      init_fn.return_type = FeType::none();
+      init_fn.return_type = MirType::none();
       if (auto diag = compile_globals_fn(init_fn)) {
         return *diag;
       }
@@ -328,7 +328,7 @@ public:
     std::vector<RuntimeValue> args;
     args.reserve(target.params->size());
     for (const auto &param : *target.params) {
-      if (param.second.kind != FeTypeKind::Tensor) {
+      if (param.second.kind != MirTypeKind::Tensor) {
         return runtime_error(
             "Runtime interpreter currently supports tensor entry parameters only");
       }
@@ -337,7 +337,7 @@ public:
       synthetic.type = param.second;
       synthetic.isParameter = true;
       synthetic.tensorType =
-          graph_detail::tensor_type_from_fe_type(param.second);
+          graph_detail::tensor_type_from_mir_type(param.second);
       auto shape = resolve_tensor_argument_shape(synthetic, options_,
                                                  DiagnosticCode::RuntimeError);
       if (const auto *diagnostic = std::get_if<Diagnostic>(&shape)) {
@@ -358,7 +358,7 @@ public:
     TYSOR_ASSIGN_OR_RETURN(RuntimeValue value, std::move(value_or_err));
 
     GraphExecutionResult result;
-    if (target.return_type.kind != FeTypeKind::None) {
+    if (target.return_type.kind != MirTypeKind::None) {
       TYSOR_ASSIGN_OR_RETURN(GraphRuntimeValue public_value,
                              to_graph_value(value));
       result.outputs[0] = std::move(public_value);
@@ -367,7 +367,7 @@ public:
   }
 
 private:
-  const LoweredModule &module_;
+  const MirModule &module_;
   const GraphExecutorOptions &options_;
   RuntimeTensorWorkspace &workspace_;
   RuntimeValueStore scratch_store_;
@@ -390,7 +390,7 @@ private:
     CompiledFunction &fn;
     bool is_global_scope = false;
     std::vector<std::unordered_map<std::string, std::uint32_t>> scopes;
-    std::unordered_map<std::string, FeType> scope_types;
+    std::unordered_map<std::string, MirType> scope_types;
     std::vector<std::vector<std::size_t>> loop_breaks;
     std::uint32_t num_locals = 0;
     std::uint32_t cur_temp = 0;
@@ -436,7 +436,7 @@ private:
     }
 
     std::pair<bool, std::uint32_t> resolve_or_bind_assign(const std::string &name,
-                                                          const FeType *ty) {
+                                                          const MirType *ty) {
       if (is_global_scope && scopes.size() == 1) {
         auto gfound = vm.global_slots_.find(name);
         if (gfound != vm.global_slots_.end()) {
@@ -475,7 +475,7 @@ private:
     }
 
     std::pair<bool, std::uint32_t> bind_decl(const std::string &name,
-                                             const FeType &ty) {
+                                             const MirType &ty) {
       if (is_global_scope && scopes.size() == 1) {
         auto gfound = vm.global_slots_.find(name);
         std::uint32_t slot = 0;
@@ -511,11 +511,11 @@ private:
       emit(inst);
     }
 
-    static bool is_const_tensor_list(const FeExprPtr &expr) {
+    static bool is_const_tensor_list(const MirExprPtr &expr) {
       if (!expr) {
         return false;
       }
-      const auto *list = std::get_if<FeListExpr>(&expr->kind);
+      const auto *list = std::get_if<MirListExpr>(&expr->kind);
       if (list == nullptr || list->elements.empty()) {
         return false;
       }
@@ -523,11 +523,11 @@ private:
         if (!elem) {
           return false;
         }
-        if (std::holds_alternative<FeListExpr>(elem->kind)) {
+        if (std::holds_alternative<MirListExpr>(elem->kind)) {
           if (!is_const_tensor_list(elem)) {
             return false;
           }
-        } else if (!std::holds_alternative<FeConstantExpr>(elem->kind)) {
+        } else if (!std::holds_alternative<MirConstantExpr>(elem->kind)) {
           return false;
         }
       }
@@ -535,12 +535,12 @@ private:
     }
 
     std::optional<Diagnostic> extract_dyn_tensor_list(
-        const FeExprPtr &expr, std::vector<std::int64_t> &shape,
+        const MirExprPtr &expr, std::vector<std::int64_t> &shape,
         std::vector<Operand> &leaf_ops, std::size_t depth) {
       if (depth >= kMaxEvalDepth) {
         return runtime_error("Maximum expression evaluation depth exceeded");
       }
-      const auto *list = expr ? std::get_if<FeListExpr>(&expr->kind) : nullptr;
+      const auto *list = expr ? std::get_if<MirListExpr>(&expr->kind) : nullptr;
       if (list == nullptr) {
         return runtime_error("tensor() expects a list literal argument");
       }
@@ -549,12 +549,12 @@ private:
       }
       shape.push_back(static_cast<std::int64_t>(list->elements.size()));
       const bool expect_nested =
-          std::holds_alternative<FeListExpr>(list->elements.front()->kind);
+          std::holds_alternative<MirListExpr>(list->elements.front()->kind);
       std::vector<std::int64_t> expected_subshape;
       for (std::size_t idx = 0; idx < list->elements.size(); ++idx) {
-        const FeExprPtr &element = list->elements[idx];
+        const MirExprPtr &element = list->elements[idx];
         if (expect_nested) {
-          if (!element || !std::holds_alternative<FeListExpr>(element->kind)) {
+          if (!element || !std::holds_alternative<MirListExpr>(element->kind)) {
             return runtime_error(
                 "tensor() nested lists must have uniform depth");
           }
@@ -570,7 +570,7 @@ private:
                 "tensor() nested lists must have rectangular shape");
           }
         } else {
-          if (element && std::holds_alternative<FeListExpr>(element->kind)) {
+          if (element && std::holds_alternative<MirListExpr>(element->kind)) {
             return runtime_error(
                 "tensor() nested lists must have uniform depth");
           }
@@ -586,10 +586,10 @@ private:
     }
 
     static std::optional<Diagnostic>
-    extract_const_tensor_list(const FeExprPtr &expr,
+    extract_const_tensor_list(const MirExprPtr &expr,
                               std::vector<std::int64_t> &shape,
                               std::vector<float> &flat_values) {
-      const auto *list = expr ? std::get_if<FeListExpr>(&expr->kind) : nullptr;
+      const auto *list = expr ? std::get_if<MirListExpr>(&expr->kind) : nullptr;
       if (list == nullptr) {
         return runtime_error("tensor() expects a list literal argument");
       }
@@ -598,12 +598,12 @@ private:
       }
       shape.push_back(static_cast<std::int64_t>(list->elements.size()));
       const bool expect_nested =
-          std::holds_alternative<FeListExpr>(list->elements.front()->kind);
+          std::holds_alternative<MirListExpr>(list->elements.front()->kind);
       std::vector<std::int64_t> expected_subshape;
       for (std::size_t idx = 0; idx < list->elements.size(); ++idx) {
-        const FeExprPtr &element = list->elements[idx];
+        const MirExprPtr &element = list->elements[idx];
         if (expect_nested) {
-          if (!element || !std::holds_alternative<FeListExpr>(element->kind)) {
+          if (!element || !std::holds_alternative<MirListExpr>(element->kind)) {
             return runtime_error(
                 "tensor() nested lists must have uniform depth");
           }
@@ -619,11 +619,11 @@ private:
                 "tensor() nested lists must have rectangular shape");
           }
         } else {
-          if (element && std::holds_alternative<FeListExpr>(element->kind)) {
+          if (element && std::holds_alternative<MirListExpr>(element->kind)) {
             return runtime_error(
                 "tensor() nested lists must have uniform depth");
           }
-          const auto &c = std::get<FeConstantExpr>(element->kind);
+          const auto &c = std::get<MirConstantExpr>(element->kind);
           TYSOR_ASSIGN_OR_RETURN(RuntimeValue rv,
                                  constant_to_runtime_value(c.value));
           TYSOR_ASSIGN_OR_RETURN(double number, require_number(rv));
@@ -637,7 +637,7 @@ private:
       return std::nullopt;
     }
 
-    std::variant<Operand, Diagnostic> compile_expr(const FeExprPtr &expr,
+    std::variant<Operand, Diagnostic> compile_expr(const MirExprPtr &expr,
                                                    std::size_t depth) {
       if (!expr) {
         return runtime_error("Runtime interpreter expected expression");
@@ -645,13 +645,13 @@ private:
       if (depth >= kMaxEvalDepth) {
         return runtime_error("Maximum expression evaluation depth exceeded");
       }
-      if (std::holds_alternative<FeConstantExpr>(expr->kind)) {
-        const auto &c = std::get<FeConstantExpr>(expr->kind);
+      if (std::holds_alternative<MirConstantExpr>(expr->kind)) {
+        const auto &c = std::get<MirConstantExpr>(expr->kind);
         TYSOR_ASSIGN_OR_RETURN(RuntimeValue rv,
                                constant_to_runtime_value(c.value));
         return Operand{OperandKind::Const, add_const(std::move(rv))};
       }
-      if (const auto *var = std::get_if<FeVarExpr>(&expr->kind)) {
+      if (const auto *var = std::get_if<MirVarExpr>(&expr->kind)) {
         auto op = lookup_var(var->symbol);
         if (!op) {
           return runtime_error("Undefined runtime variable '" + var->symbol +
@@ -666,7 +666,7 @@ private:
       return dst;
     }
 
-    std::optional<Diagnostic> compile_expr_into(const FeExprPtr &expr,
+    std::optional<Diagnostic> compile_expr_into(const MirExprPtr &expr,
                                                 Operand dst,
                                                 std::size_t depth) {
       if (!expr) {
@@ -684,7 +684,7 @@ private:
         }
       };
 
-      if (const auto *constant = std::get_if<FeConstantExpr>(&expr->kind)) {
+      if (const auto *constant = std::get_if<MirConstantExpr>(&expr->kind)) {
         TYSOR_ASSIGN_OR_RETURN(RuntimeValue rv,
                                constant_to_runtime_value(constant->value));
         Instruction inst;
@@ -697,7 +697,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *var = std::get_if<FeVarExpr>(&expr->kind)) {
+      if (const auto *var = std::get_if<MirVarExpr>(&expr->kind)) {
         auto op = lookup_var(var->symbol);
         if (!op) {
           return runtime_error("Undefined runtime variable '" + var->symbol +
@@ -715,13 +715,13 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *binary = std::get_if<FeBinaryExpr>(&expr->kind)) {
-        if (binary->op == FeBinaryOp::Not) {
+      if (const auto *binary = std::get_if<MirBinaryExpr>(&expr->kind)) {
+        if (binary->op == MirBinaryOp::Not) {
           TYSOR_ASSIGN_OR_RETURN(Operand lhs_op,
                                  compile_expr(binary->lhs, depth + 1));
           Instruction inst;
           inst.opcode = OpCode::Binary;
-          inst.flag = static_cast<std::uint8_t>(FeBinaryOp::Not);
+          inst.flag = static_cast<std::uint8_t>(MirBinaryOp::Not);
           inst.aux = dst.kind == OperandKind::Temp ? 1 : 0;
           inst.dst = dst.index;
           inst.a = lhs_op;
@@ -729,11 +729,11 @@ private:
           restore_temps();
           return std::nullopt;
         }
-        if (binary->op == FeBinaryOp::And || binary->op == FeBinaryOp::Or) {
+        if (binary->op == MirBinaryOp::And || binary->op == MirBinaryOp::Or) {
           TYSOR_ASSIGN_OR_RETURN(Operand lhs_op,
                                  compile_expr(binary->lhs, depth + 1));
           Instruction jmp;
-          jmp.opcode = (binary->op == FeBinaryOp::And) ? OpCode::JumpIfFalse
+          jmp.opcode = (binary->op == MirBinaryOp::And) ? OpCode::JumpIfFalse
                                                        : OpCode::JumpIfTrue;
           jmp.a = lhs_op;
           std::size_t branch_idx = emit(jmp);
@@ -743,7 +743,7 @@ private:
           }
           Instruction check_rhs;
           check_rhs.opcode = OpCode::Binary;
-          check_rhs.flag = static_cast<std::uint8_t>(FeBinaryOp::And);
+          check_rhs.flag = static_cast<std::uint8_t>(MirBinaryOp::And);
           check_rhs.aux = dst.kind == OperandKind::Temp ? 1 : 0;
           check_rhs.dst = dst.index;
           check_rhs.a = dst;
@@ -760,7 +760,7 @@ private:
           short_circ.dst = dst.index;
           short_circ.a = Operand{
               OperandKind::Const,
-              add_const(RuntimeValue{binary->op == FeBinaryOp::Or})};
+              add_const(RuntimeValue{binary->op == MirBinaryOp::Or})};
           emit(short_circ);
           patch_jump(end_jmp_idx, static_cast<std::uint32_t>(fn.code.size()));
           restore_temps();
@@ -783,7 +783,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *ternary = std::get_if<FeIfThenElseExpr>(&expr->kind)) {
+      if (const auto *ternary = std::get_if<MirIfThenElseExpr>(&expr->kind)) {
         TYSOR_ASSIGN_OR_RETURN(Operand cond_op,
                                compile_expr(ternary->condition, depth + 1));
         Instruction jmp_else;
@@ -807,7 +807,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *call = std::get_if<FeCallExpr>(&expr->kind)) {
+      if (const auto *call = std::get_if<MirCallExpr>(&expr->kind)) {
         if (identifiesOp(call->callee, OpId::Tensor)) {
           if (call->args.size() != 1) {
             return runtime_error("tensor() expects exactly 1 list argument");
@@ -897,7 +897,7 @@ private:
             (*op_id == OpId::ListPop && call->args.size() == 1)) {
           if (dst.kind == OperandKind::Local) {
             if (const auto *v0 =
-                    std::get_if<FeVarExpr>(&call->args[0].value->kind)) {
+                    std::get_if<MirVarExpr>(&call->args[0].value->kind)) {
               auto op0 = lookup_var(v0->symbol);
               if (op0 && op0->kind == OperandKind::Local &&
                   op0->index == dst.index) {
@@ -934,7 +934,7 @@ private:
                                    arg_ops.end());
         }
 
-        const bool is_ctor = expr->type.kind == FeTypeKind::Callable ||
+        const bool is_ctor = expr->type.kind == MirTypeKind::Callable ||
                              isCallableLibraryOp(call->callee);
         const GraphNodeKind kind =
             is_ctor ? GraphNodeKind::LibraryCtor
@@ -951,8 +951,8 @@ private:
             arg_ops.size(),
             call->callee,
             std::string(opIdName(*op_id)),
-            FeBinaryOp::Add,
-            FeValue::none(),
+            MirBinaryOp::Add,
+            MirValue::none(),
             std::move(input_ids),
             BackendKind::Host,
             op_id,
@@ -982,7 +982,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *apply = std::get_if<FeApplyExpr>(&expr->kind)) {
+      if (const auto *apply = std::get_if<MirApplyExpr>(&expr->kind)) {
         if (apply->args.size() != 1) {
           return runtime_error("Runtime apply expects a single tensor argument");
         }
@@ -1005,7 +1005,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *construct = std::get_if<FeConstructExpr>(&expr->kind)) {
+      if (const auto *construct = std::get_if<MirConstructExpr>(&expr->kind)) {
         std::vector<Operand> field_ops;
         field_ops.reserve(construct->fields.size());
         for (const auto &field : construct->fields) {
@@ -1055,11 +1055,11 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *access = std::get_if<FeFieldAccessExpr>(&expr->kind)) {
+      if (const auto *access = std::get_if<MirFieldAccessExpr>(&expr->kind)) {
         TYSOR_ASSIGN_OR_RETURN(Operand obj_op,
                                compile_expr(access->object, depth + 1));
         std::int32_t field_idx = -1;
-        if (access->object->type.kind == FeTypeKind::Struct &&
+        if (access->object->type.kind == MirTypeKind::Struct &&
             access->object->type.structName) {
           auto lit = vm.struct_layouts_.find(*access->object->type.structName);
           if (lit != vm.struct_layouts_.end()) {
@@ -1084,7 +1084,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *list = std::get_if<FeListExpr>(&expr->kind)) {
+      if (const auto *list = std::get_if<MirListExpr>(&expr->kind)) {
         std::vector<Operand> elem_ops;
         elem_ops.reserve(list->elements.size());
         for (const auto &element : list->elements) {
@@ -1110,7 +1110,7 @@ private:
       return runtime_error("Unsupported expression in runtime interpreter");
     }
 
-    std::optional<Diagnostic> compile_block(const std::vector<FeStmt> &body,
+    std::optional<Diagnostic> compile_block(const std::vector<MirStmt> &body,
                                             std::size_t depth) {
       scopes.push_back({});
       for (const auto &stmt : body) {
@@ -1122,13 +1122,13 @@ private:
       return std::nullopt;
     }
 
-    std::optional<Diagnostic> compile_stmt(const FeStmt &stmt,
+    std::optional<Diagnostic> compile_stmt(const MirStmt &stmt,
                                            std::size_t depth) {
       if (depth >= kMaxEvalDepth) {
         return runtime_error("Maximum statement nesting depth exceeded");
       }
       cur_temp = 0;
-      if (const auto *decl = std::get_if<FeVarDeclStmt>(&stmt.kind)) {
+      if (const auto *decl = std::get_if<MirVarDeclStmt>(&stmt.kind)) {
         auto [is_glob, slot] = bind_decl(decl->name, decl->type);
         if (decl->hasValue && decl->value) {
           if (is_glob) {
@@ -1158,7 +1158,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *assign = std::get_if<FeAssignStmt>(&stmt.kind)) {
+      if (const auto *assign = std::get_if<MirAssignStmt>(&stmt.kind)) {
         auto [is_glob, slot] = resolve_or_bind_assign(
             assign->name, assign->value ? &assign->value->type : nullptr);
         if (is_glob) {
@@ -1179,7 +1179,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *fa = std::get_if<FeFieldAssignStmt>(&stmt.kind)) {
+      if (const auto *fa = std::get_if<MirFieldAssignStmt>(&stmt.kind)) {
         auto root_op = lookup_var(fa->rootVar);
         if (!root_op) {
           Instruction err;
@@ -1199,7 +1199,7 @@ private:
         const StructLayout *cur_layout = nullptr;
         auto ty_it = scope_types.find(fa->rootVar);
         if (ty_it != scope_types.end() &&
-            ty_it->second.kind == FeTypeKind::Struct &&
+            ty_it->second.kind == MirTypeKind::Struct &&
             ty_it->second.structName) {
           auto lit = vm.struct_layouts_.find(*ty_it->second.structName);
           if (lit != vm.struct_layouts_.end()) {
@@ -1215,7 +1215,7 @@ private:
               info.field_idx = static_cast<std::int32_t>(fit->second);
               auto ft_it = cur_layout->field_types.find(fname);
               if (ft_it != cur_layout->field_types.end() &&
-                  ft_it->second.kind == FeTypeKind::Struct &&
+                  ft_it->second.kind == MirTypeKind::Struct &&
                   ft_it->second.structName) {
                 auto next_lit =
                     vm.struct_layouts_.find(*ft_it->second.structName);
@@ -1243,7 +1243,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *es = std::get_if<FeExprStmt>(&stmt.kind)) {
+      if (const auto *es = std::get_if<MirExprStmt>(&stmt.kind)) {
         TYSOR_ASSIGN_OR_RETURN(Operand val_op,
                                compile_expr(es->value, depth + 1));
         (void)val_op;
@@ -1251,7 +1251,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *rs = std::get_if<FeReturnStmt>(&stmt.kind)) {
+      if (const auto *rs = std::get_if<MirReturnStmt>(&stmt.kind)) {
         TYSOR_ASSIGN_OR_RETURN(Operand val_op,
                                compile_expr(rs->value, depth + 1));
         Instruction inst;
@@ -1262,7 +1262,7 @@ private:
         return std::nullopt;
       }
 
-      if (std::holds_alternative<FeBreakStmt>(stmt.kind)) {
+      if (std::holds_alternative<MirBreakStmt>(stmt.kind)) {
         if (loop_breaks.empty()) {
           Instruction err;
           err.opcode = OpCode::RuntimeError;
@@ -1277,7 +1277,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *if_stmt = std::get_if<FeIfStmt>(&stmt.kind)) {
+      if (const auto *if_stmt = std::get_if<MirIfStmt>(&stmt.kind)) {
         emit_step_check();
         std::vector<std::size_t> end_jumps;
 
@@ -1338,7 +1338,7 @@ private:
         return std::nullopt;
       }
 
-      if (const auto *loop_stmt = std::get_if<FeLoopStmt>(&stmt.kind)) {
+      if (const auto *loop_stmt = std::get_if<MirLoopStmt>(&stmt.kind)) {
         if (loop_stmt->isRange) {
           TYSOR_ASSIGN_OR_RETURN(Operand start_op,
                                  compile_expr(loop_stmt->rangeStart, depth + 1));
@@ -1491,7 +1491,7 @@ private:
         return diag;
       }
     }
-    if (cv.return_type.kind == FeTypeKind::None) {
+    if (cv.return_type.kind == MirTypeKind::None) {
       Instruction ret;
       ret.opcode = OpCode::ReturnNone;
       compiler.emit(ret);
@@ -1553,9 +1553,9 @@ private:
   }
 
   std::variant<RuntimeValue, Diagnostic>
-  eval_binary_fast(FeBinaryOp op, const RuntimeValue &lhs,
+  eval_binary_fast(MirBinaryOp op, const RuntimeValue &lhs,
                    const RuntimeValue &rhs) {
-    if (op == FeBinaryOp::Not) {
+    if (op == MirBinaryOp::Not) {
       TYSOR_ASSIGN_OR_RETURN(bool value, require_bool(lhs));
       return RuntimeValue{!value};
     }
@@ -1564,36 +1564,36 @@ private:
       scratch_store_.set(0, lhs);
       scratch_store_.set(1, rhs);
       GraphNode node{GraphNodeKind::Binary, 2,         std::string{},
-                     std::nullopt,          op,        FeValue::none(),
+                     std::nullopt,          op,        MirValue::none(),
                      {0, 1}};
       auto res = execute_binary(node, scratch_store_, workspace_);
       scratch_store_.reset(0);
       scratch_store_.reset(1);
       return res;
     }
-    if (op == FeBinaryOp::And) {
+    if (op == MirBinaryOp::And) {
       // Used on rhs of short-circuit AND purely to validate rhs bool.
       TYSOR_ASSIGN_OR_RETURN(bool value, require_bool(lhs));
       return RuntimeValue{value};
     }
-    if (op == FeBinaryOp::Eq || op == FeBinaryOp::NotEq) {
+    if (op == MirBinaryOp::Eq || op == MirBinaryOp::NotEq) {
       TYSOR_ASSIGN_OR_RETURN(bool eq, runtime_values_equal(lhs, rhs));
-      return RuntimeValue{op == FeBinaryOp::Eq ? eq : !eq};
+      return RuntimeValue{op == MirBinaryOp::Eq ? eq : !eq};
     }
     if (std::holds_alternative<std::string>(lhs) &&
         std::holds_alternative<std::string>(rhs)) {
       const auto &l = std::get<std::string>(lhs);
       const auto &r = std::get<std::string>(rhs);
       switch (op) {
-      case FeBinaryOp::Add:
+      case MirBinaryOp::Add:
         return RuntimeValue{l + r};
-      case FeBinaryOp::Lt:
+      case MirBinaryOp::Lt:
         return RuntimeValue{l < r};
-      case FeBinaryOp::Gt:
+      case MirBinaryOp::Gt:
         return RuntimeValue{l > r};
-      case FeBinaryOp::LtEq:
+      case MirBinaryOp::LtEq:
         return RuntimeValue{l <= r};
-      case FeBinaryOp::GtEq:
+      case MirBinaryOp::GtEq:
         return RuntimeValue{l >= r};
       default:
         return runtime_error("Unsupported binary operator for strings");
@@ -1604,25 +1604,25 @@ private:
       const auto l = std::get<std::int64_t>(lhs);
       const auto r = std::get<std::int64_t>(rhs);
       switch (op) {
-      case FeBinaryOp::Add:
+      case MirBinaryOp::Add:
         return RuntimeValue{l + r};
-      case FeBinaryOp::Sub:
+      case MirBinaryOp::Sub:
         return RuntimeValue{l - r};
-      case FeBinaryOp::Mul:
+      case MirBinaryOp::Mul:
         return RuntimeValue{l * r};
-      case FeBinaryOp::FloorDiv:
+      case MirBinaryOp::FloorDiv:
         if (r == 0) {
           return runtime_error("Division by zero");
         }
         return RuntimeValue{static_cast<std::int64_t>(
             std::floor(static_cast<double>(l) / static_cast<double>(r)))};
-      case FeBinaryOp::Lt:
+      case MirBinaryOp::Lt:
         return RuntimeValue{l < r};
-      case FeBinaryOp::Gt:
+      case MirBinaryOp::Gt:
         return RuntimeValue{l > r};
-      case FeBinaryOp::LtEq:
+      case MirBinaryOp::LtEq:
         return RuntimeValue{l <= r};
-      case FeBinaryOp::GtEq:
+      case MirBinaryOp::GtEq:
         return RuntimeValue{l >= r};
       default:
         break;
@@ -1631,29 +1631,29 @@ private:
     TYSOR_ASSIGN_OR_RETURN(double l, require_number(lhs));
     TYSOR_ASSIGN_OR_RETURN(double r, require_number(rhs));
     switch (op) {
-    case FeBinaryOp::Add:
+    case MirBinaryOp::Add:
       return RuntimeValue{l + r};
-    case FeBinaryOp::Sub:
+    case MirBinaryOp::Sub:
       return RuntimeValue{l - r};
-    case FeBinaryOp::Mul:
+    case MirBinaryOp::Mul:
       return RuntimeValue{l * r};
-    case FeBinaryOp::Div:
+    case MirBinaryOp::Div:
       if (r == 0.0) {
         return runtime_error("Division by zero");
       }
       return RuntimeValue{l / r};
-    case FeBinaryOp::FloorDiv:
+    case MirBinaryOp::FloorDiv:
       if (r == 0.0) {
         return runtime_error("Division by zero");
       }
       return RuntimeValue{std::floor(l / r)};
-    case FeBinaryOp::Lt:
+    case MirBinaryOp::Lt:
       return RuntimeValue{l < r};
-    case FeBinaryOp::Gt:
+    case MirBinaryOp::Gt:
       return RuntimeValue{l > r};
-    case FeBinaryOp::LtEq:
+    case MirBinaryOp::LtEq:
       return RuntimeValue{l <= r};
-    case FeBinaryOp::GtEq:
+    case MirBinaryOp::GtEq:
       return RuntimeValue{l >= r};
     default:
       return runtime_error("Unsupported scalar binary operator");
@@ -1999,13 +1999,13 @@ private:
       case OpCode::Binary: {
         const RuntimeValue &lhs = read_local(inst.a);
         const RuntimeValue &rhs = read_local(inst.b);
-        const FeBinaryOp bop = static_cast<FeBinaryOp>(inst.flag);
+        const MirBinaryOp bop = static_cast<MirBinaryOp>(inst.flag);
         if (const auto *li = std::get_if<std::int64_t>(&lhs)) {
           if (const auto *ri = std::get_if<std::int64_t>(&rhs)) {
             const std::int64_t l = *li;
             const std::int64_t r = *ri;
             switch (bop) {
-            case FeBinaryOp::Add: {
+            case MirBinaryOp::Add: {
               const std::int64_t res = l + r;
               if (auto *p = std::get_if<std::int64_t>(&locals[inst.dst])) {
                 *p = res;
@@ -2015,7 +2015,7 @@ private:
               ++ip;
               continue;
             }
-            case FeBinaryOp::Sub: {
+            case MirBinaryOp::Sub: {
               const std::int64_t res = l - r;
               if (auto *p = std::get_if<std::int64_t>(&locals[inst.dst])) {
                 *p = res;
@@ -2025,7 +2025,7 @@ private:
               ++ip;
               continue;
             }
-            case FeBinaryOp::Mul: {
+            case MirBinaryOp::Mul: {
               const std::int64_t res = l * r;
               if (auto *p = std::get_if<std::int64_t>(&locals[inst.dst])) {
                 *p = res;
@@ -2035,7 +2035,7 @@ private:
               ++ip;
               continue;
             }
-            case FeBinaryOp::FloorDiv: {
+            case MirBinaryOp::FloorDiv: {
               if (r == 0) {
                 return runtime_error("Division by zero");
               }
@@ -2051,27 +2051,27 @@ private:
               ++ip;
               continue;
             }
-            case FeBinaryOp::Lt:
+            case MirBinaryOp::Lt:
               locals[inst.dst] = (l < r);
               ++ip;
               continue;
-            case FeBinaryOp::Gt:
+            case MirBinaryOp::Gt:
               locals[inst.dst] = (l > r);
               ++ip;
               continue;
-            case FeBinaryOp::LtEq:
+            case MirBinaryOp::LtEq:
               locals[inst.dst] = (l <= r);
               ++ip;
               continue;
-            case FeBinaryOp::GtEq:
+            case MirBinaryOp::GtEq:
               locals[inst.dst] = (l >= r);
               ++ip;
               continue;
-            case FeBinaryOp::Eq:
+            case MirBinaryOp::Eq:
               locals[inst.dst] = (l == r);
               ++ip;
               continue;
-            case FeBinaryOp::NotEq:
+            case MirBinaryOp::NotEq:
               locals[inst.dst] = (l != r);
               ++ip;
               continue;
@@ -2085,7 +2085,7 @@ private:
             const double l = *ld;
             const double r = *rd;
             switch (bop) {
-            case FeBinaryOp::Add: {
+            case MirBinaryOp::Add: {
               const double res = l + r;
               if (auto *p = std::get_if<double>(&locals[inst.dst])) {
                 *p = res;
@@ -2095,7 +2095,7 @@ private:
               ++ip;
               continue;
             }
-            case FeBinaryOp::Sub: {
+            case MirBinaryOp::Sub: {
               const double res = l - r;
               if (auto *p = std::get_if<double>(&locals[inst.dst])) {
                 *p = res;
@@ -2105,7 +2105,7 @@ private:
               ++ip;
               continue;
             }
-            case FeBinaryOp::Mul: {
+            case MirBinaryOp::Mul: {
               const double res = l * r;
               if (auto *p = std::get_if<double>(&locals[inst.dst])) {
                 *p = res;
@@ -2115,7 +2115,7 @@ private:
               ++ip;
               continue;
             }
-            case FeBinaryOp::Div: {
+            case MirBinaryOp::Div: {
               if (r == 0.0) {
                 return runtime_error("Division by zero");
               }
@@ -2310,7 +2310,7 @@ private:
 } // namespace
 
 GraphExecutionResultVariant execute_frontend_module(
-    const LoweredModule &module, const std::string &entry,
+    const MirModule &module, const std::string &entry,
     const GraphExecutorOptions &options) {
   RuntimeTensorWorkspace local_workspace;
   RuntimeTensorWorkspace &workspace = options.tensor_workspace != nullptr

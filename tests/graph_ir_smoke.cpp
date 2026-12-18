@@ -14,7 +14,7 @@
 namespace {
 
 GraphValue value(std::size_t id, bool isParameter) {
-    return GraphValue{id, "v" + std::to_string(id), FeType::intType(), isParameter, false};
+    return GraphValue{id, "v" + std::to_string(id), MirType::intType(), isParameter, false};
 }
 
 GraphNode constant_node(std::size_t output) {
@@ -23,8 +23,8 @@ GraphNode constant_node(std::size_t output) {
         output,
         std::string{},
         std::nullopt,
-        FeBinaryOp::Add,
-        FeValue::intValue(1),
+        MirBinaryOp::Add,
+        MirValue::intValue(1),
         {},
     };
 }
@@ -35,8 +35,8 @@ GraphNode binary_node(std::size_t output, std::vector<std::size_t> inputs) {
         output,
         std::string{},
         std::nullopt,
-        FeBinaryOp::Add,
-        FeValue::none(),
+        MirBinaryOp::Add,
+        MirValue::none(),
         std::move(inputs),
     };
 }
@@ -54,7 +54,7 @@ std::variant<Program, Diagnostic> parseProgram(const std::string& source) {
     return std::get<Program>(std::move(parsed));
 }
 
-std::variant<LoweredModule, Diagnostic> lowerModule(const std::string& source) {
+std::variant<MirModule, Diagnostic> lowerModule(const std::string& source) {
     auto parsed = parseProgram(source);
     if (const auto* diagnostic = std::get_if<Diagnostic>(&parsed)) {
         return *diagnostic;
@@ -66,12 +66,12 @@ std::variant<LoweredModule, Diagnostic> lowerModule(const std::string& source) {
         return *diagnostic;
     }
 
-    FrontendLowerer lowerer(std::get<Program>(parsed), std::get<SemanticInfo>(semantic_result));
-    FrontendResult frontend_result = lowerer.lower();
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&frontend_result)) {
+    MirLowerer lowerer(std::get<Program>(parsed), std::get<SemanticInfo>(semantic_result));
+    MirResult mir_result = lowerer.lower();
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&mir_result)) {
         return *diagnostic;
     }
-    return std::get<LoweredModule>(std::move(frontend_result));
+    return std::get<MirModule>(std::move(mir_result));
 }
 
 bool graph_ok(const std::string& name, const std::string& source, std::size_t graphs, std::size_t nodes) {
@@ -81,7 +81,7 @@ bool graph_ok(const std::string& name, const std::string& source, std::size_t gr
         return false;
     }
 
-    auto graph_result = buildGraphModule(std::get<LoweredModule>(lowered));
+    auto graph_result = buildGraphModule(std::get<MirModule>(lowered));
     if (const auto* diagnostic = std::get_if<Diagnostic>(&graph_result)) {
         std::cerr << name << ": graph lowering failed: " << diagnostic->toString() << '\n';
         return false;
@@ -102,7 +102,7 @@ std::variant<Graph, Diagnostic> graph_from_source(const std::string& source) {
     if (const auto* diagnostic = std::get_if<Diagnostic>(&lowered)) {
         return *diagnostic;
     }
-    LoweredModule module = std::get<LoweredModule>(std::move(lowered));
+    MirModule module = std::get<MirModule>(std::move(lowered));
     if (!module.layers.empty()) {
         return buildGraphLayer(module.layers.front());
     }
@@ -193,7 +193,7 @@ bool matmul_relu_graph_ok() {
         std::cerr << "matmul-relu-graph: frontend lowering failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    auto graph_result = buildGraphModule(std::get<LoweredModule>(lowered));
+    auto graph_result = buildGraphModule(std::get<MirModule>(lowered));
     if (const auto* diagnostic = std::get_if<Diagnostic>(&graph_result)) {
         std::cerr << "matmul-relu-graph: graph lowering failed: " << diagnostic->toString() << '\n';
         return false;
@@ -256,7 +256,7 @@ bool graph_infers_linear_symbolic_shape() {
         return node.kind == GraphNodeKind::PrimitiveCall && node.op == "matmul";
     });
     const auto has_bias_add = std::any_of(graph.nodes.begin(), graph.nodes.end(), [](const GraphNode& node) {
-        return node.kind == GraphNodeKind::Binary && node.binaryOp == FeBinaryOp::Add;
+        return node.kind == GraphNodeKind::Binary && node.binaryOp == MirBinaryOp::Add;
     });
     if (has_apply || !has_matmul || !has_bias_add) {
         std::cerr << "linear-shape-inference: expected linear apply to lower to matmul plus bias add\n"
@@ -407,7 +407,7 @@ bool graph_module_skips_non_straight_line() {
         std::cerr << "skip-if-graph: frontend lowering failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    auto graph_result = buildGraphModule(std::get<LoweredModule>(lowered));
+    auto graph_result = buildGraphModule(std::get<MirModule>(lowered));
     if (const auto* diagnostic = std::get_if<Diagnostic>(&graph_result)) {
         std::cerr << "skip-if-graph: graph lowering failed: " << diagnostic->toString() << '\n';
         return false;
@@ -421,7 +421,7 @@ bool graph_module_skips_non_straight_line() {
     return true;
 }
 
-bool frontend_only_list_decl_is_skipped() {
+bool mir_only_list_decl_is_skipped() {
     auto lowered = lowerModule(
         "layer model(x: tensor[float16]): tensor[float16]:\n"
         "  dims = [1, 2]\n"
@@ -431,7 +431,7 @@ bool frontend_only_list_decl_is_skipped() {
         std::cerr << "list-decl-skip: frontend lowering failed: " << diagnostic->toString() << '\n';
         return false;
     }
-    auto graph_result = buildGraphModule(std::get<LoweredModule>(lowered));
+    auto graph_result = buildGraphModule(std::get<MirModule>(lowered));
     if (const auto* diagnostic = std::get_if<Diagnostic>(&graph_result)) {
         std::cerr << "list-decl-skip: graph lowering failed: " << diagnostic->toString() << '\n';
         return false;
@@ -474,7 +474,7 @@ int main() {
             5
         ),
         graph_module_skips_non_straight_line(),
-        frontend_only_list_decl_is_skipped(),
+        mir_only_list_decl_is_skipped(),
     };
 
     for (bool check : checks) {

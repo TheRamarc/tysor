@@ -61,9 +61,9 @@ void* tysor_rt_tensor_randn(std::int64_t rank, const std::int64_t* dims, const c
 void* tysor_rt_tensor_synthetic(std::int64_t rank, const std::int64_t* dims, const char* dtype);
 std::int8_t tysor_rt_tensor_eq(const void* lhs, const void* rhs);
 
-void* tysor_rt_tensor_binary(std::int32_t fe_binary_op, const void* lhs, const void* rhs);
-void* tysor_rt_tensor_scalar(std::int32_t fe_binary_op, const void* tensor_handle, double scalar);
-void* tysor_rt_scalar_tensor(std::int32_t fe_binary_op, double scalar, const void* tensor_handle);
+void* tysor_rt_tensor_binary(std::int32_t mir_binary_op, const void* lhs, const void* rhs);
+void* tysor_rt_tensor_scalar(std::int32_t mir_binary_op, const void* tensor_handle, double scalar);
+void* tysor_rt_scalar_tensor(std::int32_t mir_binary_op, double scalar, const void* tensor_handle);
 void* tysor_rt_tensor_unary_op(const char* op_name, const void* input_handle);
 void* tysor_rt_tensor_matmul(const void* lhs, const void* rhs);
 void* tysor_rt_tensor_matmul_relu(const void* lhs, const void* rhs);

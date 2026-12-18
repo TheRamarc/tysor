@@ -253,9 +253,9 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_binary_tensor_typ
     const auto& lhs = graph.values[node.inputs[0]].tensorType;
     const auto& rhs = graph.values[node.inputs[1]].tensorType;
     if (lhs && rhs) {
-        const bool supports_trailing_broadcast = node.binaryOp == FeBinaryOp::Add ||
-                                                 node.binaryOp == FeBinaryOp::Sub ||
-                                                 node.binaryOp == FeBinaryOp::Mul;
+        const bool supports_trailing_broadcast = node.binaryOp == MirBinaryOp::Add ||
+                                                 node.binaryOp == MirBinaryOp::Sub ||
+                                                 node.binaryOp == MirBinaryOp::Mul;
         if (supports_trailing_broadcast &&
             lhs->hasKnownRank && rhs->hasKnownRank && lhs->shape.size() == 2 && rhs->shape.size() == 1) {
             TYSOR_RETURN_IF_ERROR(ensure_trailing_vector_broadcast(*lhs, *rhs, "binary op"));
@@ -539,7 +539,7 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_library_call_tens
         return std::optional<GraphTensorType>{};
     }
     if (!node.opId && !node.resolvedOp &&
-        graph.values[node.output].type.kind == FeTypeKind::None) {
+        graph.values[node.output].type.kind == MirTypeKind::None) {
         return std::optional<GraphTensorType>{};
     }
     TYSOR_ASSIGN_OR_RETURN(GraphTensorType input_tensor,
@@ -620,8 +620,8 @@ std::optional<Diagnostic> apply_inferred_tensor_type(
 
 namespace graph_detail {
 
-std::optional<GraphTensorType> tensor_type_from_fe_type(const FeType& type) {
-    if (type.kind != FeTypeKind::Tensor) {
+std::optional<GraphTensorType> tensor_type_from_mir_type(const MirType& type) {
+    if (type.kind != MirTypeKind::Tensor) {
         return std::nullopt;
     }
     GraphTensorType tensor;
@@ -654,12 +654,12 @@ std::optional<GraphTensorType> tensor_type_from_fe_type(const FeType& type) {
     return tensor;
 }
 
-FeType fe_tensor_type_from_graph_tensor(const GraphTensorType& tensor) {
+MirType mir_tensor_type_from_graph_tensor(const GraphTensorType& tensor) {
     std::optional<std::string> shape_expr;
     if (tensor.hasKnownRank) {
         shape_expr = shape_expr_from_tensor_type(tensor);
     }
-    return FeType::tensor(
+    return MirType::tensor(
         tensor.dtype,
         shape_expr,
         tensor.hasKnownRank ? std::optional<std::size_t>{tensor.shape.size()} : std::nullopt

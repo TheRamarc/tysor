@@ -143,8 +143,8 @@ GraphNode make_matmul_relu_op(const GraphNode& matmul_op, const GraphNode& relu_
         relu_op.output,
         "matmul_relu",
         std::optional<std::string>{"MatmulRelu"},
-        FeBinaryOp::Add,
-        FeValue::none(),
+        MirBinaryOp::Add,
+        MirValue::none(),
         matmul_op.inputs,
         BackendKind::Host,
         std::optional<OpId>{OpId::MatmulRelu},
@@ -189,7 +189,7 @@ Graph scheduleGraph(Graph graph, BackendKind backend) {
 
     if (backend == BackendKind::Metal) {
         for (auto& value : graph.values) {
-            value.placement = value.type.kind == FeTypeKind::Tensor &&
+            value.placement = value.type.kind == MirTypeKind::Tensor &&
                                       !value.isParameter &&
                                       !value.isModelParameter
                                   ? Placement::Device
@@ -421,13 +421,13 @@ std::string graphPlanToString(const GraphModule& module) {
             << " ops=" << graph.nodes.size()
             << " steps=" << graph.steps.size()
             << " outputs=" << graph.outputs.size()
-            << " -> " << graph_detail::fe_type_to_graph_string(graph.returnType) << '\n';
+            << " -> " << graph_detail::mir_type_to_graph_string(graph.returnType) << '\n';
         for (const auto& value : graph.values) {
             out << "  %" << value.id;
             if (!value.name.empty()) {
                 out << ' ' << value.name;
             }
-            out << ": " << graph_detail::fe_type_to_graph_string(value.type)
+            out << ": " << graph_detail::mir_type_to_graph_string(value.type)
                 << " placement=" << placement_name(value.placement);
             if (value.tensorType) {
                 out << " tensor=" << graphTensorTypeToString(*value.tensorType);
@@ -465,10 +465,10 @@ std::string graphPlanToString(const GraphModule& module) {
                 out << " opId=" << *op.opId;
             }
             if (op.kind == GraphNodeKind::Binary) {
-                out << " op=" << graph_detail::fe_binary_op_to_graph_string(op.binaryOp);
+                out << " op=" << graph_detail::mir_binary_op_to_graph_string(op.binaryOp);
             }
             if (op.kind == GraphNodeKind::Constant) {
-                out << " value=" << graph_detail::fe_value_to_graph_string(op.constant);
+                out << " value=" << graph_detail::mir_value_to_graph_string(op.constant);
             }
             out << " inputs=";
             graph_detail::append_inputs(out, op.inputs);

@@ -20,8 +20,8 @@ GraphNode make_plan_op(GraphNodeKind kind, std::string name) {
         0,
         std::move(name),
         std::nullopt,
-        FeBinaryOp::Add,
-        FeValue::none(),
+        MirBinaryOp::Add,
+        MirValue::none(),
         {},
         BackendKind::Host,
     };
@@ -52,12 +52,12 @@ std::variant<GraphModule, Diagnostic> graph_module(const std::string& source) {
         return *diagnostic;
     }
 
-    FrontendLowerer lowerer(std::get<Program>(parsed), std::get<SemanticInfo>(semantic_result));
-    FrontendResult frontend_result = lowerer.lower();
-    if (const auto* diagnostic = std::get_if<Diagnostic>(&frontend_result)) {
+    MirLowerer lowerer(std::get<Program>(parsed), std::get<SemanticInfo>(semantic_result));
+    MirResult mir_result = lowerer.lower();
+    if (const auto* diagnostic = std::get_if<Diagnostic>(&mir_result)) {
         return *diagnostic;
     }
-    return buildGraphModule(std::get<LoweredModule>(std::move(frontend_result)));
+    return buildGraphModule(std::get<MirModule>(std::move(mir_result)));
 }
 
 bool local_matmul_relu_plan_ok() {
@@ -199,7 +199,7 @@ bool metal_plan_uses_device_placement() {
 bool validation_rejects_bad_plan_references() {
     Graph plan;
     plan.name = "bad";
-    plan.values.push_back(GraphValue{0, "x", FeType::tensor("float16", std::nullopt, std::nullopt), true, true, false, std::nullopt, Placement::Host});
+    plan.values.push_back(GraphValue{0, "x", MirType::tensor("float16", std::nullopt, std::nullopt), true, true, false, std::nullopt, Placement::Host});
     plan.outputs = {42};
 
     auto diagnostic = validateGraph(plan);

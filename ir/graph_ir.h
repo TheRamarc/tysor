@@ -106,7 +106,7 @@ enum class Placement {
 struct GraphValue {
     std::size_t id = 0;
     std::string name;
-    FeType type;
+    MirType type;
     bool isParameter = false;
     bool requiresGrad = false;
     bool isModelParameter = false;
@@ -120,8 +120,8 @@ struct GraphNode {
     GraphNode() = default;
 
     GraphNode(GraphNodeKind node_kind, std::size_t output_id, std::string op_name,
-              std::optional<std::string> op_identifier, FeBinaryOp binary,
-              FeValue constant_value, std::vector<std::size_t> input_ids,
+              std::optional<std::string> op_identifier, MirBinaryOp binary,
+              MirValue constant_value, std::vector<std::size_t> input_ids,
               BackendKind target_backend = BackendKind::Host,
               std::optional<OpId> resolved = std::nullopt)
         : kind(node_kind), output(output_id), op(std::move(op_name)),
@@ -133,8 +133,8 @@ struct GraphNode {
     std::size_t output = 0;
     std::string op;
     std::optional<std::string> opId;
-    FeBinaryOp binaryOp = FeBinaryOp::Add;
-    FeValue constant = FeValue::none();
+    MirBinaryOp binaryOp = MirBinaryOp::Add;
+    MirValue constant = MirValue::none();
     std::vector<std::size_t> inputs;
     BackendKind backend = BackendKind::Host;
     std::optional<OpId> resolvedOp;
@@ -187,7 +187,7 @@ struct GraphStep {
 // populates value placement, node backend/resolvedOp, and ordered execution steps.
 struct Graph {
     std::string name;
-    FeType returnType;
+    MirType returnType;
     std::vector<GraphValue> values;
     std::vector<GraphParameter> parameters;
     std::vector<GraphNode> nodes;
@@ -231,9 +231,9 @@ inline GraphModule makeGraphModule(Graph graph) {
     return module;
 }
 
-GraphResult buildGraphFunction(const FeFunction& function);
-GraphResult buildGraphLayer(const FeLayer& layer);
-GraphModuleResult buildGraphModule(const LoweredModule& module);
+GraphResult buildGraphFunction(const MirFunction& function);
+GraphResult buildGraphLayer(const MirLayer& layer);
+GraphModuleResult buildGraphModule(const MirModule& module);
 std::optional<Diagnostic> validateGraph(const Graph& graph);
 std::string graphDimToString(const GraphDim& dim);
 std::string graphTensorTypeToString(const GraphTensorType& type);

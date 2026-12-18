@@ -69,14 +69,14 @@ CompileResult compile_source(const std::string &source,
 
   // 4. Frontend Lowering phase: Transform AST into a flat intermediate
   // representation (IR)
-  FrontendLowerer lowerer(compiled.program, compiled.semantic_info);
-  FrontendResult frontend_result = lowerer.lower();
-  if (const auto *diagnostic = std::get_if<Diagnostic>(&frontend_result)) {
+  MirLowerer lowerer(compiled.program, compiled.semantic_info);
+  MirResult mir_result = lowerer.lower();
+  if (const auto *diagnostic = std::get_if<Diagnostic>(&mir_result)) {
     return *diagnostic;
   }
-  compiled.lowered = std::get<LoweredModule>(std::move(frontend_result));
+  compiled.lowered = std::get<MirModule>(std::move(mir_result));
   if (options.ir) {
-    compiled.ir_dump = frontendIrToString(compiled.lowered);
+    compiled.ir_dump = mirToString(compiled.lowered);
   }
 
   // 5. Graph IR phase: Build an execution graph if required by the requested
@@ -123,7 +123,7 @@ void print_compile_summary(const CompiledProgram &compiled) {
             << " layers:" << compiled.program.layers.size()
             << " functions:" << compiled.program.functions.size()
             << " globals:" << compiled.program.globals.size() << '\n';
-  std::cout << loweredModuleSummary(compiled.lowered) << '\n';
+  std::cout << mirModuleSummary(compiled.lowered) << '\n';
   if (compiled.graph.has_value()) {
     std::cout << graphModuleSummary(*compiled.graph) << '\n';
     if (compiled.graph->scheduled) {
@@ -146,8 +146,8 @@ void print_requested_dumps(const CompiledProgram &compiled) {
                   "------------------------------");
   }
   if (compiled.ir_dump.has_value()) {
-    print_section("--- Lowered Frontend IR ---", *compiled.ir_dump,
-                  "---------------------------");
+    print_section("--- Lowered MIR ---", *compiled.ir_dump,
+                  "---------------------");
   }
   if (compiled.graph_dump.has_value()) {
     print_section("--- Lowered Graph IR ---", *compiled.graph_dump,

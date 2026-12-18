@@ -8,19 +8,19 @@
 #include <variant>
 
 std::variant<Tensor, Diagnostic> elementwise_binary(
-    FeBinaryOp op,
+    MirBinaryOp op,
     const Tensor& lhs,
     const Tensor& rhs,
     RuntimeTensorWorkspace* workspace = nullptr
 );
 std::variant<Tensor, Diagnostic> tensor_scalar_binary(
-    FeBinaryOp op,
+    MirBinaryOp op,
     const Tensor& lhs,
     double rhs,
     RuntimeTensorWorkspace* workspace = nullptr
 );
 std::variant<Tensor, Diagnostic> scalar_tensor_binary(
-    FeBinaryOp op,
+    MirBinaryOp op,
     double lhs,
     const Tensor& rhs,
     RuntimeTensorWorkspace* workspace = nullptr

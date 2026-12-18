@@ -34,7 +34,7 @@ Instead of throwing exceptions across subsystem boundaries, compiler and runtime
 | `LexerError` | `L0001` | `lexer` | `Lexer` |
 | `ParserError` | `P0001` | `parser` | `Parser` |
 | `SemanticError` | `S0001` | `semantic` | `Semantic` |
-| `FrontendIrError` | `F0001` | `frontend_ir` | `Frontend IR` |
+| `MirError` | `M0001` | `mir` | `MIR` |
 | `GraphIrError` | `G0001` | `graph_ir` | `Graph IR` |
 | `BackendError` | `B0001` | `backend` | `Backend` |
 | `RuntimeError` | `R0001` | `runtime` | `Runtime` |

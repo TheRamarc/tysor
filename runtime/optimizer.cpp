@@ -9,7 +9,7 @@ Diagnostic optimizer_error(std::string message) {
     return Diagnostic::error(DiagnosticCode::RuntimeTrainError, std::move(message));
 }
 
-double extra_scalar_or(const FeTrain* train_config, const std::string& key, double fallback) {
+double extra_scalar_or(const MirTrain* train_config, const std::string& key, double fallback) {
     if (train_config == nullptr) {
         return fallback;
     }
@@ -26,7 +26,7 @@ double extra_scalar_or(const FeTrain* train_config, const std::string& key, doub
     return fallback;
 }
 
-double train_learning_rate(const FeExecutionRun& run) {
+double train_learning_rate(const MirExecutionRun& run) {
     if (!run.learningRate) {
         return 0.01;
     }
@@ -98,7 +98,7 @@ void apply_adam_update(
 
 } // namespace
 
-std::variant<OptimizerKind, Diagnostic> parse_optimizer_kind(const FeExecutionRun& run) {
+std::variant<OptimizerKind, Diagnostic> parse_optimizer_kind(const MirExecutionRun& run) {
     if (!run.optimizer) {
         return OptimizerKind::Sgd;
     }
@@ -119,8 +119,8 @@ std::variant<OptimizerKind, Diagnostic> parse_optimizer_kind(const FeExecutionRu
 }
 
 std::variant<OptimizerConfig, Diagnostic> build_optimizer_config(
-    const FeExecutionRun& run,
-    const FeTrain* train_config
+    const MirExecutionRun& run,
+    const MirTrain* train_config
 ) {
     TYSOR_ASSIGN_OR_RETURN(OptimizerKind optimizer_kind, parse_optimizer_kind(run));
 

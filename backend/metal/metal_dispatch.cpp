@@ -41,28 +41,28 @@ build_activation_closure(const GraphNode &op,
 
 namespace {
 
-std::variant<std::string, Diagnostic> binary_kernel_name(FeBinaryOp op,
+std::variant<std::string, Diagnostic> binary_kernel_name(MirBinaryOp op,
                                                          const char *suffix) {
   switch (op) {
-  case FeBinaryOp::Add:
+  case MirBinaryOp::Add:
     return std::string("add_") + suffix;
-  case FeBinaryOp::Sub:
+  case MirBinaryOp::Sub:
     return std::string("sub_") + suffix;
-  case FeBinaryOp::Mul:
+  case MirBinaryOp::Mul:
     return std::string("mul_") + suffix;
-  case FeBinaryOp::Div:
+  case MirBinaryOp::Div:
     return std::string("div_") + suffix;
-  case FeBinaryOp::FloorDiv:
+  case MirBinaryOp::FloorDiv:
     return std::string("floordiv_") + suffix;
-  case FeBinaryOp::Eq:
-  case FeBinaryOp::NotEq:
-  case FeBinaryOp::Lt:
-  case FeBinaryOp::Gt:
-  case FeBinaryOp::LtEq:
-  case FeBinaryOp::GtEq:
-  case FeBinaryOp::And:
-  case FeBinaryOp::Or:
-  case FeBinaryOp::Not:
+  case MirBinaryOp::Eq:
+  case MirBinaryOp::NotEq:
+  case MirBinaryOp::Lt:
+  case MirBinaryOp::Gt:
+  case MirBinaryOp::LtEq:
+  case MirBinaryOp::GtEq:
+  case MirBinaryOp::And:
+  case MirBinaryOp::Or:
+  case MirBinaryOp::Not:
     return metal_error("Metal binary executor supports arithmetic ops only");
   }
   return metal_error("Metal binary executor supports arithmetic ops only");
@@ -136,7 +136,7 @@ dispatch_unary(void *context, const DeviceTensor &input,
 
 std::variant<DeviceTensor, Diagnostic>
 dispatch_tensor_tensor_binary(void *context, const DeviceTensor &lhs,
-                              const DeviceTensor &rhs, FeBinaryOp binaryOp) {
+                              const DeviceTensor &rhs, MirBinaryOp binaryOp) {
   if (lhs.tensor.shape != rhs.tensor.shape) {
     return metal_error("Metal binary tensor shape mismatch");
   }
@@ -157,7 +157,7 @@ dispatch_tensor_tensor_binary(void *context, const DeviceTensor &lhs,
 
 std::variant<DeviceTensor, Diagnostic>
 dispatch_tensor_scalar_binary(void *context, const DeviceTensor &tensor,
-                              double scalar, FeBinaryOp binaryOp,
+                              double scalar, MirBinaryOp binaryOp,
                               bool scalar_first) {
   TYSOR_ASSIGN_OR_RETURN(std::uint32_t count,
                          checked_metal_count(tensor.tensor.shape, "scalar binary"));
@@ -581,7 +581,7 @@ dispatch_activation(void *context, const ActivationClosure &closure,
     }
     return dispatch_tensor_scalar_binary(context, input,
                                          1.0 - closure.probability,
-                                         FeBinaryOp::Mul, false);
+                                         MirBinaryOp::Mul, false);
   default:
     return metal_error("Unsupported Metal activation '" +
                        std::string(opIdName(closure.op)) + "'");

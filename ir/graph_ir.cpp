@@ -42,19 +42,19 @@ const char* graph_node_kind_name(GraphNodeKind kind) {
     return "unknown";
 }
 
-std::string fe_type_to_graph_string(const FeType& type) {
+std::string mir_type_to_graph_string(const MirType& type) {
     switch (type.kind) {
-        case FeTypeKind::Unknown:
+        case MirTypeKind::Unknown:
             return "unknown";
-        case FeTypeKind::Int:
+        case MirTypeKind::Int:
             return type.scalarDtype.value_or("int");
-        case FeTypeKind::Float:
+        case MirTypeKind::Float:
             return type.scalarDtype.value_or("float");
-        case FeTypeKind::Bool:
+        case MirTypeKind::Bool:
             return "bool";
-        case FeTypeKind::Str:
+        case MirTypeKind::Str:
             return "str";
-        case FeTypeKind::Tensor:
+        case MirTypeKind::Tensor:
             if (type.tensorDtype && type.tensorShapeExpr) {
                 return "tensor[" + *type.tensorDtype + ", " + *type.tensorShapeExpr + "]";
             }
@@ -65,43 +65,43 @@ std::string fe_type_to_graph_string(const FeType& type) {
                 return "tensor[" + *type.tensorShapeExpr + "]";
             }
             return "tensor";
-        case FeTypeKind::Tuple: {
+        case MirTypeKind::Tuple: {
             std::ostringstream out;
             out << '(';
             for (std::size_t index = 0; index < type.elements.size(); ++index) {
                 if (index != 0) {
                     out << ", ";
                 }
-                out << fe_type_to_graph_string(type.elements[index]);
+                out << mir_type_to_graph_string(type.elements[index]);
             }
             out << ')';
             return out.str();
         }
-        case FeTypeKind::List: {
+        case MirTypeKind::List: {
             std::ostringstream out;
             out << '[';
             for (std::size_t index = 0; index < type.elements.size(); ++index) {
                 if (index != 0) {
                     out << ", ";
                 }
-                out << fe_type_to_graph_string(type.elements[index]);
+                out << mir_type_to_graph_string(type.elements[index]);
             }
             out << ']';
             return out.str();
         }
-        case FeTypeKind::Callable:
-            return "callable -> " + (type.callableReturn ? fe_type_to_graph_string(*type.callableReturn) : "void");
-        case FeTypeKind::None:
+        case MirTypeKind::Callable:
+            return "callable -> " + (type.callableReturn ? mir_type_to_graph_string(*type.callableReturn) : "void");
+        case MirTypeKind::None:
             return "None";
-        case FeTypeKind::Struct:
+        case MirTypeKind::Struct:
             return type.structName.value_or("struct");
-        case FeTypeKind::Enum:
+        case MirTypeKind::Enum:
             return type.enumName.value_or("enum");
     }
     return "unknown";
 }
 
-std::string fe_value_to_graph_string(const FeValue& value) {
+std::string mir_value_to_graph_string(const MirValue& value) {
     return std::visit(
         [](const auto& inner) -> std::string {
             using T = std::decay_t<decltype(inner)>;
@@ -117,29 +117,29 @@ std::string fe_value_to_graph_string(const FeValue& value) {
                 return inner ? "true" : "false";
             } else if constexpr (std::is_same_v<T, std::string>) {
                 return '"' + inner + '"';
-            } else if constexpr (std::is_same_v<T, FeTupleValue>) {
+            } else if constexpr (std::is_same_v<T, MirTupleValue>) {
                 std::ostringstream out;
                 out << '[';
                 for (std::size_t index = 0; index < inner.values.size(); ++index) {
                     if (index != 0) {
                         out << ", ";
                     }
-                    out << fe_value_to_graph_string(inner.values[index]);
+                    out << mir_value_to_graph_string(inner.values[index]);
                 }
                 out << ']';
                 return out.str();
-            } else if constexpr (std::is_same_v<T, FeListValue>) {
+            } else if constexpr (std::is_same_v<T, MirListValue>) {
                 std::ostringstream out;
                 out << '[';
                 for (std::size_t index = 0; index < inner.values.size(); ++index) {
                     if (index != 0) {
                         out << ", ";
                     }
-                    out << fe_value_to_graph_string(inner.values[index]);
+                    out << mir_value_to_graph_string(inner.values[index]);
                 }
                 out << ']';
                 return out.str();
-            } else if constexpr (std::is_same_v<T, FeEnumValue>) {
+            } else if constexpr (std::is_same_v<T, MirEnumValue>) {
                 return inner.enumName + "." + inner.variantName;
             }
         },
@@ -147,35 +147,35 @@ std::string fe_value_to_graph_string(const FeValue& value) {
     );
 }
 
-std::string fe_binary_op_to_graph_string(FeBinaryOp op) {
+std::string mir_binary_op_to_graph_string(MirBinaryOp op) {
     switch (op) {
-        case FeBinaryOp::Add:
+        case MirBinaryOp::Add:
             return "+";
-        case FeBinaryOp::Sub:
+        case MirBinaryOp::Sub:
             return "-";
-        case FeBinaryOp::Mul:
+        case MirBinaryOp::Mul:
             return "*";
-        case FeBinaryOp::Div:
+        case MirBinaryOp::Div:
             return "/";
-        case FeBinaryOp::FloorDiv:
+        case MirBinaryOp::FloorDiv:
             return "//";
-        case FeBinaryOp::Eq:
+        case MirBinaryOp::Eq:
             return "==";
-        case FeBinaryOp::NotEq:
+        case MirBinaryOp::NotEq:
             return "!=";
-        case FeBinaryOp::Lt:
+        case MirBinaryOp::Lt:
             return "<";
-        case FeBinaryOp::Gt:
+        case MirBinaryOp::Gt:
             return ">";
-        case FeBinaryOp::LtEq:
+        case MirBinaryOp::LtEq:
             return "<=";
-        case FeBinaryOp::GtEq:
+        case MirBinaryOp::GtEq:
             return ">=";
-        case FeBinaryOp::And:
+        case MirBinaryOp::And:
             return "&&";
-        case FeBinaryOp::Or:
+        case MirBinaryOp::Or:
             return "||";
-        case FeBinaryOp::Not:
+        case MirBinaryOp::Not:
             return "!";
     }
     return "?";
@@ -222,13 +222,13 @@ void format_graph_body(std::ostringstream& out, const Graph& graph, const std::s
     }
     out << " nodes=" << graph.nodes.size()
         << " outputs=" << graph.outputs.size()
-        << " -> " << graph_detail::fe_type_to_graph_string(graph.returnType) << '\n';
+        << " -> " << graph_detail::mir_type_to_graph_string(graph.returnType) << '\n';
     for (const auto& value : graph.values) {
         out << "  %" << value.id;
         if (!value.name.empty()) {
             out << ' ' << value.name;
         }
-        out << ": " << graph_detail::fe_type_to_graph_string(value.type);
+        out << ": " << graph_detail::mir_type_to_graph_string(value.type);
         if (value.tensorType) {
             out << " tensor=" << graphTensorTypeToString(*value.tensorType);
         }
@@ -267,10 +267,10 @@ void format_graph_body(std::ostringstream& out, const Graph& graph, const std::s
             out << " opId=" << *node.opId;
         }
         if (node.kind == GraphNodeKind::Binary) {
-            out << " op=" << graph_detail::fe_binary_op_to_graph_string(node.binaryOp);
+            out << " op=" << graph_detail::mir_binary_op_to_graph_string(node.binaryOp);
         }
         if (node.kind == GraphNodeKind::Constant) {
-            out << " value=" << graph_detail::fe_value_to_graph_string(node.constant);
+            out << " value=" << graph_detail::mir_value_to_graph_string(node.constant);
         }
         out << " inputs=";
         graph_detail::append_inputs(out, node.inputs);
@@ -329,7 +329,7 @@ std::optional<Diagnostic> validateGraph(const Graph& graph) {
             );
         }
     }
-    if (graph.outputs.empty() && graph.returnType.kind != FeTypeKind::None) {
+    if (graph.outputs.empty() && graph.returnType.kind != MirTypeKind::None) {
         return graph_detail::graph_error("Graph '" + graph.name + "' must have at least one output");
     }
     for (const auto output : graph.outputs) {

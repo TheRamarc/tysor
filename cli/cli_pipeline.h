@@ -58,7 +58,7 @@ struct CompiledProgram {
      * 2. What it tracks: The lowered functions, blocks, and tensor operations.
      * 3. What mutates/updates it: Updated during the IR lowering phase.
      */
-    LoweredModule lowered;
+    MirModule lowered;
 
     /**
      * @brief The computational graph representation.

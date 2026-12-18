@@ -180,7 +180,7 @@ int main() {
                   [&]() {
                     consume_and_release(
                         require_tensor_result(
-                            elementwise_binary(FeBinaryOp::Add, lhs, rhs,
+                            elementwise_binary(MirBinaryOp::Add, lhs, rhs,
                                                &direct_workspace),
                             "elementwise_add_4k"),
                         direct_workspace);

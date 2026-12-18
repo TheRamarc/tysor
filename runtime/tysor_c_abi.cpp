@@ -529,24 +529,24 @@ std::int8_t tysor_rt_tensor_eq(const void* lhs, const void* rhs) {
   return 1;
 }
 
-void* tysor_rt_tensor_binary(std::int32_t fe_binary_op, const void* lhs,
+void* tysor_rt_tensor_binary(std::int32_t mir_binary_op, const void* lhs,
                              const void* rhs) {
   return track_tensor(unwrap_or_fail(elementwise_binary(
-      static_cast<FeBinaryOp>(fe_binary_op), as_tensor(lhs, "Null lhs tensor"),
+      static_cast<MirBinaryOp>(mir_binary_op), as_tensor(lhs, "Null lhs tensor"),
       as_tensor(rhs, "Null rhs tensor"), &rt_state().workspace)));
 }
 
-void* tysor_rt_tensor_scalar(std::int32_t fe_binary_op,
+void* tysor_rt_tensor_scalar(std::int32_t mir_binary_op,
                              const void* tensor_handle, double scalar) {
   return track_tensor(unwrap_or_fail(tensor_scalar_binary(
-      static_cast<FeBinaryOp>(fe_binary_op),
+      static_cast<MirBinaryOp>(mir_binary_op),
       as_tensor(tensor_handle, "Null tensor"), scalar, &rt_state().workspace)));
 }
 
-void* tysor_rt_scalar_tensor(std::int32_t fe_binary_op, double scalar,
+void* tysor_rt_scalar_tensor(std::int32_t mir_binary_op, double scalar,
                              const void* tensor_handle) {
   return track_tensor(unwrap_or_fail(scalar_tensor_binary(
-      static_cast<FeBinaryOp>(fe_binary_op), scalar,
+      static_cast<MirBinaryOp>(mir_binary_op), scalar,
       as_tensor(tensor_handle, "Null tensor"), &rt_state().workspace)));
 }
 
@@ -607,7 +607,7 @@ void* tysor_rt_tensor_matmul_relu(const void* lhs, const void* rhs) {
 
 void* tysor_rt_tensor_scale(const void* input_handle, double scale) {
   return track_tensor(unwrap_or_fail(
-      tensor_scalar_binary(FeBinaryOp::Mul, as_tensor(input_handle, "Null t"),
+      tensor_scalar_binary(MirBinaryOp::Mul, as_tensor(input_handle, "Null t"),
                            scale, &rt_state().workspace)));
 }
 

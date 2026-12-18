@@ -159,7 +159,7 @@ to_graph_value(const RuntimeValue &value) {
 }
 
 std::variant<RuntimeValue, Diagnostic>
-constant_to_runtime_value(const FeValue &value) {
+constant_to_runtime_value(const MirValue &value) {
   return std::visit(
       [](const auto &inner) -> std::variant<RuntimeValue, Diagnostic> {
         using T = std::decay_t<decltype(inner)>;
@@ -173,7 +173,7 @@ constant_to_runtime_value(const FeValue &value) {
           return RuntimeValue{inner};
         } else if constexpr (std::is_same_v<T, std::string>) {
           return RuntimeValue{inner};
-        } else if constexpr (std::is_same_v<T, FeEnumValue>) {
+        } else if constexpr (std::is_same_v<T, MirEnumValue>) {
           return RuntimeValue{
               RuntimeEnum{inner.enumName, inner.variantName, inner.ordinal}};
         } else {
@@ -336,7 +336,7 @@ std::variant<RuntimeExecutionState, Diagnostic> execute_graph_internal(
         if (argument_index < arguments.size()) {
           state.values.set(value.id, arguments[argument_index++]);
         } else {
-          if (value.type.kind != FeTypeKind::Tensor) {
+          if (value.type.kind != MirTypeKind::Tensor) {
             return runtime_error(
                 "Graph executor currently supports tensor parameters only");
           }
@@ -417,7 +417,7 @@ std::variant<RuntimeExecutionState, Diagnostic> execute_graph_internal(
           }
           RuntimeExecutionState child_state =
               std::get<RuntimeExecutionState>(std::move(call_result));
-          if (callee->returnType.kind == FeTypeKind::None &&
+          if (callee->returnType.kind == MirTypeKind::None &&
               callee->outputs.empty()) {
             result = RuntimeValue{std::monostate{}};
           } else if (callee->outputs.size() != 1 ||

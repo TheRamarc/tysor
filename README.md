@@ -120,7 +120,7 @@ For debug builds and ASan/UBSan checks, see [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Folder Internals (`docs/`):**
   - [`core/`](docs/core.md) — `SourceSpan`, bump `Arena`, `DiagnosticCode` & error macros
   - [`frontend/`](docs/frontend.md) — `Lexer`, `OpRegistry`, recursive-descent `Parser`, 7-pass `SemanticAnalyzer`
-  - [`ir/`](docs/ir.md) — `FrontendLowerer`, constant folding, `GraphBuilder`, parameter & shape inference, `scheduleGraphModule`
+  - [`ir/`](docs/ir.md) — `MirLowerer`, constant folding, `GraphBuilder`, parameter & shape inference, `scheduleGraphModule`
   - [`runtime/`](docs/runtime.md) — 64-byte aligned CoW `TensorData`, `RuntimeTensorWorkspace` pool, `train_executor`
   - [`backend/`](docs/backend.md) — CPU Graph forward, `FrontendInterpreter`, CPU kernels, reverse-mode autograd, Metal GPU & MSL shaders
   - [`cli/`](docs/cli.md) — `parse_cli` / `--shape`, `compile_source`, and `run_entry_function` routing
