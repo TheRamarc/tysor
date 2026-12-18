@@ -113,11 +113,22 @@ bool backend_and_shape_flags() {
     return false;
   }
 
+  CliOptions llvm_out_opts;
+  if (!parse_ok("llvm-output-bin", {"model.ty", "--backend", "llvm", "-o", "app"},
+                llvm_out_opts) ||
+      llvm_out_opts.backend != BackendKind::Llvm ||
+      !llvm_out_opts.output_path || *llvm_out_opts.output_path != "app" ||
+      llvm_out_opts.run) {
+    std::cerr << "llvm-output-bin: expected output_path='app' and run=false\n";
+    return false;
+  }
+
   if (std::string(backend_name(BackendKind::Host)) != "host" ||
       std::string(backend_name(BackendKind::Llvm)) != "llvm" ||
       usage().find("--backend <host|") == std::string::npos ||
-      usage().find("--emit-llvm") == std::string::npos) {
-    std::cerr << "usage/backend_name: expected 'host' and 'llvm'\n";
+      usage().find("--emit-llvm") == std::string::npos ||
+      usage().find("-o, --output") == std::string::npos) {
+    std::cerr << "usage/backend_name: expected 'host', 'llvm', and '-o'\n";
     return false;
   }
   return true;
@@ -137,6 +148,8 @@ bool cli_error_cases() {
                      "unknown backend: local") &&
          parse_fails("missing-shape", {"a.ty", "--shape"},
                      "missing value for --shape") &&
+         parse_fails("missing-output", {"a.ty", "-o"},
+                     "missing value for -o") &&
          parse_fails("bad-shape-empty", {"a.ty", "--shape", "x="},
                      "expected --shape name=dimxdim") &&
          parse_fails("bad-shape-zero", {"a.ty", "--shape", "x=0x3"},

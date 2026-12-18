@@ -22,7 +22,7 @@ source (.ty)
   └─▶ Lexer (frontend/lexer.cpp)                  ──▶ std::vector<Token>
         └─▶ Parser (frontend/parser*.cpp)         ──▶ Program (AST + Arena)
               └─▶ SemanticAnalyzer (frontend/semantic*.cpp) ──▶ SemanticInfo
-                    └─▶ FrontendLowerer (ir/frontend_ir.cpp) ──▶ LoweredModule
+                    └─▶ FrontendLowerer (ir/mir.cpp) ──▶ LoweredModule
                           │
                           ├─[--run host with non-graph entry]─▶ FrontendInterpreter (backend/cpu/cpu_frontend_eval.cpp)
                           │
@@ -86,7 +86,7 @@ Compilation and runtime APIs avoid throwing exceptions across subsystem boundari
 - **Shape Overflow & Dimension Safety:** `checked_num_elements(ShapeView)` validates every dimension `> 0` and checks `SIZE_MAX / sizeof(float)` overflow before computing counts. Tensor factories and CPU/Metal kernels validate tensor shapes and data sizes before indexing.
 
 ### 3. Bump Arena (`core/arena.h`, `core/arena.cpp`)
-`Parser` and `frontend_ir_print.cpp` allocate expression nodes inside a bump `Arena`. Note that `Arena::~Arena()` frees backing `char[]` blocks directly without invoking per-node destructors, so `Arena` instances are meant to be short-lived per compilation/print pass.
+`Parser` and `mir.cpp` allocate expression nodes inside a bump `Arena`. Note that `Arena::~Arena()` frees backing `char[]` blocks directly without invoking per-node destructors, so `Arena` instances are meant to be short-lived per compilation/print pass.
 
 ### 4. Metal Bridge (`backend/metal/`)
 - `backend/metal/metal_shaders.h` holds the embedded Metal Shading Language (MSL) kernels compiled at runtime via `tysor_metal_context_new`.
@@ -100,7 +100,7 @@ Compilation and runtime APIs avoid throwing exceptions across subsystem boundari
 1. **Register the Op ID** in `frontend/ops.h` (`OpId`) and `frontend/ops.cpp` (`lookupOpId`, `opIdName`, category helpers).
 2. **Type-Check & Validate Arity** in `frontend/semantic_analyzer.cpp` / `frontend/semantic_expr.cpp` (register return type, parameter requirements, callable constructors if applicable).
 3. **Lower to IR**:
-   - Emit `FeCallExpr` / `FeApplyExpr` in `ir/frontend_ir.cpp`.
+   - Emit `FeCallExpr` / `FeApplyExpr` in `ir/mir.cpp`.
    - Map into `GraphNode` and infer output shape in `ir/graph_builder.cpp` and `ir/graph_shape.cpp`.
    - Declare backend support in `ir/graph_scheduler.cpp` (`checkGraphOpCapability`) and `backend/metal/metal_executor.cpp` (`is_supported_metal_op`).
 4. **Implement Execution**:

@@ -208,12 +208,36 @@ int run_program(CliOptions options) {
         if (const auto* diagnostic = std::get_if<Diagnostic>(&ll_result)) {
             return fail_with_diagnostic(*options.input_path, source, *diagnostic);
         }
-        std::cout << std::get<std::string>(ll_result);
+        if (options.output_path) {
+            std::ofstream ofs(*options.output_path, std::ios::binary);
+            if (!ofs) {
+                return fail_with_diagnostic(
+                    *options.input_path,
+                    source,
+                    Diagnostic::error(DiagnosticCode::CliFileError, "could not write " + *options.output_path));
+            }
+            ofs << std::get<std::string>(ll_result);
+        } else {
+            std::cout << std::get<std::string>(ll_result);
+        }
     }
 
     // Validate that the requested actions are supported
     if (const auto unsupported = unsupported_requested_actions(options)) {
         return fail_with_diagnostic(*options.input_path, source, *unsupported);
+    }
+
+    if (options.output_path && !options.emit_llvm) {
+        if (options.backend != BackendKind::Llvm) {
+            return fail_with_diagnostic(
+                *options.input_path,
+                source,
+                Diagnostic::error(DiagnosticCode::CliArgsError, "-o / --output is only supported with --backend llvm or --emit-llvm"));
+        }
+        if (const auto diagnostic = compile_llvm_executable(
+                compiled.lowered, options.entry, options.tensor_shapes, *options.output_path)) {
+            return fail_with_diagnostic(*options.input_path, source, *diagnostic);
+        }
     }
 
     // Execute the forward pass if requested

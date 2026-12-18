@@ -124,6 +124,7 @@ std::string usage() {
          "repeatable\n"
          "  --backend <host|llvm|metal|pytorch|cuda|rocm>\n"
          "                                Execution backend (default: host)\n"
+         "  -o, --output <path>           Write compiled binary (--backend llvm) or IR (--emit-llvm) to path\n"
          "\n"
          "Inspect & Debug:\n"
          "  --emit-llvm                   Emit textual LLVM IR (.ll) to stdout\n"
@@ -208,6 +209,11 @@ CliParseResult parse_cli(const std::vector<std::string> &raw_args) {
           std::move(parsed));
       options.tensor_shapes.emplace(std::move(shape.first),
                                     std::move(shape.second));
+    } else if (arg == "-o" || arg == "--output") {
+      if (index + 1 >= raw_args.size()) {
+        return cli_error("missing value for " + arg);
+      }
+      options.output_path = raw_args[++index];
     } else if (!arg.empty() && arg.rfind("--", 0) == 0) {
       // Unrecognized double-dash flag
       return cli_error("unknown option: " + arg);
@@ -228,7 +234,7 @@ CliParseResult parse_cli(const std::vector<std::string> &raw_args) {
       options.run || options.backward || options.train || options.tokens ||
       options.ast || options.semantics || options.ir || options.graph ||
       options.plan || options.emit_metal || options.emit_pytorch ||
-      options.emit_cuda || options.emit_llvm;
+      options.emit_cuda || options.emit_llvm || options.output_path.has_value();
   if (!has_explicit_action) {
     options.run = true;
   }

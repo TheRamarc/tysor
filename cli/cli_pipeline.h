@@ -2,7 +2,7 @@
 
 #include "cli_args.h"
 #include "graph_ir.h"
-#include "frontend_ir.h"
+#include "mir.h"
 #include "lexer.h"
 #include "parser.h"
 #include "semantic_analyzer.h"

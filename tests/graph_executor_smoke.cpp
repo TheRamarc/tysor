@@ -1,4 +1,4 @@
-#include "frontend_ir.h"
+#include "mir.h"
 #include "cpu_executor.h"
 #include "cpu_kernels.h"
 #include "graph_ir.h"

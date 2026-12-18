@@ -17,39 +17,64 @@
 
 namespace {
 
+enum class RtKind : std::uint32_t {
+  Str,
+  List,
+  Tensor,
+  Callable,
+};
+
+struct RtHeader {
+  std::uint32_t rc = 1;
+  RtKind kind = RtKind::Str;
+};
+
+struct RtStr {
+  RtHeader hdr;
+  std::string value;
+};
+
+struct RtListStorage {
+  std::vector<std::int64_t> elements;
+  void (*elem_retain)(std::int64_t) = nullptr;
+  void (*elem_release)(std::int64_t) = nullptr;
+
+  RtListStorage() = default;
+  RtListStorage(const RtListStorage&) = delete;
+  RtListStorage& operator=(const RtListStorage&) = delete;
+
+  ~RtListStorage() {
+    if (elem_release != nullptr) {
+      for (const std::int64_t elem : elements) {
+        elem_release(elem);
+      }
+    }
+  }
+};
+
 struct RtList {
-  std::shared_ptr<std::vector<std::int64_t>> storage;
+  RtHeader hdr;
+  std::shared_ptr<RtListStorage> storage;
+};
+
+struct RtTensor {
+  RtHeader hdr;
+  Tensor value;
 };
 
 struct RtCallable {
+  RtHeader hdr;
   std::variant<LinearClosure, EmbeddingClosure, ActivationClosure> value;
+};
+
+struct RtBoxHeader {
+  std::uint64_t rc = 1;
+  void (*dtor)(void*) = nullptr;
 };
 
 struct RtState {
   RuntimeTensorWorkspace workspace;
-  std::vector<std::string*> strings;
-  std::vector<RtList*> lists;
-  std::vector<Tensor*> tensors;
-  std::vector<RtCallable*> callables;
-
-  void clear() {
-    for (auto* p : callables) {
-      delete p;
-    }
-    callables.clear();
-    for (auto* p : tensors) {
-      delete p;
-    }
-    tensors.clear();
-    for (auto* p : lists) {
-      delete p;
-    }
-    lists.clear();
-    for (auto* p : strings) {
-      delete p;
-    }
-    strings.clear();
-  }
+  void clear() { workspace.clear(); }
 };
 
 RtState& rt_state() {
@@ -57,43 +82,48 @@ RtState& rt_state() {
   return state;
 }
 
-void* track_str(std::string s) {
-  auto* ptr = new std::string(std::move(s));
-  rt_state().strings.push_back(ptr);
-  return ptr;
+std::shared_ptr<RtListStorage> clone_storage(const RtListStorage& src) {
+  auto dst = std::make_shared<RtListStorage>();
+  dst->elements = src.elements;
+  dst->elem_retain = src.elem_retain;
+  dst->elem_release = src.elem_release;
+  if (dst->elem_retain != nullptr) {
+    for (const std::int64_t elem : dst->elements) {
+      dst->elem_retain(elem);
+    }
+  }
+  return dst;
 }
 
-void* track_list(std::shared_ptr<std::vector<std::int64_t>> storage) {
-  auto* ptr = new RtList{std::move(storage)};
-  rt_state().lists.push_back(ptr);
-  return ptr;
+void* track_str(std::string s) {
+  return new RtStr{{1, RtKind::Str}, std::move(s)};
+}
+
+void* track_list(std::shared_ptr<RtListStorage> storage) {
+  return new RtList{{1, RtKind::List}, std::move(storage)};
 }
 
 void* track_tensor(Tensor tensor) {
-  auto* ptr = new Tensor(std::move(tensor));
-  rt_state().tensors.push_back(ptr);
-  return ptr;
+  return new RtTensor{{1, RtKind::Tensor}, std::move(tensor)};
 }
 
 template <typename T>
 void* track_callable(T closure) {
-  auto* ptr = new RtCallable{std::move(closure)};
-  rt_state().callables.push_back(ptr);
-  return ptr;
+  return new RtCallable{{1, RtKind::Callable}, std::move(closure)};
 }
 
 const std::string& as_str(const void* h, const char* label) {
   if (h == nullptr) {
     tysor_rt_fail(label);
   }
-  return *static_cast<const std::string*>(h);
+  return static_cast<const RtStr*>(h)->value;
 }
 
 const Tensor& as_tensor(const void* h, const char* label) {
   if (h == nullptr) {
     tysor_rt_fail(label);
   }
-  return *static_cast<const Tensor*>(h);
+  return static_cast<const RtTensor*>(h)->value;
 }
 
 template <typename T>
@@ -122,6 +152,89 @@ void tysor_rt_shutdown(void) { rt_state().clear(); }
 void tysor_rt_fail(const char* message) {
   std::cerr << (message != nullptr ? message : "Runtime Error") << '\n';
   std::exit(1);
+}
+
+void tysor_rt_retain(const void* handle) {
+  if (handle == nullptr) {
+    return;
+  }
+  auto* hdr = const_cast<RtHeader*>(static_cast<const RtHeader*>(handle));
+  ++hdr->rc;
+}
+
+void tysor_rt_release(const void* handle) {
+  if (handle == nullptr) {
+    return;
+  }
+  auto* hdr = const_cast<RtHeader*>(static_cast<const RtHeader*>(handle));
+  if (--hdr->rc != 0) {
+    return;
+  }
+  switch (hdr->kind) {
+  case RtKind::Str:
+    delete reinterpret_cast<RtStr*>(hdr);
+    break;
+  case RtKind::List:
+    delete reinterpret_cast<RtList*>(hdr);
+    break;
+  case RtKind::Tensor: {
+    auto* t = reinterpret_cast<RtTensor*>(hdr);
+    rt_state().workspace.release(std::move(t->value));
+    delete t;
+    break;
+  }
+  case RtKind::Callable:
+    delete reinterpret_cast<RtCallable*>(hdr);
+    break;
+  }
+}
+
+void tysor_rt_handle_retain_elem(std::int64_t raw_handle) {
+  tysor_rt_retain(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(raw_handle)));
+}
+
+void tysor_rt_handle_release_elem(std::int64_t raw_handle) {
+  tysor_rt_release(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(raw_handle)));
+}
+
+void* tysor_rt_box_alloc(std::int64_t payload_bytes, void (*dtor)(void*)) {
+  const std::size_t total =
+      sizeof(RtBoxHeader) +
+      (payload_bytes > 0 ? static_cast<std::size_t>(payload_bytes) : 0);
+  auto* raw = static_cast<unsigned char*>(std::malloc(total));
+  if (raw == nullptr) {
+    tysor_rt_fail("Out of memory allocating boxed element");
+  }
+  auto* hdr = reinterpret_cast<RtBoxHeader*>(raw);
+  hdr->rc = 1;
+  hdr->dtor = dtor;
+  return raw + sizeof(RtBoxHeader);
+}
+
+void tysor_rt_box_retain_elem(std::int64_t raw_payload) {
+  if (raw_payload == 0) {
+    return;
+  }
+  auto* payload = reinterpret_cast<unsigned char*>(
+      static_cast<std::uintptr_t>(raw_payload));
+  auto* hdr = reinterpret_cast<RtBoxHeader*>(payload - sizeof(RtBoxHeader));
+  ++hdr->rc;
+}
+
+void tysor_rt_box_release_elem(std::int64_t raw_payload) {
+  if (raw_payload == 0) {
+    return;
+  }
+  auto* payload = reinterpret_cast<unsigned char*>(
+      static_cast<std::uintptr_t>(raw_payload));
+  auto* hdr = reinterpret_cast<RtBoxHeader*>(payload - sizeof(RtBoxHeader));
+  if (--hdr->rc != 0) {
+    return;
+  }
+  if (hdr->dtor != nullptr) {
+    hdr->dtor(payload);
+  }
+  std::free(hdr);
 }
 
 void tysor_rt_print_space(void) { std::cout << ' '; }
@@ -243,11 +356,19 @@ void* tysor_rt_int_to_str(std::int64_t value) {
 }
 
 void* tysor_rt_list_new(const std::int64_t* items, std::int64_t count) {
-  auto vec = std::make_shared<std::vector<std::int64_t>>();
+  return tysor_rt_list_new_typed(items, count, nullptr, nullptr);
+}
+
+void* tysor_rt_list_new_typed(const std::int64_t* items, std::int64_t count,
+                              void (*elem_retain)(std::int64_t),
+                              void (*elem_release)(std::int64_t)) {
+  auto storage = std::make_shared<RtListStorage>();
+  storage->elem_retain = elem_retain;
+  storage->elem_release = elem_release;
   if (count > 0 && items != nullptr) {
-    vec->assign(items, items + static_cast<std::size_t>(count));
+    storage->elements.assign(items, items + static_cast<std::size_t>(count));
   }
-  return track_list(std::move(vec));
+  return track_list(std::move(storage));
 }
 
 void* tysor_rt_list_clone(void* list_handle) {
@@ -263,7 +384,9 @@ std::int64_t tysor_rt_list_len(const void* list_handle) {
     tysor_rt_fail("Null list handle");
   }
   const auto* lst = static_cast<const RtList*>(list_handle);
-  return lst->storage ? static_cast<std::int64_t>(lst->storage->size()) : 0;
+  return lst->storage
+             ? static_cast<std::int64_t>(lst->storage->elements.size())
+             : 0;
 }
 
 std::int64_t tysor_rt_list_get(const void* list_handle, std::int64_t index) {
@@ -272,10 +395,10 @@ std::int64_t tysor_rt_list_get(const void* list_handle, std::int64_t index) {
   }
   const auto* lst = static_cast<const RtList*>(list_handle);
   if (!lst->storage || index < 0 ||
-      static_cast<std::size_t>(index) >= lst->storage->size()) {
+      static_cast<std::size_t>(index) >= lst->storage->elements.size()) {
     tysor_rt_fail("list_get() index out of bounds");
   }
-  return (*lst->storage)[static_cast<std::size_t>(index)];
+  return lst->storage->elements[static_cast<std::size_t>(index)];
 }
 
 void* tysor_rt_list_append(void* list_handle, std::int64_t item,
@@ -285,19 +408,24 @@ void* tysor_rt_list_append(void* list_handle, std::int64_t item,
   }
   auto* lst = static_cast<RtList*>(list_handle);
   if (in_place != 0) {
-    if (!lst->storage) {
-      lst->storage = std::make_shared<std::vector<std::int64_t>>();
-    } else if (lst->storage.use_count() > 1) {
-      lst->storage =
-          std::make_shared<std::vector<std::int64_t>>(*lst->storage);
+    if (lst->hdr.rc > 1) {
+      auto storage = lst->storage ? clone_storage(*lst->storage)
+                                  : std::make_shared<RtListStorage>();
+      storage->elements.push_back(item);
+      --lst->hdr.rc;
+      return track_list(std::move(storage));
     }
-    lst->storage->push_back(item);
+    if (!lst->storage) {
+      lst->storage = std::make_shared<RtListStorage>();
+    } else if (lst->storage.use_count() > 1) {
+      lst->storage = clone_storage(*lst->storage);
+    }
+    lst->storage->elements.push_back(item);
     return lst;
   }
-  auto storage = lst->storage
-                     ? std::make_shared<std::vector<std::int64_t>>(*lst->storage)
-                     : std::make_shared<std::vector<std::int64_t>>();
-  storage->push_back(item);
+  auto storage = lst->storage ? clone_storage(*lst->storage)
+                              : std::make_shared<RtListStorage>();
+  storage->elements.push_back(item);
   return track_list(std::move(storage));
 }
 
@@ -306,19 +434,30 @@ void* tysor_rt_list_pop(void* list_handle, std::int8_t in_place) {
     tysor_rt_fail("Null list handle");
   }
   auto* lst = static_cast<RtList*>(list_handle);
-  if (!lst->storage || lst->storage->empty()) {
+  if (!lst->storage || lst->storage->elements.empty()) {
     tysor_rt_fail("list_pop() expects a non-empty list");
   }
-  if (in_place != 0) {
-    if (lst->storage.use_count() > 1) {
-      lst->storage =
-          std::make_shared<std::vector<std::int64_t>>(*lst->storage);
+  auto pop_and_release = [](RtListStorage& st) {
+    if (st.elem_release != nullptr) {
+      st.elem_release(st.elements.back());
     }
-    lst->storage->pop_back();
+    st.elements.pop_back();
+  };
+  if (in_place != 0) {
+    if (lst->hdr.rc > 1) {
+      auto storage = clone_storage(*lst->storage);
+      pop_and_release(*storage);
+      --lst->hdr.rc;
+      return track_list(std::move(storage));
+    }
+    if (lst->storage.use_count() > 1) {
+      lst->storage = clone_storage(*lst->storage);
+    }
+    pop_and_release(*lst->storage);
     return lst;
   }
-  auto storage = std::make_shared<std::vector<std::int64_t>>(*lst->storage);
-  storage->pop_back();
+  auto storage = clone_storage(*lst->storage);
+  pop_and_release(*storage);
   return track_list(std::move(storage));
 }
 
@@ -331,7 +470,7 @@ std::int8_t tysor_rt_list_eq(const void* lhs, const void* rhs) {
   if (!ll || !rl || !ll->storage || !rl->storage) {
     return 0;
   }
-  return *ll->storage == *rl->storage ? 1 : 0;
+  return ll->storage->elements == rl->storage->elements ? 1 : 0;
 }
 
 void* tysor_rt_tensor_from_data(std::int64_t rank, const std::int64_t* dims,

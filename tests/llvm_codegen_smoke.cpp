@@ -79,10 +79,72 @@ bool test_ir_generation_and_exec() {
   return true;
 }
 
+bool test_arc_and_struct_list_printing() {
+  const std::string source =
+      "struct Item:\n"
+      "  tag: str\n"
+      "  count: int32 = 0\n"
+      "layer model(): int32:\n"
+      "  items: [Item] = []\n"
+      "  s: str = \"\"\n"
+      "  loop i = 0 to 2000:\n"
+      "    tmp = \"v\" + int_to_str(i)\n"
+      "    s = tmp\n"
+      "    if i < 3:\n"
+      "      items = list_append(items, Item(tag: tmp, count: i))\n"
+      "    t = ones(4, 4)\n"
+      "    u = matmul(t, t)\n"
+      "    if len(tmp) < 0:\n"
+      "      print(u)\n"
+      "  alias = items\n"
+      "  items = list_append(items, Item(tag: \"last\", count: 99))\n"
+      "  print(\"s=\", s, \"alias=\", alias, \"items=\", items)\n"
+      "  if len(alias) != 3 || len(items) != 4:\n"
+      "    return 1\n"
+      "  return 0\n";
+
+  CliOptions opts;
+  opts.backend = BackendKind::Llvm;
+  CompileResult comp = compile_source(source, opts);
+  if (const auto* diag = std::get_if<Diagnostic>(&comp)) {
+    std::cerr << "llvm_codegen_smoke(arc): compile_source failed: "
+              << diag->toString() << '\n';
+    return false;
+  }
+  const auto& lowered = std::get<CompiledProgram>(comp).lowered;
+
+  auto ir_res = generate_llvm_ir(lowered, "model", {});
+  if (const auto* diag = std::get_if<Diagnostic>(&ir_res)) {
+    std::cerr << "llvm_codegen_smoke(arc): generate_llvm_ir failed: "
+              << diag->toString() << '\n';
+    return false;
+  }
+  const std::string& ir = std::get<std::string>(ir_res);
+  if (ir.find("@tysor_rt_release") == std::string::npos ||
+      ir.find("@__tysor_print_Item") == std::string::npos ||
+      ir.find("@__tysor_box_dtor_Item") == std::string::npos) {
+    std::cerr << "llvm_codegen_smoke(arc): missing ARC or struct-print IR symbols\n";
+    return false;
+  }
+
+  auto exec_res = execute_llvm_module(lowered, "model", {});
+  if (const auto* diag = std::get_if<Diagnostic>(&exec_res)) {
+    std::cerr << "llvm_codegen_smoke(arc): execute_llvm_module failed: "
+              << diag->toString() << '\n';
+    return false;
+  }
+  if (std::get<int>(exec_res) != 0) {
+    std::cerr << "llvm_codegen_smoke(arc): expected exit 0, got "
+              << std::get<int>(exec_res) << '\n';
+    return false;
+  }
+  return true;
+}
+
 } // namespace
 
 int main() {
-  if (!test_ir_generation_and_exec()) {
+  if (!test_ir_generation_and_exec() || !test_arc_and_struct_list_printing()) {
     return 1;
   }
   return 0;

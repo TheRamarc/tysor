@@ -1,7 +1,7 @@
 #pragma once
 
 #include "closures.h"
-#include "frontend_ir.h"
+#include "mir.h"
 #include "tensor.h"
 
 #include <cstdint>

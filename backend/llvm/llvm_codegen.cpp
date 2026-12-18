@@ -275,14 +275,16 @@ public:
       }
     }
 
-    // Emit struct equality helper functions if needed.
-    emit_struct_eq_helpers();
-
     // Emit C main harness.
     emit_main(*entry_fn, tensor_shapes);
     if (error_) {
       return *error_;
     }
+
+    // Emit struct helpers requested by functions, globals, or main.
+    emit_struct_eq_helpers();
+    emit_struct_print_helpers();
+    emit_struct_arc_helpers();
 
     std::ostringstream full;
 #if defined(__APPLE__)
@@ -307,6 +309,10 @@ private:
   std::unordered_map<std::string, StructMeta> structs_;
   std::vector<const StructMeta*> structs_order_;
   std::unordered_set<std::string> struct_eq_needed_;
+  std::unordered_set<std::string> struct_print_needed_;
+  std::unordered_set<std::string> struct_arc_needed_;
+  std::unordered_set<std::string> struct_box_dtor_needed_;
+  std::unordered_map<std::string, bool> struct_has_handles_cache_;
 
   std::unordered_map<std::string, CallableMeta> callables_;
   std::vector<const CallableMeta*> callables_order_;
@@ -334,7 +340,7 @@ private:
   bool terminated_ = false;
   FeType current_ret_type_ = FeType::none();
   std::vector<std::map<std::string, SlotRef>> scopes_;
-  std::vector<std::string> break_targets_;
+  std::vector<std::pair<std::string, std::size_t>> break_targets_;
 
   Diagnostic fail(const std::string& msg) {
     Diagnostic d = Diagnostic::error(DiagnosticCode::BackendError, msg);
@@ -529,11 +535,17 @@ private:
   }
 
   void emit_declarations() {
-    decls_ << "declare ptr @malloc(i64)\n";
     decls_ << "declare double @floor(double)\n";
     decls_ << "declare void @tysor_rt_init()\n";
     decls_ << "declare void @tysor_rt_shutdown()\n";
-    decls_ << "declare void @tysor_rt_fail(ptr)\n\n";
+    decls_ << "declare void @tysor_rt_fail(ptr)\n";
+    decls_ << "declare void @tysor_rt_retain(ptr)\n";
+    decls_ << "declare void @tysor_rt_release(ptr)\n";
+    decls_ << "declare void @tysor_rt_handle_retain_elem(i64)\n";
+    decls_ << "declare void @tysor_rt_handle_release_elem(i64)\n";
+    decls_ << "declare ptr @tysor_rt_box_alloc(i64, ptr)\n";
+    decls_ << "declare void @tysor_rt_box_retain_elem(i64)\n";
+    decls_ << "declare void @tysor_rt_box_release_elem(i64)\n\n";
 
     decls_ << "declare void @tysor_rt_print_space()\n";
     decls_ << "declare void @tysor_rt_print_nl()\n";
@@ -562,6 +574,7 @@ private:
     decls_ << "declare ptr @tysor_rt_int_to_str(i64)\n\n";
 
     decls_ << "declare ptr @tysor_rt_list_new(ptr, i64)\n";
+    decls_ << "declare ptr @tysor_rt_list_new_typed(ptr, i64, ptr, ptr)\n";
     decls_ << "declare ptr @tysor_rt_list_clone(ptr)\n";
     decls_ << "declare i64 @tysor_rt_list_len(ptr)\n";
     decls_ << "declare i64 @tysor_rt_list_get(ptr, i64)\n";
@@ -653,12 +666,164 @@ private:
     break_targets_.clear();
   }
 
-  SlotRef alloc_local_slot(const std::string& name, const FeType& ty) {
+  SlotRef alloc_local_slot(const std::string& name, const FeType& ty,
+                           bool zero_init = true) {
     std::string ll_ty = ll_val_type(ty);
     std::string reg = "%" + sanitize_ident(name) + ".slot." +
                       std::to_string(var_counter_++);
     fn_allocas_ << "  " << reg << " = alloca " << ll_ty << "\n";
+    if (zero_init && type_has_handles(ty)) {
+      fn_allocas_ << "  store " << ll_ty << " " << zero_init_literal(ty)
+                  << ", ptr " << reg << "\n";
+    }
     return SlotRef{reg, ll_ty, ty, false};
+  }
+
+  bool type_has_handles(const FeType& t) {
+    switch (t.kind) {
+    case FeTypeKind::Str:
+    case FeTypeKind::Tensor:
+    case FeTypeKind::List:
+    case FeTypeKind::Callable:
+      return true;
+    case FeTypeKind::Struct: {
+      if (!t.structName) {
+        return false;
+      }
+      auto cit = struct_has_handles_cache_.find(*t.structName);
+      if (cit != struct_has_handles_cache_.end()) {
+        return cit->second;
+      }
+      struct_has_handles_cache_[*t.structName] = false;
+      auto sit = structs_.find(*t.structName);
+      bool has = false;
+      if (sit != structs_.end()) {
+        for (const auto& f : sit->second.decl->fields) {
+          if (type_has_handles(f.type)) {
+            has = true;
+            break;
+          }
+        }
+      }
+      struct_has_handles_cache_[*t.structName] = has;
+      return has;
+    }
+    case FeTypeKind::Tuple:
+      for (const auto& elem : t.elements) {
+        if (type_has_handles(elem)) {
+          return true;
+        }
+      }
+      return false;
+    default:
+      return false;
+    }
+  }
+
+  void emit_retain_value(const ValueRef& val) {
+    if (!type_has_handles(val.fe_ty)) {
+      return;
+    }
+    if (val.fe_ty.kind == FeTypeKind::Str ||
+        val.fe_ty.kind == FeTypeKind::Tensor ||
+        val.fe_ty.kind == FeTypeKind::List ||
+        val.fe_ty.kind == FeTypeKind::Callable) {
+      fn_body_ << "  call void @tysor_rt_retain(ptr " << val.reg << ")\n";
+      return;
+    }
+    if (val.fe_ty.kind == FeTypeKind::Struct && val.fe_ty.structName) {
+      struct_arc_needed_.insert(*val.fe_ty.structName);
+      fn_body_ << "  call void @__tysor_retain_"
+               << sanitize_ident(*val.fe_ty.structName) << "(" << val.ll_ty
+               << " " << val.reg << ")\n";
+      return;
+    }
+    if (val.fe_ty.kind == FeTypeKind::Tuple) {
+      for (std::size_t i = 0; i < val.fe_ty.elements.size(); ++i) {
+        if (type_has_handles(val.fe_ty.elements[i])) {
+          std::string ev = fresh_tmp("tret");
+          std::string ety = ll_val_type(val.fe_ty.elements[i]);
+          fn_body_ << "  " << ev << " = extractvalue " << val.ll_ty << " "
+                   << val.reg << ", " << i << "\n";
+          emit_retain_value(ValueRef{ev, ety, val.fe_ty.elements[i]});
+        }
+      }
+    }
+  }
+
+  void emit_release_value(const ValueRef& val) {
+    if (!type_has_handles(val.fe_ty)) {
+      return;
+    }
+    if (val.fe_ty.kind == FeTypeKind::Str ||
+        val.fe_ty.kind == FeTypeKind::Tensor ||
+        val.fe_ty.kind == FeTypeKind::List ||
+        val.fe_ty.kind == FeTypeKind::Callable) {
+      fn_body_ << "  call void @tysor_rt_release(ptr " << val.reg << ")\n";
+      return;
+    }
+    if (val.fe_ty.kind == FeTypeKind::Struct && val.fe_ty.structName) {
+      struct_arc_needed_.insert(*val.fe_ty.structName);
+      fn_body_ << "  call void @__tysor_release_"
+               << sanitize_ident(*val.fe_ty.structName) << "(" << val.ll_ty
+               << " " << val.reg << ")\n";
+      return;
+    }
+    if (val.fe_ty.kind == FeTypeKind::Tuple) {
+      for (std::size_t i = 0; i < val.fe_ty.elements.size(); ++i) {
+        if (type_has_handles(val.fe_ty.elements[i])) {
+          std::string ev = fresh_tmp("trel");
+          std::string ety = ll_val_type(val.fe_ty.elements[i]);
+          fn_body_ << "  " << ev << " = extractvalue " << val.ll_ty << " "
+                   << val.reg << ", " << i << "\n";
+          emit_release_value(ValueRef{ev, ety, val.fe_ty.elements[i]});
+        }
+      }
+    }
+  }
+
+  void emit_release_scope(const std::map<std::string, SlotRef>& scope,
+                          bool zero_slots) {
+    for (const auto& [name, slot] : scope) {
+      (void)name;
+      if (!type_has_handles(slot.fe_ty)) {
+        continue;
+      }
+      std::string cur = fresh_tmp("rel");
+      fn_body_ << "  " << cur << " = load " << slot.ll_ty << ", ptr "
+               << slot.ptr_reg << "\n";
+      emit_release_value(ValueRef{cur, slot.ll_ty, slot.fe_ty});
+      if (zero_slots) {
+        fn_body_ << "  store " << slot.ll_ty << " "
+                 << zero_init_literal(slot.fe_ty) << ", ptr " << slot.ptr_reg
+                 << "\n";
+      }
+    }
+  }
+
+  void emit_release_scopes_down_to(std::size_t target_depth, bool zero_slots) {
+    for (std::size_t i = scopes_.size(); i > target_depth; --i) {
+      emit_release_scope(scopes_[i - 1], zero_slots);
+    }
+  }
+
+  std::pair<std::string, std::string> list_callbacks(const FeType& list_ty) {
+    if (list_ty.elements.empty()) {
+      return {"ptr null", "ptr null"};
+    }
+    const FeType& elem_ty = list_ty.elements.front();
+    if (elem_ty.kind == FeTypeKind::Str || elem_ty.kind == FeTypeKind::Tensor ||
+        elem_ty.kind == FeTypeKind::List ||
+        elem_ty.kind == FeTypeKind::Callable) {
+      return {"ptr @tysor_rt_handle_retain_elem",
+              "ptr @tysor_rt_handle_release_elem"};
+    }
+    if (elem_ty.kind == FeTypeKind::Struct ||
+        elem_ty.kind == FeTypeKind::Tuple) {
+      return {"ptr @tysor_rt_box_retain_elem",
+              "ptr @tysor_rt_box_release_elem"};
+    }
+    return {"ptr null", "ptr null"};
   }
 
   std::optional<SlotRef> lookup_slot(const std::string& name) const {
@@ -694,7 +859,6 @@ private:
         global_slots_[vd->name] = slot;
         if (vd->hasValue && vd->value != nullptr) {
           ValueRef v = emit_expr(vd->value, var_ty);
-          v = clone_if_list_value(v);
           fn_body_ << "  store " << slot.ll_ty << " " << v.reg << ", ptr "
                    << slot.ptr_reg << "\n";
         }
@@ -711,9 +875,17 @@ private:
           slot_opt = slot;
         }
         ValueRef v = emit_expr(as->value, slot_opt->fe_ty);
-        v = clone_if_list_value(v);
-        fn_body_ << "  store " << slot_opt->ll_ty << " " << v.reg << ", ptr "
-                 << slot_opt->ptr_reg << "\n";
+        if (type_has_handles(slot_opt->fe_ty)) {
+          std::string old = fresh_tmp("gold");
+          fn_body_ << "  " << old << " = load " << slot_opt->ll_ty << ", ptr "
+                   << slot_opt->ptr_reg << "\n";
+          fn_body_ << "  store " << slot_opt->ll_ty << " " << v.reg << ", ptr "
+                   << slot_opt->ptr_reg << "\n";
+          emit_release_value(ValueRef{old, slot_opt->ll_ty, slot_opt->fe_ty});
+        } else {
+          fn_body_ << "  store " << slot_opt->ll_ty << " " << v.reg << ", ptr "
+                   << slot_opt->ptr_reg << "\n";
+        }
       } else {
         emit_stmt(stmt);
       }
@@ -744,10 +916,11 @@ private:
     }
     sig << ") {\nentry:\n";
 
-    // Bind params to entry alloca slots.
+    // Bind params to entry alloca slots (ownership moved from caller).
     std::ostringstream entry_stores;
     for (std::size_t i = 0; i < cm.params.size(); ++i) {
-      SlotRef slot = alloc_local_slot(cm.params[i].first, cm.params[i].second);
+      SlotRef slot =
+          alloc_local_slot(cm.params[i].first, cm.params[i].second, false);
       scopes_.back()[cm.params[i].first] = slot;
       entry_stores << "  store " << slot.ll_ty << " %arg." << i << ", ptr "
                    << slot.ptr_reg << "\n";
@@ -763,6 +936,7 @@ private:
       }
     }
     if (!terminated_) {
+      emit_release_scopes_down_to(0, false);
       if (cm.return_type.kind == FeTypeKind::None ||
           cm.return_type.kind == FeTypeKind::Unknown) {
         fn_body_ << "  ret void\n";
@@ -839,6 +1013,145 @@ private:
     }
   }
 
+  void emit_struct_print_helpers() {
+    std::vector<std::string> queue(struct_print_needed_.begin(),
+                                   struct_print_needed_.end());
+    std::unordered_set<std::string> emitted;
+    while (!queue.empty()) {
+      std::string name = queue.back();
+      queue.pop_back();
+      if (emitted.count(name)) {
+        continue;
+      }
+      emitted.insert(name);
+      auto it = structs_.find(name);
+      if (it == structs_.end()) {
+        continue;
+      }
+      const StructMeta& sm = it->second;
+      std::size_t before_count = struct_print_needed_.size();
+      reset_fn_state(FeType::none());
+      std::string fn_sym = "@__tysor_print_" + sanitize_ident(name);
+      funcs_ << "define internal void " << fn_sym << "(" << sm.ll_name
+             << " %val) {\nentry:\n";
+      begin_block("print");
+      std::string open = intern_cstr(name + "(");
+      std::string close = intern_cstr(")");
+      std::string sep = intern_cstr(", ");
+      fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << open << ")\n";
+      for (std::size_t i = 0; i < sm.decl->fields.size(); ++i) {
+        if (i > 0) {
+          fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << sep << ")\n";
+        }
+        const auto& f = sm.decl->fields[i];
+        std::string flabel = intern_cstr(f.name + ": ");
+        fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << flabel << ")\n";
+        std::string fty = ll_val_type(f.type);
+        std::string fv = fresh_tmp("pf");
+        fn_body_ << "  " << fv << " = extractvalue " << sm.ll_name
+                 << " %val, " << i << "\n";
+        emit_print_value(ValueRef{fv, fty, f.type});
+      }
+      fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << close << ")\n";
+      fn_body_ << "  ret void\n";
+      funcs_ << fn_allocas_.str() << "  br label %print\n"
+             << fn_body_.str() << "}\n\n";
+      if (struct_print_needed_.size() > before_count) {
+        for (const auto& s : struct_print_needed_) {
+          if (!emitted.count(s)) {
+            queue.push_back(s);
+          }
+        }
+      }
+    }
+  }
+
+  void emit_struct_arc_helpers() {
+    std::vector<std::string> queue(struct_arc_needed_.begin(),
+                                   struct_arc_needed_.end());
+    for (const auto& s : struct_box_dtor_needed_) {
+      queue.push_back(s);
+    }
+    std::unordered_set<std::string> emitted_arc;
+    std::unordered_set<std::string> emitted_box;
+    while (!queue.empty()) {
+      std::string name = queue.back();
+      queue.pop_back();
+      auto it = structs_.find(name);
+      if (it == structs_.end()) {
+        continue;
+      }
+      const StructMeta& sm = it->second;
+      std::size_t before_arc = struct_arc_needed_.size();
+      if (!emitted_arc.count(name) && struct_arc_needed_.count(name)) {
+        emitted_arc.insert(name);
+        // Emit retain helper
+        reset_fn_state(FeType::none());
+        std::string ret_sym = "@__tysor_retain_" + sanitize_ident(name);
+        funcs_ << "define internal void " << ret_sym << "(" << sm.ll_name
+               << " %val) {\nentry:\n";
+        begin_block("retain");
+        for (std::size_t i = 0; i < sm.decl->fields.size(); ++i) {
+          const auto& f = sm.decl->fields[i];
+          if (type_has_handles(f.type)) {
+            std::string fty = ll_val_type(f.type);
+            std::string fv = fresh_tmp("rf");
+            fn_body_ << "  " << fv << " = extractvalue " << sm.ll_name
+                     << " %val, " << i << "\n";
+            emit_retain_value(ValueRef{fv, fty, f.type});
+          }
+        }
+        fn_body_ << "  ret void\n";
+        funcs_ << fn_allocas_.str() << "  br label %retain\n"
+               << fn_body_.str() << "}\n\n";
+
+        // Emit release helper
+        reset_fn_state(FeType::none());
+        std::string rel_sym = "@__tysor_release_" + sanitize_ident(name);
+        funcs_ << "define internal void " << rel_sym << "(" << sm.ll_name
+               << " %val) {\nentry:\n";
+        begin_block("release");
+        for (std::size_t i = 0; i < sm.decl->fields.size(); ++i) {
+          const auto& f = sm.decl->fields[i];
+          if (type_has_handles(f.type)) {
+            std::string fty = ll_val_type(f.type);
+            std::string fv = fresh_tmp("lf");
+            fn_body_ << "  " << fv << " = extractvalue " << sm.ll_name
+                     << " %val, " << i << "\n";
+            emit_release_value(ValueRef{fv, fty, f.type});
+          }
+        }
+        fn_body_ << "  ret void\n";
+        funcs_ << fn_allocas_.str() << "  br label %release\n"
+               << fn_body_.str() << "}\n\n";
+      }
+
+      if (!emitted_box.count(name) && struct_box_dtor_needed_.count(name)) {
+        emitted_box.insert(name);
+        reset_fn_state(FeType::none());
+        std::string dtor_sym = "@__tysor_box_dtor_" + sanitize_ident(name);
+        funcs_ << "define internal void " << dtor_sym
+               << "(ptr %payload) {\nentry:\n";
+        begin_block("dtor");
+        std::string sv = fresh_tmp("boxv");
+        fn_body_ << "  " << sv << " = load " << sm.ll_name << ", ptr %payload\n";
+        emit_release_value(
+            ValueRef{sv, sm.ll_name, FeType::structType(name)});
+        fn_body_ << "  ret void\n";
+        funcs_ << fn_allocas_.str() << "  br label %dtor\n"
+               << fn_body_.str() << "}\n\n";
+      }
+
+      if (struct_arc_needed_.size() > before_arc) {
+        for (const auto& s : struct_arc_needed_) {
+          if (!emitted_arc.count(s)) {
+            queue.push_back(s);
+          }
+        }
+      }
+    }
+  }
+
   ValueRef coerce_value(const ValueRef& val, const FeType& target) {
     if (target.kind == FeTypeKind::Float && val.fe_ty.kind == FeTypeKind::Int) {
       std::string r = fresh_tmp("fp");
@@ -851,16 +1164,6 @@ private:
       return ValueRef{r, "i1", target};
     }
     return val;
-  }
-
-  ValueRef clone_if_list_value(const ValueRef& val) {
-    if (val.fe_ty.kind != FeTypeKind::List) {
-      return val;
-    }
-    std::string c = fresh_tmp("lclone");
-    fn_body_ << "  " << c << " = call ptr @tysor_rt_list_clone(ptr " << val.reg
-             << ")\n";
-    return ValueRef{c, "ptr", val.fe_ty};
   }
 
   ValueRef pack_to_i64(const ValueRef& val) {
@@ -884,9 +1187,9 @@ private:
     case FeTypeKind::Tensor:
     case FeTypeKind::List:
     case FeTypeKind::Callable: {
-      ValueRef v = clone_if_list_value(val);
+      // Moves caller's +1 ownership directly into the list storage.
       std::string r = fresh_tmp("pi");
-      fn_body_ << "  " << r << " = ptrtoint ptr " << v.reg << " to i64\n";
+      fn_body_ << "  " << r << " = ptrtoint ptr " << val.reg << " to i64\n";
       return ValueRef{r, "i64", FeType::intType()};
     }
     case FeTypeKind::Struct:
@@ -894,8 +1197,16 @@ private:
       std::string sz = fresh_tmp("sz");
       fn_body_ << "  " << sz << " = ptrtoint ptr getelementptr (" << val.ll_ty
                << ", ptr null, i32 1) to i64\n";
+      std::string dtor_arg = "ptr null";
+      if (val.fe_ty.kind == FeTypeKind::Struct && val.fe_ty.structName &&
+          type_has_handles(val.fe_ty)) {
+        struct_box_dtor_needed_.insert(*val.fe_ty.structName);
+        dtor_arg =
+            "ptr @__tysor_box_dtor_" + sanitize_ident(*val.fe_ty.structName);
+      }
       std::string box = fresh_tmp("box");
-      fn_body_ << "  " << box << " = call ptr @malloc(i64 " << sz << ")\n";
+      fn_body_ << "  " << box << " = call ptr @tysor_rt_box_alloc(i64 " << sz
+               << ", " << dtor_arg << ")\n";
       fn_body_ << "  store " << val.ll_ty << " " << val.reg << ", ptr " << box
                << "\n";
       std::string r = fresh_tmp("bi");
@@ -906,7 +1217,8 @@ private:
     return ValueRef{"0", "i64", FeType::intType()};
   }
 
-  ValueRef unpack_from_i64(const std::string& raw_i64, const FeType& elem_ty) {
+  ValueRef unpack_from_i64(const std::string& raw_i64, const FeType& elem_ty,
+                           bool retain_result = true) {
     switch (elem_ty.kind) {
     case FeTypeKind::Int:
     case FeTypeKind::Enum:
@@ -929,7 +1241,11 @@ private:
     case FeTypeKind::Callable: {
       std::string r = fresh_tmp("unp");
       fn_body_ << "  " << r << " = inttoptr i64 " << raw_i64 << " to ptr\n";
-      return ValueRef{r, "ptr", elem_ty};
+      ValueRef out{r, "ptr", elem_ty};
+      if (retain_result) {
+        emit_retain_value(out);
+      }
+      return out;
     }
     case FeTypeKind::Struct:
     case FeTypeKind::Tuple: {
@@ -938,7 +1254,11 @@ private:
       fn_body_ << "  " << p << " = inttoptr i64 " << raw_i64 << " to ptr\n";
       std::string v = fresh_tmp("unval");
       fn_body_ << "  " << v << " = load " << ty << ", ptr " << p << "\n";
-      return ValueRef{v, ty, elem_ty};
+      ValueRef out{v, ty, elem_ty};
+      if (retain_result) {
+        emit_retain_value(out);
+      }
+      return out;
     }
     }
     return ValueRef{raw_i64, "i64", elem_ty};
@@ -1030,7 +1350,6 @@ private:
         }
         slot = alloc_local_slot(vd->name, val.fe_ty);
         scopes_.back()[vd->name] = slot;
-        val = clone_if_list_value(val);
         fn_body_ << "  store " << slot.ll_ty << " " << val.reg << ", ptr "
                  << slot.ptr_reg << "\n";
         return;
@@ -1046,13 +1365,31 @@ private:
         if (terminated_ || error_) {
           return;
         }
-        val = clone_if_list_value(val);
-        fn_body_ << "  store " << slot.ll_ty << " " << val.reg << ", ptr "
-                 << slot.ptr_reg << "\n";
+        if (reused_slot && type_has_handles(slot.fe_ty)) {
+          std::string old = fresh_tmp("old");
+          fn_body_ << "  " << old << " = load " << slot.ll_ty << ", ptr "
+                   << slot.ptr_reg << "\n";
+          fn_body_ << "  store " << slot.ll_ty << " " << val.reg << ", ptr "
+                   << slot.ptr_reg << "\n";
+          emit_release_value(ValueRef{old, slot.ll_ty, slot.fe_ty});
+        } else {
+          fn_body_ << "  store " << slot.ll_ty << " " << val.reg << ", ptr "
+                   << slot.ptr_reg << "\n";
+        }
       } else {
-        fn_body_ << "  store " << slot.ll_ty << " "
-                 << zero_init_literal(decl_ty) << ", ptr " << slot.ptr_reg
-                 << "\n";
+        if (reused_slot && type_has_handles(slot.fe_ty)) {
+          std::string old = fresh_tmp("old");
+          fn_body_ << "  " << old << " = load " << slot.ll_ty << ", ptr "
+                   << slot.ptr_reg << "\n";
+          fn_body_ << "  store " << slot.ll_ty << " "
+                   << zero_init_literal(decl_ty) << ", ptr " << slot.ptr_reg
+                   << "\n";
+          emit_release_value(ValueRef{old, slot.ll_ty, slot.fe_ty});
+        } else {
+          fn_body_ << "  store " << slot.ll_ty << " "
+                   << zero_init_literal(decl_ty) << ", ptr " << slot.ptr_reg
+                   << "\n";
+        }
       }
       return;
     }
@@ -1069,6 +1406,7 @@ private:
       if (terminated_ || error_) {
         return;
       }
+      bool is_new_slot = false;
       if (!slot_opt) {
         FeType ty = as->value != nullptr &&
                             as->value->type.kind != FeTypeKind::Unknown &&
@@ -1078,10 +1416,19 @@ private:
         slot_opt = alloc_local_slot(as->name, ty);
         scopes_.back()[as->name] = *slot_opt;
         val = coerce_value(val, slot_opt->fe_ty);
+        is_new_slot = true;
       }
-      val = clone_if_list_value(val);
-      fn_body_ << "  store " << slot_opt->ll_ty << " " << val.reg << ", ptr "
-               << slot_opt->ptr_reg << "\n";
+      if (!is_new_slot && type_has_handles(slot_opt->fe_ty)) {
+        std::string old = fresh_tmp("old");
+        fn_body_ << "  " << old << " = load " << slot_opt->ll_ty << ", ptr "
+                 << slot_opt->ptr_reg << "\n";
+        fn_body_ << "  store " << slot_opt->ll_ty << " " << val.reg << ", ptr "
+                 << slot_opt->ptr_reg << "\n";
+        emit_release_value(ValueRef{old, slot_opt->ll_ty, slot_opt->fe_ty});
+      } else {
+        fn_body_ << "  store " << slot_opt->ll_ty << " " << val.reg << ", ptr "
+                 << slot_opt->ptr_reg << "\n";
+      }
       return;
     }
     if (const auto* fa = std::get_if<FeFieldAssignStmt>(&stmt.kind)) {
@@ -1120,24 +1467,38 @@ private:
       if (terminated_ || error_) {
         return;
       }
-      rhs = clone_if_list_value(rhs);
-      fn_body_ << "  store " << ll_val_type(cur_ty) << " " << rhs.reg
-               << ", ptr " << cur_ptr << "\n";
+      std::string f_ll_ty = ll_val_type(cur_ty);
+      if (type_has_handles(cur_ty)) {
+        std::string old = fresh_tmp("fold");
+        fn_body_ << "  " << old << " = load " << f_ll_ty << ", ptr " << cur_ptr
+                 << "\n";
+        fn_body_ << "  store " << f_ll_ty << " " << rhs.reg << ", ptr "
+                 << cur_ptr << "\n";
+        emit_release_value(ValueRef{old, f_ll_ty, cur_ty});
+      } else {
+        fn_body_ << "  store " << f_ll_ty << " " << rhs.reg << ", ptr "
+                 << cur_ptr << "\n";
+      }
       return;
     }
     if (const auto* ret = std::get_if<FeReturnStmt>(&stmt.kind)) {
       if (current_ret_type_.kind == FeTypeKind::None ||
           current_ret_type_.kind == FeTypeKind::Unknown) {
         if (ret->value != nullptr) {
-          emit_expr(ret->value, std::nullopt);
+          ValueRef v = emit_expr(ret->value, std::nullopt);
+          if (!terminated_ && !error_) {
+            emit_release_value(v);
+          }
         }
         if (!terminated_) {
+          emit_release_scopes_down_to(0, false);
           fn_body_ << "  ret void\n";
           terminated_ = true;
         }
         return;
       }
       if (ret->value == nullptr) {
+        emit_release_scopes_down_to(0, false);
         fn_body_ << "  ret " << ll_val_type(current_ret_type_) << " "
                  << zero_init_literal(current_ret_type_) << "\n";
         terminated_ = true;
@@ -1147,6 +1508,7 @@ private:
       if (terminated_ || error_) {
         return;
       }
+      emit_release_scopes_down_to(0, false);
       fn_body_ << "  ret " << ll_val_type(current_ret_type_) << " " << v.reg
                << "\n";
       terminated_ = true;
@@ -1154,7 +1516,10 @@ private:
     }
     if (const auto* es = std::get_if<FeExprStmt>(&stmt.kind)) {
       if (es->value != nullptr) {
-        emit_expr(es->value, std::nullopt);
+        ValueRef v = emit_expr(es->value, std::nullopt);
+        if (!terminated_ && !error_) {
+          emit_release_value(v);
+        }
       }
       return;
     }
@@ -1163,7 +1528,8 @@ private:
         fail("break statement outside loop");
         return;
       }
-      fn_body_ << "  br label %" << break_targets_.back() << "\n";
+      emit_release_scopes_down_to(break_targets_.back().second, true);
+      fn_body_ << "  br label %" << break_targets_.back().first << "\n";
       terminated_ = true;
       return;
     }
@@ -1265,11 +1631,12 @@ private:
           return;
         }
       }
-      scopes_.pop_back();
       if (!terminated_) {
+        emit_release_scope(scopes_.back(), true);
         fn_body_ << "  br label %" << merge_bb << "\n";
         any_merge = true;
       }
+      scopes_.pop_back();
 
       if (has_more) {
         begin_block(false_bb);
@@ -1284,11 +1651,12 @@ private:
           return;
         }
       }
-      scopes_.pop_back();
       if (!terminated_) {
+        emit_release_scope(scopes_.back(), true);
         fn_body_ << "  br label %" << merge_bb << "\n";
         any_merge = true;
       }
+      scopes_.pop_back();
     }
 
     if (any_merge) {
@@ -1331,7 +1699,9 @@ private:
                << end_bb << "\n";
 
       begin_block(body_bb);
-      break_targets_.push_back(end_bb);
+      const std::size_t loop_outer_depth = scopes_.size();
+      scopes_.push_back({});
+      break_targets_.push_back({end_bb, loop_outer_depth});
       for (const auto& s : lp.body) {
         emit_stmt(s);
         if (error_) {
@@ -1340,8 +1710,10 @@ private:
       }
       break_targets_.pop_back();
       if (!terminated_) {
+        emit_release_scope(scopes_.back(), true);
         fn_body_ << "  br label %" << step_bb << "\n";
       }
+      scopes_.pop_back();
 
       begin_block(step_bb);
       std::string cur_i2 = fresh_tmp("i2");
@@ -1376,8 +1748,9 @@ private:
     }
 
     begin_block(body_bb);
+    const std::size_t loop_outer_depth = scopes_.size();
     scopes_.push_back({});
-    break_targets_.push_back(end_bb);
+    break_targets_.push_back({end_bb, loop_outer_depth});
     for (const auto& s : lp.body) {
       emit_stmt(s);
       if (error_) {
@@ -1385,10 +1758,11 @@ private:
       }
     }
     break_targets_.pop_back();
-    scopes_.pop_back();
     if (!terminated_) {
+      emit_release_scope(scopes_.back(), true);
       fn_body_ << "  br label %" << cond_bb << "\n";
     }
+    scopes_.pop_back();
     begin_block(end_bb);
   }
 
@@ -1434,9 +1808,12 @@ private:
       return ValueRef{cur, ty, expr_ty};
     }
     if (const auto* lv = std::get_if<FeListValue>(&c.value.value)) {
+      auto [ret_cb, rel_cb] = list_callbacks(expr_ty);
       if (lv->values.empty()) {
         std::string r = fresh_tmp("lst");
-        fn_body_ << "  " << r << " = call ptr @tysor_rt_list_new(ptr null, i64 0)\n";
+        fn_body_ << "  " << r
+                 << " = call ptr @tysor_rt_list_new_typed(ptr null, i64 0, "
+                 << ret_cb << ", " << rel_cb << ")\n";
         return ValueRef{r, "ptr", expr_ty};
       }
       std::string arr = fresh_tmp("larr");
@@ -1455,15 +1832,16 @@ private:
         fn_body_ << "  store i64 " << packed.reg << ", ptr " << ep << "\n";
       }
       std::string r = fresh_tmp("lst");
-      fn_body_ << "  " << r << " = call ptr @tysor_rt_list_new(ptr " << arr
-               << ", i64 " << lv->values.size() << ")\n";
+      fn_body_ << "  " << r << " = call ptr @tysor_rt_list_new_typed(ptr "
+               << arr << ", i64 " << lv->values.size() << ", " << ret_cb
+               << ", " << rel_cb << ")\n";
       return ValueRef{r, "ptr", expr_ty};
     }
     return emit_zero_value(expr_ty);
   }
 
   ValueRef emit_eq_values(const ValueRef& lhs_raw, const ValueRef& rhs_raw,
-                          bool negate) {
+                          bool negate, bool release_operands = false) {
     ValueRef l = lhs_raw;
     ValueRef r = rhs_raw;
     if ((l.fe_ty.kind == FeTypeKind::Int && r.fe_ty.kind == FeTypeKind::Float) ||
@@ -1516,6 +1894,10 @@ private:
       std::string ne = fresh_tmp("ne");
       fn_body_ << "  " << ne << " = xor i1 " << eq_reg << ", true\n";
       eq_reg = ne;
+    }
+    if (release_operands) {
+      emit_release_value(lhs_raw);
+      emit_release_value(rhs_raw);
     }
     return ValueRef{eq_reg, "i1", FeType::boolType()};
   }
@@ -1571,7 +1953,7 @@ private:
     }
 
     if (b.op == FeBinaryOp::Eq || b.op == FeBinaryOp::NotEq) {
-      return emit_eq_values(l, r, b.op == FeBinaryOp::NotEq);
+      return emit_eq_values(l, r, b.op == FeBinaryOp::NotEq, true);
     }
 
     if (l.fe_ty.kind == FeTypeKind::Tensor ||
@@ -1593,6 +1975,8 @@ private:
                  << op_i32 << ", double " << lf.reg << ", ptr " << r.reg
                  << ")\n";
       }
+      emit_release_value(l);
+      emit_release_value(r);
       return ValueRef{res, "ptr", expr_ty};
     }
 
@@ -1601,11 +1985,15 @@ private:
         std::string res = fresh_tmp("sadd");
         fn_body_ << "  " << res << " = call ptr @tysor_rt_str_concat(ptr "
                  << l.reg << ", ptr " << r.reg << ")\n";
+        emit_release_value(l);
+        emit_release_value(r);
         return ValueRef{res, "ptr", FeType::strType()};
       }
       std::string cmp = fresh_tmp("scmp");
       fn_body_ << "  " << cmp << " = call i32 @tysor_rt_str_cmp(ptr " << l.reg
                << ", ptr " << r.reg << ")\n";
+      emit_release_value(l);
+      emit_release_value(r);
       const char* pred = nullptr;
       switch (b.op) {
       case FeBinaryOp::Lt:
@@ -1790,6 +2178,13 @@ private:
       fn_body_ << "  call void @tysor_rt_print_none()\n";
       break;
     case FeTypeKind::Struct: {
+      if (val.fe_ty.structName && structs_.count(*val.fe_ty.structName)) {
+        struct_print_needed_.insert(*val.fe_ty.structName);
+        fn_body_ << "  call void @__tysor_print_"
+                 << sanitize_ident(*val.fe_ty.structName) << "(" << val.ll_ty
+                 << " " << val.reg << ")\n";
+        break;
+      }
       std::string label =
           "<struct " + val.fe_ty.structName.value_or("") + ">";
       std::string cs = intern_cstr(label);
@@ -1797,13 +2192,69 @@ private:
       break;
     }
     case FeTypeKind::List: {
-      std::string cs = intern_cstr("<list>");
-      fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << cs << ")\n";
+      std::string open = intern_cstr("[");
+      std::string close = intern_cstr("]");
+      std::string sep = intern_cstr(", ");
+      fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << open << ")\n";
+      std::string n = fresh_tmp("plen");
+      fn_body_ << "  " << n << " = call i64 @tysor_rt_list_len(ptr " << val.reg
+               << ")\n";
+      std::string i_slot = fresh_tmp("pi.slot");
+      fn_allocas_ << "  " << i_slot << " = alloca i64\n";
+      fn_body_ << "  store i64 0, ptr " << i_slot << "\n";
+      std::string cond_bb = fresh_label("pl.cond");
+      std::string body_bb = fresh_label("pl.body");
+      std::string sep_bb = fresh_label("pl.sep");
+      std::string elem_bb = fresh_label("pl.elem");
+      std::string end_bb = fresh_label("pl.end");
+      fn_body_ << "  br label %" << cond_bb << "\n";
+      begin_block(cond_bb);
+      std::string iv = fresh_tmp("pi");
+      std::string cmp = fresh_tmp("pcmp");
+      fn_body_ << "  " << iv << " = load i64, ptr " << i_slot << "\n";
+      fn_body_ << "  " << cmp << " = icmp slt i64 " << iv << ", " << n << "\n";
+      fn_body_ << "  br i1 " << cmp << ", label %" << body_bb << ", label %"
+               << end_bb << "\n";
+      begin_block(body_bb);
+      std::string gt0 = fresh_tmp("pgt");
+      fn_body_ << "  " << gt0 << " = icmp sgt i64 " << iv << ", 0\n";
+      fn_body_ << "  br i1 " << gt0 << ", label %" << sep_bb << ", label %"
+               << elem_bb << "\n";
+      begin_block(sep_bb);
+      fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << sep << ")\n";
+      fn_body_ << "  br label %" << elem_bb << "\n";
+      begin_block(elem_bb);
+      std::string raw = fresh_tmp("praw");
+      fn_body_ << "  " << raw << " = call i64 @tysor_rt_list_get(ptr "
+               << val.reg << ", i64 " << iv << ")\n";
+      FeType elem_ty = !val.fe_ty.elements.empty() ? val.fe_ty.elements.front()
+                                                   : FeType::intType();
+      ValueRef ev = unpack_from_i64(raw, elem_ty, false);
+      emit_print_value(ev);
+      std::string next_i = fresh_tmp("pinext");
+      fn_body_ << "  " << next_i << " = add i64 " << iv << ", 1\n";
+      fn_body_ << "  store i64 " << next_i << ", ptr " << i_slot << "\n";
+      fn_body_ << "  br label %" << cond_bb << "\n";
+      begin_block(end_bb);
+      fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << close << ")\n";
       break;
     }
     case FeTypeKind::Tuple: {
-      std::string cs = intern_cstr("<tuple>");
-      fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << cs << ")\n";
+      std::string open = intern_cstr("(");
+      std::string close = intern_cstr(")");
+      std::string sep = intern_cstr(", ");
+      fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << open << ")\n";
+      for (std::size_t i = 0; i < val.fe_ty.elements.size(); ++i) {
+        if (i > 0) {
+          fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << sep << ")\n";
+        }
+        std::string ety = ll_val_type(val.fe_ty.elements[i]);
+        std::string ev = fresh_tmp("ptup");
+        fn_body_ << "  " << ev << " = extractvalue " << val.ll_ty << " "
+                 << val.reg << ", " << i << "\n";
+        emit_print_value(ValueRef{ev, ety, val.fe_ty.elements[i]});
+      }
+      fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << close << ")\n";
       break;
     }
     case FeTypeKind::Callable: {
@@ -1853,7 +2304,6 @@ private:
           return emit_zero_value(expr_ty);
         }
         ValueRef av = emit_expr(arg.value, cm->params[*target_idx].second);
-        av = clone_if_list_value(av);
         ordered[*target_idx] = std::move(av);
       }
       for (std::size_t j = 0; j < ordered.size(); ++j) {
@@ -1908,6 +2358,7 @@ private:
         }
         ValueRef v = emit_expr(call.args[i].value, std::nullopt);
         emit_print_value(v);
+        emit_release_value(v);
       }
       fn_body_ << "  call void @tysor_rt_print_nl()\n";
       return emit_zero_value(expr_ty);
@@ -1922,6 +2373,7 @@ private:
         fn_body_ << "  " << r << " = call i64 @tysor_rt_list_len(ptr " << v.reg
                  << ")\n";
       }
+      emit_release_value(v);
       return ValueRef{r, "i64", FeType::intType()};
     }
     case OpId::CharAt: {
@@ -1930,6 +2382,7 @@ private:
       std::string r = fresh_tmp("ch");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_str_char_at(ptr " << s.reg
                << ", i64 " << idx.reg << ")\n";
+      emit_release_value(s);
       return ValueRef{r, "ptr", FeType::strType()};
     }
     case OpId::Substr: {
@@ -1939,6 +2392,7 @@ private:
       std::string r = fresh_tmp("sub");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_str_substr(ptr " << s.reg
                << ", i64 " << st.reg << ", i64 " << cnt.reg << ")\n";
+      emit_release_value(s);
       return ValueRef{r, "ptr", FeType::strType()};
     }
     case OpId::IntToStr: {
@@ -1960,7 +2414,9 @@ private:
           !lst.fe_ty.elements.empty()) {
         elem_ty = lst.fe_ty.elements.front();
       }
-      return unpack_from_i64(raw, elem_ty);
+      ValueRef res = unpack_from_i64(raw, elem_ty, true);
+      emit_release_value(lst);
+      return res;
     }
     case OpId::ListAppend: {
       ValueRef lst = emit_expr(call.args[0].value, std::nullopt);
@@ -1973,6 +2429,7 @@ private:
       std::string r = fresh_tmp("lapp");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_list_append(ptr "
                << lst.reg << ", i64 " << packed.reg << ", i8 0)\n";
+      emit_release_value(lst);
       return ValueRef{r, "ptr", expr_ty.kind == FeTypeKind::List ? expr_ty : lst.fe_ty};
     }
     case OpId::ListPop: {
@@ -1980,6 +2437,7 @@ private:
       std::string r = fresh_tmp("lpop");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_list_pop(ptr " << lst.reg
                << ", i8 0)\n";
+      emit_release_value(lst);
       return ValueRef{r, "ptr", expr_ty.kind == FeTypeKind::List ? expr_ty : lst.fe_ty};
     }
     case OpId::Tensor: {
@@ -2083,6 +2541,8 @@ private:
                << (*op_id == OpId::Matmul ? "@tysor_rt_tensor_matmul"
                                           : "@tysor_rt_tensor_matmul_relu")
                << "(ptr " << lhs.reg << ", ptr " << rhs.reg << ")\n";
+      emit_release_value(lhs);
+      emit_release_value(rhs);
       return ValueRef{r, "ptr", expr_ty};
     }
     case OpId::Scale: {
@@ -2091,6 +2551,7 @@ private:
       std::string r = fresh_tmp("scl");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_tensor_scale(ptr "
                << t.reg << ", double " << s.reg << ")\n";
+      emit_release_value(t);
       return ValueRef{r, "ptr", expr_ty};
     }
     case OpId::Relu:
@@ -2155,6 +2616,7 @@ private:
       std::string r = fresh_tmp("tu");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_tensor_unary_op(ptr "
                << op_cstr << ", ptr " << t.reg << ")\n";
+      emit_release_value(t);
       return ValueRef{r, "ptr", expr_ty};
     }
     case OpId::RmsNormCall:
@@ -2168,6 +2630,7 @@ private:
       std::string r = fresh_tmp("rms");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_tensor_rms_norm(ptr "
                << t.reg << ", i64 " << hidden.reg << ")\n";
+      emit_release_value(t);
       return ValueRef{r, "ptr", expr_ty};
     }
     case OpId::CrossEntropy: {
@@ -2176,6 +2639,8 @@ private:
       std::string r = fresh_tmp("ce");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_tensor_cross_entropy(ptr "
                << logits.reg << ", ptr " << target.reg << ")\n";
+      emit_release_value(logits);
+      emit_release_value(target);
       return ValueRef{r, "ptr", expr_ty};
     }
     case OpId::Sum:
@@ -2191,6 +2656,7 @@ private:
       std::string r = fresh_tmp("red");
       fn_body_ << "  " << r << " = call ptr " << callee << "(ptr " << t.reg
                << ", i8 " << has_axis << ", i64 " << axis_reg << ")\n";
+      emit_release_value(t);
       return ValueRef{r, "ptr", expr_ty};
     }
     case OpId::Reshape: {
@@ -2204,6 +2670,7 @@ private:
       fn_body_ << "  " << r << " = call ptr @tysor_rt_tensor_reshape(ptr "
                << t.reg << ", i64 " << dims.size() << ", ptr " << dims_arr
                << ")\n";
+      emit_release_value(t);
       return ValueRef{r, "ptr", expr_ty};
     }
     case OpId::RepeatKv: {
@@ -2212,6 +2679,7 @@ private:
       std::string r = fresh_tmp("rkv");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_tensor_repeat_kv(ptr "
                << t.reg << ", i64 " << rep.reg << ")\n";
+      emit_release_value(t);
       return ValueRef{r, "ptr", expr_ty};
     }
     case OpId::Rope: {
@@ -2221,6 +2689,7 @@ private:
       std::string r = fresh_tmp("rope");
       fn_body_ << "  " << r << " = call ptr @tysor_rt_tensor_rope(ptr " << t.reg
                << ", i64 " << hdim.reg << ", double " << theta.reg << ")\n";
+      emit_release_value(t);
       return ValueRef{r, "ptr", expr_ty};
     }
     case OpId::Linear: {
@@ -2309,7 +2778,9 @@ private:
         std::string r = fresh_tmp("v");
         fn_body_ << "  " << r << " = load " << slot->ll_ty << ", ptr "
                  << slot->ptr_reg << "\n";
-        return ValueRef{r, slot->ll_ty, slot->fe_ty};
+        ValueRef loaded{r, slot->ll_ty, slot->fe_ty};
+        emit_retain_value(loaded);
+        return loaded;
       }
       if (const auto* call = std::get_if<FeCallExpr>(&expr->kind)) {
         return emit_call(*call, expr->type);
@@ -2317,6 +2788,7 @@ private:
       if (const auto* app = std::get_if<FeApplyExpr>(&expr->kind)) {
         ValueRef callee = emit_expr(app->callee, std::nullopt);
         if (app->args.empty()) {
+          emit_release_value(callee);
           fail("Apply expression requires at least 1 argument");
           return emit_zero_value(expr->type);
         }
@@ -2327,6 +2799,8 @@ private:
         std::string r = fresh_tmp("app");
         fn_body_ << "  " << r << " = call ptr @tysor_rt_apply(ptr " << callee.reg
                  << ", ptr " << t.reg << ", ptr " << dtype_ptr << ")\n";
+        emit_release_value(callee);
+        emit_release_value(t);
         return ValueRef{r, "ptr", expr->type};
       }
       if (const auto* tup = std::get_if<FeTupleExpr>(&expr->kind)) {
@@ -2338,7 +2812,6 @@ private:
             ety = expr->type.elements[i];
           }
           ValueRef ev = emit_expr(tup->elements[i], ety);
-          ev = clone_if_list_value(ev);
           std::string next = fresh_tmp("tup");
           fn_body_ << "  " << next << " = insertvalue " << ty << " " << cur
                    << ", " << ev.ll_ty << " " << ev.reg << ", " << i << "\n";
@@ -2347,10 +2820,12 @@ private:
         return ValueRef{cur, ty, expr->type};
       }
       if (const auto* lst = std::get_if<FeListExpr>(&expr->kind)) {
+        auto [ret_cb, rel_cb] = list_callbacks(expr->type);
         if (lst->elements.empty()) {
           std::string r = fresh_tmp("lst");
           fn_body_ << "  " << r
-                   << " = call ptr @tysor_rt_list_new(ptr null, i64 0)\n";
+                   << " = call ptr @tysor_rt_list_new_typed(ptr null, i64 0, "
+                   << ret_cb << ", " << rel_cb << ")\n";
           return ValueRef{r, "ptr", expr->type};
         }
         std::optional<FeType> elem_ty;
@@ -2370,8 +2845,9 @@ private:
           fn_body_ << "  store i64 " << packed.reg << ", ptr " << ep << "\n";
         }
         std::string r = fresh_tmp("lst");
-        fn_body_ << "  " << r << " = call ptr @tysor_rt_list_new(ptr " << arr
-                 << ", i64 " << lst->elements.size() << ")\n";
+        fn_body_ << "  " << r << " = call ptr @tysor_rt_list_new_typed(ptr "
+                 << arr << ", i64 " << lst->elements.size() << ", " << ret_cb
+                 << ", " << rel_cb << ")\n";
         return ValueRef{r, "ptr", expr->type};
       }
       if (const auto* bin = std::get_if<FeBinaryExpr>(&expr->kind)) {
@@ -2424,7 +2900,6 @@ private:
           }
           ValueRef fv = fexpr != nullptr ? emit_expr(fexpr, fd.type)
                                          : emit_zero_value(fd.type);
-          fv = clone_if_list_value(fv);
           std::string next = fresh_tmp("st");
           fn_body_ << "  " << next << " = insertvalue " << sm.ll_name << " "
                    << cur << ", " << fv.ll_ty << " " << fv.reg << ", " << i
@@ -2456,7 +2931,12 @@ private:
         std::string r = fresh_tmp("fld");
         fn_body_ << "  " << r << " = extractvalue " << sm.ll_name << " "
                  << obj.reg << ", " << idx << "\n";
-        return ValueRef{r, ll_val_type(fty), fty};
+        ValueRef out_fld{r, ll_val_type(fty), fty};
+        if (type_has_handles(obj.fe_ty)) {
+          emit_retain_value(out_fld);
+          emit_release_value(obj);
+        }
+        return out_fld;
       }
       return emit_zero_value(expr->type);
     }();
@@ -2582,9 +3062,31 @@ private:
                  << ")\n";
         break;
       }
+      case FeTypeKind::Struct:
+      case FeTypeKind::List:
+      case FeTypeKind::Tuple: {
+        std::string hdr = intern_cstr("\n--- Execution Output ---\nvalue=");
+        std::string ftr = intern_cstr("\n------------------------\n");
+        fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << hdr << ")\n";
+        emit_print_value(ValueRef{res_reg, ret_ll, entry.return_type});
+        fn_body_ << "  call void @tysor_rt_print_cstr(ptr " << ftr << ")\n";
+        break;
+      }
       default:
         break;
       }
+      emit_release_value(ValueRef{res_reg, ret_ll, entry.return_type});
+    }
+
+    for (const auto& [gname, gslot] : global_slots_) {
+      (void)gname;
+      if (!type_has_handles(gslot.fe_ty)) {
+        continue;
+      }
+      std::string gv = fresh_tmp("grel");
+      fn_body_ << "  " << gv << " = load " << gslot.ll_ty << ", ptr "
+               << gslot.ptr_reg << "\n";
+      emit_release_value(ValueRef{gv, gslot.ll_ty, gslot.fe_ty});
     }
 
     fn_body_ << "  call void @tysor_rt_shutdown()\n";
@@ -2700,10 +3202,11 @@ std::variant<std::string, Diagnostic> generate_llvm_ir(
   return gen.generate(entry_function, tensor_shapes);
 }
 
-std::variant<int, Diagnostic> execute_llvm_module(
+std::optional<Diagnostic> compile_llvm_executable(
     const LoweredModule& module,
     const std::string& entry_function,
-    const std::map<std::string, std::vector<std::int64_t>>& tensor_shapes) {
+    const std::map<std::string, std::vector<std::int64_t>>& tensor_shapes,
+    const std::string& output_binary_path) {
   auto ir_res = generate_llvm_ir(module, entry_function, tensor_shapes);
   if (const auto* diag = std::get_if<Diagnostic>(&ir_res)) {
     return *diag;
@@ -2727,9 +3230,8 @@ std::variant<int, Diagnostic> execute_llvm_module(
       "tysor_llvm_" + std::to_string(pid) + "_" + std::to_string(seq);
   const auto tmp_dir = std::filesystem::temp_directory_path();
   const auto ll_path = tmp_dir / (stem + ".ll");
-  const auto exe_path = tmp_dir / (stem + ".out");
 
-  TempFileGuard cleanup{{ll_path, exe_path}};
+  TempFileGuard cleanup{{ll_path}};
   {
     std::ofstream ofs(ll_path, std::ios::binary);
     if (!ofs) {
@@ -2756,7 +3258,7 @@ std::variant<int, Diagnostic> execute_llvm_module(
 #endif
       "-lm",
       "-o",
-      exe_path.string(),
+      output_binary_path,
   };
 
   auto comp_res = run_subprocess(compile_args);
@@ -2768,6 +3270,28 @@ std::variant<int, Diagnostic> execute_llvm_module(
                              "LLVM AOT compilation via c++ failed (exit code " +
                                  std::to_string(std::get<int>(comp_res)) + ")");
   }
+  return std::nullopt;
+}
 
+std::variant<int, Diagnostic> execute_llvm_module(
+    const LoweredModule& module,
+    const std::string& entry_function,
+    const std::map<std::string, std::vector<std::int64_t>>& tensor_shapes) {
+  static std::atomic<std::uint64_t> counter{0};
+  const std::uint64_t seq = counter.fetch_add(1);
+#if defined(__unix__) || defined(__APPLE__)
+  const std::uint64_t pid = static_cast<std::uint64_t>(::getpid());
+#else
+  const std::uint64_t pid = 0;
+#endif
+  const auto exe_path =
+      std::filesystem::temp_directory_path() /
+      ("tysor_llvm_bin_" + std::to_string(pid) + "_" + std::to_string(seq) +
+       ".out");
+  TempFileGuard cleanup{{exe_path}};
+  if (auto diag = compile_llvm_executable(module, entry_function, tensor_shapes,
+                                          exe_path.string())) {
+    return *diag;
+  }
   return run_subprocess({exe_path.string()});
 }

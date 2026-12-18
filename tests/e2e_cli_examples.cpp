@@ -269,9 +269,54 @@ int main(int argc, char **argv) {
       "cli-emit-llvm", bin, {ex("10_loops_and_break.ty"), "--emit-llvm"},
       {"define i32 @main()", "@tysor_fn_"}));
   checks.push_back(assert_ok(
+      "ex01-llvm", bin,
+      {ex("01_hello_print.ty"), "--backend", "llvm"},
+      {"hello from tysor", "updated x = 42", "value=0"}));
+  checks.push_back(assert_ok(
+      "ex02-llvm", bin,
+      {ex("02_tensors_and_ops.ty"), "--backend", "llvm"},
+      {"relu(a @ w) =", "values=["}));
+  checks.push_back(assert_ok(
+      "ex03-llvm", bin,
+      {ex("03_linear_training.ty"), "--backend", "llvm"},
+      {"--- Execution Output ---", "shape=[2, 1] dtype=float32"}));
+  checks.push_back(assert_ok(
+      "ex04-llvm", bin,
+      {ex("04_xor_mlp_training.ty"), "--backend", "llvm"},
+      {"--- Execution Output ---", "shape=[4, 1] dtype=float32"}));
+  checks.push_back(assert_ok(
+      "ex05-llvm", bin,
+      {ex("05_dynamic_shapes.ty"), "--backend", "llvm", "--shape", "x=2x3",
+       "--shape", "target=2x2"},
+      {"--- Execution Output ---", "shape=[2, 1] dtype=float32"}));
+  checks.push_back(assert_ok(
+      "ex06-llvm", bin,
+      {ex("06_transformer_ops.ty"), "--backend", "llvm"},
+      {"--- Execution Output ---", "shape=[3, 1] dtype=float32"}));
+  checks.push_back(assert_ok(
+      "ex07-llvm", bin,
+      {ex("07_adamw_rms_norm_training.ty"), "--backend", "llvm"},
+      {"--- Execution Output ---", "shape=[4, 1] dtype=float32"}));
+  checks.push_back(assert_ok(
+      "ex08-llvm", bin,
+      {ex("08_printing_statement.ty"), "--backend", "llvm"},
+      {"Hello from Tysor!"}));
+  checks.push_back(assert_ok(
+      "ex09-llvm", bin,
+      {ex("09_looping_statement.ty"), "--backend", "llvm"},
+      {"infinite loop exited with break", "range iteration: 3"}));
+  checks.push_back(assert_ok(
       "ex10-llvm", bin,
       {ex("10_loops_and_break.ty"), "--backend", "llvm"},
       {"sum 1..5 = 15", "ticks = 3", "breaking at step 3"}));
+  checks.push_back(assert_ok(
+      "ex11-llvm", bin,
+      {ex("11_loop_tensor_accumulation.ty"), "--backend", "llvm"},
+      {"after 3 steps:", "values=[8.0000]"}));
+  checks.push_back(assert_ok(
+      "ex12-llvm", bin,
+      {ex("12_xor_manual_backprop.ty"), "--backend", "llvm"},
+      {"epoch 1 loss =", "epoch 300 loss ="}));
   checks.push_back(assert_ok(
       "ex15-llvm", bin,
       {ex("15_struct_enum_ml_state.ty"), "--backend", "llvm"},
@@ -331,10 +376,39 @@ int main(int argc, char **argv) {
       {ex("25_arrow_transformer_pipeline.ty"), "--train"},
       {"--- Training Output ---", "step=10 loss="}));
   checks.push_back(assert_ok(
+      "ex13-llvm", bin,
+      {ex("13_structs.ty"), "--backend", "llvm"},
+      {"p1: Point(x: 1, y: 2)", "p2: Point(x: 3, y: 0)",
+       "r1: Rect(origin: Point(x: 0, y: 0), w: 5, h: 3) area = 15",
+       "r2: Rect(origin: Point(x: 42, y: 0), w: 5, h: 3)"}));
+  checks.push_back(assert_ok(
+      "ex14-llvm", bin,
+      {ex("14_enums.ty"), "--backend", "llvm"},
+      {"train_cfg: BlockConfig(mode: Mode.Train, act: Activation.Gelu, hidden: 256) act_name = gelu",
+       "eval_cfg : BlockConfig(mode: Mode.Eval, act: Activation.Silu, hidden: 256) act_name = silu",
+       "same mode? false"}));
+  checks.push_back(assert_ok(
       "ex26-llvm", bin,
       {ex("26_arrow_cpu_pipelines.ty"), "--backend", "llvm"},
       {"num = 42", "vec x = -6 y = 5 steps = 5",
        "label = ok(ans(42)) list len = 5 last = 4"}));
+  checks.push_back(assert_fails(
+      "cli-output-requires-llvm", bin,
+      {ex("08_printing_statement.ty"), "--backend", "host", "-o",
+       "/tmp/tysor_e2e_unused.out"},
+      {"-o / --output is only supported with --backend llvm or --emit-llvm"}));
+  {
+    const std::string out_bin = "/tmp/tysor_e2e_compiled_out";
+    std::remove(out_bin.c_str());
+    checks.push_back(assert_ok(
+        "cli-llvm-compile-o", bin,
+        {ex("10_loops_and_break.ty"), "--backend", "llvm", "-o", out_bin},
+        {}));
+    checks.push_back(assert_ok(
+        "cli-llvm-run-compiled-o", out_bin, {},
+        {"sum 1..5 = 15", "ticks = 3", "breaking at step 3"}));
+    std::remove(out_bin.c_str());
+  }
 
   for (bool ok : checks) {
     if (!ok) {

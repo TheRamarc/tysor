@@ -37,9 +37,7 @@ frontend_sources = files(
   'frontend/semantic_analyzer.cpp',
   'frontend/semantic_config.cpp',
   'frontend/semantic_expr.cpp',
-  'ir/frontend_const_eval.cpp',
-  'ir/frontend_ir.cpp',
-  'ir/frontend_ir_print.cpp',
+  'ir/mir.cpp',
   'ir/graph_builder.cpp',
   'ir/graph_ir.cpp',
   'ir/graph_params.cpp',
@@ -202,9 +200,9 @@ semantic_smoke = executable(
   link_with: frontend_lib,
 )
 
-frontend_ir_smoke = executable(
-  'tysor_frontend_ir_smoke',
-  files('tests/frontend_ir_smoke.cpp'),
+mir_smoke = executable(
+  'tysor_mir_smoke',
+  files('tests/mir_smoke.cpp'),
   include_directories: include_dirs,
   cpp_args: cpp_args,
   link_with: frontend_lib,
@@ -303,7 +301,7 @@ test('lexer_smoke', lexer_smoke)
 test('cli_smoke', cli_smoke)
 test('parser_smoke', parser_smoke)
 test('semantic_smoke', semantic_smoke)
-test('frontend_ir_smoke', frontend_ir_smoke)
+test('mir_smoke', mir_smoke)
 test('graph_ir_smoke', graph_ir_smoke)
 test('ops_smoke', ops_smoke)
 test('execution_plan_smoke', execution_plan_smoke)

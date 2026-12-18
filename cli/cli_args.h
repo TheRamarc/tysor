@@ -27,6 +27,11 @@ struct CliOptions {
   std::optional<std::string> input_path;
 
   /**
+   * @brief Optional output path for `-o` / `--output` (LLVM IR or native binary).
+   */
+  std::optional<std::string> output_path;
+
+  /**
    * @brief Flag to emit Metal backend code.
    * 1. Why it exists: Configures the compiler to output code for Apple Metal
    * targets.

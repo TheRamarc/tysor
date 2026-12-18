@@ -1,4 +1,4 @@
-#include "frontend_ir.h"
+#include "mir.h"
 #include "graph_ir.h"
 #include "lexer.h"
 #include "parser.h"

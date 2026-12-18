@@ -8,6 +8,14 @@ void tysor_rt_init(void);
 void tysor_rt_shutdown(void);
 [[noreturn]] void tysor_rt_fail(const char* message);
 
+void tysor_rt_retain(const void* handle);
+void tysor_rt_release(const void* handle);
+void tysor_rt_handle_retain_elem(std::int64_t raw_handle);
+void tysor_rt_handle_release_elem(std::int64_t raw_handle);
+void* tysor_rt_box_alloc(std::int64_t payload_bytes, void (*dtor)(void*));
+void tysor_rt_box_retain_elem(std::int64_t raw_payload);
+void tysor_rt_box_release_elem(std::int64_t raw_payload);
+
 void tysor_rt_print_space(void);
 void tysor_rt_print_nl(void);
 void tysor_rt_print_i64(std::int64_t value);
@@ -35,6 +43,9 @@ std::int32_t tysor_rt_str_cmp(const void* lhs, const void* rhs);
 void* tysor_rt_int_to_str(std::int64_t value);
 
 void* tysor_rt_list_new(const std::int64_t* items, std::int64_t count);
+void* tysor_rt_list_new_typed(const std::int64_t* items, std::int64_t count,
+                              void (*elem_retain)(std::int64_t),
+                              void (*elem_release)(std::int64_t));
 void* tysor_rt_list_clone(void* list_handle);
 std::int64_t tysor_rt_list_len(const void* list_handle);
 std::int64_t tysor_rt_list_get(const void* list_handle, std::int64_t index);

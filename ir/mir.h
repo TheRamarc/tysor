@@ -6,6 +6,8 @@
 #include "parser.h"
 #include "semantic_analyzer.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>

@@ -37,7 +37,7 @@ meson test -C build_asan
 
 Meson registers 13 test suites in [meson.build](meson.build):
 - `lexer_smoke`, `cli_smoke`, `parser_smoke`, `semantic_smoke`
-- `frontend_ir_smoke`, `graph_ir_smoke`, `ops_smoke`, `execution_plan_smoke`
+- `mir_smoke`, `graph_ir_smoke`, `ops_smoke`, `execution_plan_smoke`
 - `graph_executor_smoke`, `backward_smoke`, `train_smoke`, `metal_executor_smoke`
 - `e2e_cli_examples`
 

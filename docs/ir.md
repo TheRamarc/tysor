@@ -8,9 +8,7 @@
 
 | File | Purpose |
 | :--- | :--- |
-| [frontend_internal.h](../ir/frontend_internal.h), [frontend_ir.h](../ir/frontend_ir.h), [frontend_ir.cpp](../ir/frontend_ir.cpp) | `Fe*` types/IR nodes and `FrontendLowerer` (AST -> `LoweredModule`) |
-| [frontend_const_eval.cpp](../ir/frontend_const_eval.cpp) | Compile-time evaluator for constants, `config` fields, enums, and `config model` hyperparameter sweeps |
-| [frontend_ir_print.cpp](../ir/frontend_ir_print.cpp) | Human-readable `--ir` printer and `FeType::strType` helper |
+| [mir.h](../ir/mir.h), [mir.cpp](../ir/mir.cpp) | `Fe*` types/IR nodes, `FrontendLowerer` (AST -> `LoweredModule`), compile-time evaluator, and `--ir` printer |
 | [graph_internal.h](../ir/graph_internal.h), [graph_ir.h](../ir/graph_ir.h), [graph_ir.cpp](../ir/graph_ir.cpp) | `GraphModule` / `Graph` / `GraphNode` / `GraphValue` / `GraphStep` data model and `validateGraph` |
 | [graph_builder.cpp](../ir/graph_builder.cpp) | `buildGraphModule`: lowers straight-line `FeLayer`/`FeFunction` bodies into `Graph`s or records `GraphBuildSkipped` |
 | [graph_params.cpp](../ir/graph_params.cpp) | Resolves trainable `Linear`/`Embedding` weights & biases and lowers known-dim `linear` calls to `matmul` + `Add` |
@@ -19,7 +17,7 @@
 
 ---
 
-## 1. Frontend IR & `FrontendLowerer` (`frontend_ir.*`, `frontend_const_eval.cpp`)
+## 1. Frontend IR / MIR & `FrontendLowerer` (`mir.h`, `mir.cpp`)
 
 `LoweredModule` contains `arena` (owning all `FeExpr` nodes), `configs`, `enums`, `structs` (`FeStructDecl`), `trains` (`FeTrain`), `functions` (`FeFunction`), `layers` (`FeLayer`), `globals`, and an optional `FeExecutionPlan`.
 
