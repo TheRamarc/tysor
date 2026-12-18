@@ -30,6 +30,8 @@ GraphDim GraphDim::symbolic(std::string name) {
 
 namespace {
 
+// --- Graph Internal Helpers ---
+
 Diagnostic graph_error(std::string message) {
     return Diagnostic::error(DiagnosticCode::GraphIrError, std::move(message))
         .withHelp("Graph IR validation failed before backend planning. This usually means MIR lowering produced an invalid graph boundary.");
@@ -52,6 +54,8 @@ const char* graph_node_kind_name(GraphNodeKind kind) {
     }
     return "unknown";
 }
+
+// --- Graph Internal Printing Helpers ---
 
 std::string mir_type_to_graph_string(const MirType& type) {
     switch (type.kind) {
@@ -308,6 +312,8 @@ std::variant<std::optional<GraphTensorType>, Diagnostic> infer_and_apply_node_te
 );
 std::optional<std::string> graph_op_id_name(const std::string& name);
 MirType mir_tensor_type_from_graph_tensor(const GraphTensorType& tensor);
+
+// --- Graph Shape Inference & Tensor Types ---
 
 std::string trim_copy(const std::string& value) {
     const auto first = std::find_if_not(value.begin(), value.end(), [](unsigned char ch) {
@@ -1025,6 +1031,8 @@ std::optional<std::string> graph_op_id_name(const std::string& name) {
     return std::string(opIdName(*id));
 }
 
+// --- Graph Parameter Resolution & Node Appending ---
+
 std::size_t append_tensor_value(
     Graph& graph,
     std::string name,
@@ -1310,6 +1318,8 @@ std::variant<std::optional<std::size_t>, Diagnostic> try_lower_linear_apply(
     TYSOR_RETURN_IF_ERROR(append_node(graph, std::move(bias_node)));
     return std::optional<std::size_t>{output};
 }
+
+// --- Graph Builder (MIR -> Graph) ---
 
 bool is_mir_only_expr(const MirExprPtr& expr) {
     return expr && std::holds_alternative<MirListExpr>(expr->kind);
@@ -1602,7 +1612,7 @@ private:
         if (std::holds_alternative<MirListExpr>(expr->kind)) {
             return graph_error("Graph builder does not support list expressions yet");
         }
-        return graph_error("Graph builder does not support this FE expression kind yet");
+        return graph_error("Graph builder does not support this MIR expression kind yet");
     }
 
     std::variant<std::size_t, Diagnostic> lookup_named_value(const std::string& name, const Graph& graph) const {
@@ -1613,6 +1623,8 @@ private:
         return found->second;
     }
 };
+
+// --- Graph Scheduling & Optimization Helpers ---
 
 const char* backend_name(BackendKind backend) {
     switch (backend) {
@@ -1787,6 +1799,8 @@ const char* graph_step_kind_name(GraphStepKind kind) {
 
 } // namespace
 
+// --- Public Graph IR & Validation ---
+
 std::optional<GraphTensorType> graphTensorTypeFromMirType(const MirType& type) {
     if (type.kind != MirTypeKind::Tensor) {
         return std::nullopt;
@@ -1820,6 +1834,8 @@ std::optional<GraphTensorType> graphTensorTypeFromMirType(const MirType& type) {
     }
     return tensor;
 }
+
+// --- Public Graph Printing ---
 
 std::string graphDimToString(const GraphDim& dim) {
     switch (dim.kind) {
@@ -1992,6 +2008,8 @@ std::string graphIrToString(const GraphModule& module) {
     return out.str();
 }
 
+// --- Public Graph Builder API ---
+
 GraphResult buildGraphFunction(const MirFunction& function) {
     return GraphBuilder<MirFunction>(function, false).build();
 }
@@ -2020,6 +2038,8 @@ std::variant<GraphModule, Diagnostic> buildGraphModule(const MirModule& module) 
     }
     return graph_module;
 }
+
+// --- Public Graph Scheduling & Capabilities API ---
 
 Graph scheduleGraph(Graph graph, BackendKind backend) {
     graph.backend = backend;
@@ -2239,6 +2259,8 @@ std::optional<Diagnostic> validateGraphCapabilities(const Graph& graph) {
     }
     return std::nullopt;
 }
+
+// --- Public Execution Plan Printing ---
 
 std::string graphPlanSummary(const GraphModule& module) {
     std::ostringstream out;

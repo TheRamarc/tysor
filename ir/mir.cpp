@@ -13,6 +13,8 @@
 
 namespace {
 
+// --- MIR Internal Helpers ---
+
 bool same_span(const SourceSpan& lhs, const SourceSpan& rhs) {
     return lhs.line == rhs.line && lhs.column == rhs.column;
 }
@@ -97,6 +99,8 @@ bool body_has_return(const std::vector<MirStmt>& body) {
     }
     return false;
 }
+
+// --- MIR Printing Helpers ---
 
 std::string mir_type_to_string(const MirType& type) {
     switch (type.kind) {
@@ -402,6 +406,8 @@ void append_stmt(std::ostringstream& out, const MirStmt& stmt, std::size_t inden
 
 } // namespace
 
+// --- MIR Type, Value & Expr Factories ---
+
 MirType MirType::unknown() {
     MirType type;
     type.kind = MirTypeKind::Unknown;
@@ -646,6 +652,8 @@ MirExprPtr MirExpr::fieldAccess(Arena& arena, MirExprPtr object, std::string fie
     return expr;
 }
 
+// --- MIR Type Lowering & Printing ---
+
 MirType lowerType(const Type& type) {
     switch (type.base) {
         case TypeBase::Unknown:
@@ -796,6 +804,8 @@ std::string mirToString(const MirModule& module) {
     }
     return out.str();
 }
+
+// --- MirLowerer: AST -> MIR Lowering ---
 
 MirLowerer::MirLowerer(const Program& program, const SemanticInfo& semantic_info)
     : program_(program), semanticInfo_(semantic_info), arena_(std::make_unique<Arena>()) {
@@ -1613,6 +1623,8 @@ bool MirLowerer::resolveObjectiveStmt(
         stmt.kind
     );
 }
+
+// --- MirLowerer: Compile-Time Eval & Semantic Lookups ---
 
 std::variant<MirValue, Diagnostic> MirLowerer::evalConstantExpr(const Expr& expr) {
     return std::visit(

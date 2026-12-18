@@ -13,6 +13,8 @@
 
 // Graph IR is a compact dataflow form after MIR lowering. Values are
 // referenced by numeric ids, and nodes describe how each value is produced.
+// --- Graph Types & Dimensions ---
+
 enum class GraphNodeKind {
     Constant,
     Binary,
@@ -32,17 +34,8 @@ enum class GraphDimKind {
 // come from source annotations or op arguments; symbolic dimensions keep names
 // such as "batch" when the graph can prove equality but not a concrete size.
 struct GraphDim {
-    // Why it exists: To distinguish between static sizes and symbolic sizes.
-    // What it tracks: Whether the dimension is known concretely or symbolically.
-    // What mutates it: Initialized on creation; usually immutable.
     GraphDimKind kind = GraphDimKind::Unknown;
-    // Why it exists: To hold the actual size when statically known.
-    // What it tracks: The numerical size of this tensor dimension.
-    // What mutates it: Set for Known dimensions during inference.
     std::int64_t value = 0;
-    // Why it exists: To reference variables inside environments or symbol tables.
-    // What it tracks: The name of the identifier representing a variable or dimension.
-    // What mutates it: Bound during creation of variable expressions or dimensions.
     std::string symbol;
 
     static GraphDim unknown();
@@ -53,48 +46,23 @@ struct GraphDim {
 // Describes a multidimensional array type (tensor) within the graph.
 // If the rank is known, the shape is populated with GraphDims.
 struct GraphTensorType {
-    // Why it exists: To specify the element representation (e.g. float32, int8).
-    // What it tracks: The scalar type of the tensor elements.
-    // What mutates it: Resolved during graph lowering.
     std::optional<std::string> dtype;
-    // Why it exists: To describe the topological structure of the tensor.
-    // What it tracks: A list of dimension sizes (known or symbolic).
-    // What mutates it: Constructed from MIR shape expressions; typically immutable here.
     std::vector<GraphDim> shape;
-    // Why it exists: To distinguish between unknown rank and zero-rank (scalar).
-    // What it tracks: True if the rank of the tensor is determined.
-    // What mutates it: Set to true if shape vector completely describes dimensions.
     bool hasKnownRank = false;
 };
 
 // Represents a trainable or non-trainable parameter associated with a graph value.
 // It links the underlying valueId with parameter metadata such as name and shape.
 struct GraphParameter {
-    // Why it exists: To declare a new symbol in the local scope.
-    // What it tracks: The variable's text identifier.
-    // What mutates it: Set during lowering.
     std::string name;
-    // Why it exists: To distinguish weights, biases, or auxiliary buffers.
-    // What it tracks: The semantic purpose of the parameter (e.g., "weight", "bias").
-    // What mutates it: Assigned by the MIR node or layer constructor.
     std::string role;
-    // Why it exists: To link a parameter to the structure that owns it.
-    // What it tracks: The value ID of the layer or tuple that logically owns this parameter.
-    // What mutates it: Assigned during graph compilation when layers are flattened.
     std::size_t ownerValue = 0;
-    // Why it exists: To connect the parameter metadata to its concrete dataflow node.
-    // What it tracks: The graph value ID that produces or represents this parameter.
-    // What mutates it: Assigned when the parameter node is added to the graph.
     std::size_t valueId = 0;
-    // Why it exists: To enforce shape and type constraints on the parameter.
-    // What it tracks: The data type and dimensionality of the parameter buffer.
-    // What mutates it: Established during parameter creation.
     GraphTensorType tensorType;
-    // Why it exists: To determine if gradients should be computed and applied to it.
-    // What it tracks: Whether this parameter is subject to optimization updates.
-    // What mutates it: Set based on MIR configuration; immutable.
     bool trainable = true;
 };
+
+// --- Graph Placement, Values & Nodes ---
 
 enum class Placement {
     Host,
@@ -147,6 +115,8 @@ inline bool graphNodeIsOp(const GraphNode& op, OpId id) {
     return identifiesOp(op.op, op.opId, id);
 }
 
+// --- Capabilities & Schedule Steps ---
+
 enum class GraphStepKind {
     AllocateHostValue,
     AllocateDeviceValue,
@@ -185,6 +155,8 @@ struct GraphStep {
 // Graph is the unified middle-end IR for both stateless functions and stateful layers.
 // During building it holds SSA-like dataflow values/nodes/parameters; scheduling
 // populates value placement, node backend/resolvedOp, and ordered execution steps.
+// --- Graph & GraphModule ---
+
 struct Graph {
     std::string name;
     MirType returnType;
@@ -231,10 +203,14 @@ inline GraphModule makeGraphModule(Graph graph) {
     return module;
 }
 
+// --- Public Graph Builder, Validation & Scheduling API ---
+
 GraphResult buildGraphFunction(const MirFunction& function);
 GraphResult buildGraphLayer(const MirLayer& layer);
 GraphModuleResult buildGraphModule(const MirModule& module);
 std::optional<Diagnostic> validateGraph(const Graph& graph);
+
+// --- Graph Printing & String Helpers ---
 std::string graphDimToString(const GraphDim& dim);
 std::string graphTensorTypeToString(const GraphTensorType& type);
 std::optional<GraphTensorType> graphTensorTypeFromMirType(const MirType& type);
@@ -248,5 +224,7 @@ GraphModule optimizeGraphModule(GraphModule module, const GraphOptimizationOptio
 BackendCapabilitySummary backendCapabilitySummary(BackendKind backend);
 CapabilityCheck checkGraphOpCapability(BackendKind backend, const GraphNode& op);
 std::optional<Diagnostic> validateGraphCapabilities(const Graph& graph);
+
+// --- Graph Plan Printing ---
 std::string graphPlanSummary(const GraphModule& module);
 std::string graphPlanToString(const GraphModule& module);
